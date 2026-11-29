@@ -351,6 +351,8 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
     // ---------- 内部辅助 ----------
 
     private void reviewOne(ActorContext actor, UUID project, SampleReviewInput item) {
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                project + ":" + item.sampleId());
         one("SELECT id FROM sample WHERE id=? AND project_id=?", item.sampleId(), project);
         one("SELECT id FROM spec_version WHERE id=? AND project_id=?", item.specVersionId(), project);
         String action = item.action();
@@ -359,6 +361,19 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
                         "SELECT revision FROM sample_review WHERE project_id=? AND sample_id=? AND"
                                 + " spec_version_id=? FOR UPDATE",
                 rs -> rs.next() ? rs.getLong(1) : 0L, project, item.sampleId(), item.specVersionId());
+        if ("ACCEPT".equals(action) && Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM sample_review WHERE project_id=? AND sample_id=?"
+                        + " AND status='ACCEPTED')",
+                Boolean.class, project, item.sampleId())))
+            throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+        if ("NEEDS_REVISION".equals(action))
+            db.update(
+                    "UPDATE sample_review SET status='NEEDS_REVISION', source_kind=NULL,"
+                            + " submission_id=NULL, execution_id=NULL, result_id=NULL,"
+                            + " revision=revision+1, updated_at=CURRENT_TIMESTAMP"
+                            + " WHERE project_id=? AND sample_id=? AND status='ACCEPTED'"
+                            + " AND spec_version_id<>?",
+                    project, item.sampleId(), item.specVersionId());
         String sourceKind = null;
         UUID submissionId = null, executionId = null;
         if ("ACCEPT".equals(action)) {
