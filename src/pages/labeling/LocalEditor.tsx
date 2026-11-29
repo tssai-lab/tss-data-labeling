@@ -59,6 +59,20 @@ type Props = {
   templateId?: string;
   onGuard?: (guard: () => boolean) => void;
 };
+function hasMeaningfulResult(result: unknown[]): boolean {
+  return result.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const value = (item as { value?: unknown }).value;
+    if (!value || typeof value !== 'object') return false;
+    return Object.values(value as Record<string, unknown>).some((entry) =>
+      Array.isArray(entry)
+        ? entry.length > 0
+        : typeof entry === 'string'
+          ? entry.trim().length > 0
+          : typeof entry === 'number' && Number.isFinite(entry),
+    );
+  });
+}
 let disposing: Promise<unknown> = Promise.resolve();
 export type LocalEditorState = {
   ready: boolean;
@@ -101,7 +115,8 @@ export default forwardRef<LocalEditorHandle, Props>(
     const savingAction = useRef(false);
     const [error, setError] = useState(''),
       [ready, setReady] = useState(false),
-      [saving, setSaving] = useState(false);
+      [saving, setSaving] = useState(false),
+      [completionEnabled, setCompletionEnabled] = useState(false);
     const [retry, setRetry] = useState(0),
       [emptyReason, setEmptyReason] = useState(props.emptyReason || '');
     const reason = useRef(emptyReason),
@@ -125,15 +140,23 @@ export default forwardRef<LocalEditorHandle, Props>(
     }
     useImperativeHandle(ref, () => ({ getState }));
     function notifyState(): void {
-      if (!latest.current.onStateChange) return;
       const state = getState();
+      const rules =
+        latest.current.completion || compileCompletion(latest.current.config);
+      const canComplete =
+        !!latest.current.reviewMode ||
+        hasMeaningfulResult(state.result) ||
+        rules.allowEmpty;
+      setCompletionEnabled((current) =>
+        current === canComplete ? current : canComplete,
+      );
+      if (!latest.current.onStateChange) return;
       const serialized = JSON.stringify(state);
       if (serialized === lastState.current) return;
       lastState.current = serialized;
       latest.current.onStateChange?.(state);
     }
     function scheduleNotification(): void {
-      if (!latest.current.onStateChange) return;
       window.clearTimeout(notification.current);
       notification.current = window.setTimeout(notifyState, 0);
     }
@@ -420,7 +443,12 @@ export default forwardRef<LocalEditorHandle, Props>(
               )}
               <Button
                 type="primary"
-                disabled={!ready || saving || props.disabled}
+                disabled={
+                  !ready ||
+                  saving ||
+                  props.disabled ||
+                  !completionEnabled
+                }
                 onClick={() => void save(true)}
               >
                 {props.reviewMode ? '保存修订并确认' : '标记完成并保存'}

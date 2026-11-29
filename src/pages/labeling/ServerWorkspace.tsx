@@ -61,6 +61,7 @@ import WorkspaceLayout from './WorkspaceLayout';
 
 type PrelabelOutput = {
   sampleId: string;
+  resultId: string | null;
   status: string;
   result: {
     result?: { from_name?: string; value?: Record<string, unknown> }[];
@@ -363,6 +364,7 @@ export default function ServerWorkspace() {
           return [
             {
               sample,
+              resultId: output.resultId || undefined,
               label: succeeded
                 ? formatAiCandidateLabel(
                     output.result?.result,
@@ -1126,12 +1128,36 @@ export default function ServerWorkspace() {
                     items,
                     operationKey(),
                   );
+                  const needsRework = results.filter(
+                    (row) =>
+                      row.reviewable &&
+                      before.get(row.sample.sampleId) === '待核查' &&
+                      row.status === '需重标',
+                  );
                   setAiSession((session) =>
                     session?.execution.executionId ===
                     aiSession.execution.executionId
                       ? { ...session, results }
                       : session,
                   );
+                  if (needsRework.length) {
+                    setPublishSelection([]);
+                    setRework({
+                      ids: needsRework.map((row) => row.sample.sampleId),
+                      references: Object.fromEntries(
+                        needsRework.flatMap((row): [string, string][] =>
+                          row.resultId
+                            ? [[row.sample.sampleId, row.resultId]]
+                            : [],
+                        ),
+                      ),
+                      referenceKind: 'RESULT_CANDIDATE',
+                      specVersionId: aiSession.version.specVersionId,
+                    });
+                    setSpecId(aiSession.version.specVersionId);
+                    setPublishMode('HUMAN');
+                    navigate(`/labeling/projects/${projectId}?panel=publish`);
+                  }
                   refresh();
                 }}
                 project={current}

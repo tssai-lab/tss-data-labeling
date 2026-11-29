@@ -147,18 +147,6 @@ export default function WorkflowDemo() {
   const [job, setJob] = useState<ExportJob>();
   const [history, setHistory] = useState<ResultRow[]>([]);
   const [historySample, setHistorySample] = useState<ResultRow>();
-  const [voteIds, setVoteIds] = useState<React.Key[]>([]);
-  const [aggregation, setAggregation] = useState<{
-    aggregationId: string;
-    items: {
-      sampleId: string;
-      suggestedResultId: string | null;
-      status: string;
-      voteCounts: Record<string, number>;
-      validVoteCount: number;
-      voteSupport: number | null;
-    }[];
-  }>();
   const [edit, setEdit] = useState<ResultRow>();
   const [editLabel, setEditLabel] = useState<string>();
   const [editReason, setEditReason] = useState('');
@@ -222,7 +210,6 @@ export default function WorkflowDemo() {
     setSelection(undefined);
     setPreview([]);
     setHistory([]);
-    setAggregation(undefined);
     setError('');
     if (enabled)
       void refresh().catch((e) => setError(describeLabelingError(e)));
@@ -278,7 +265,6 @@ export default function WorkflowDemo() {
         const page = await api.history(row.sampleId);
         setHistory(page.items);
         setHistorySample(row);
-        setVoteIds([]);
         setHistoryOpen(true);
       },
       false,
@@ -1253,20 +1239,16 @@ export default function WorkflowDemo() {
                 id="workflow-step-4"
                 role="tabpanel"
                 aria-labelledby="review-tab-sources"
-                title="4. 多数投票建议与来源历史"
+                title="4. 来源历史与明确选用"
               >
                 <Typography.Paragraph>
-                  先在结果区打开某样本“来源历史”，选择固定版本的独立答案。严格过半才给建议；重复作者或派生来源拒绝。票数支持比例不是模型置信度。
+                  查看样本的历史答案，需求方可以明确选择一个可审核的来源版本。
                 </Typography.Paragraph>
                 <Table<ResultRow>
                   rowKey="resultId"
                   dataSource={history}
                   scroll={{ x: 950 }}
                   pagination={false}
-                  rowSelection={{
-                    selectedRowKeys: voteIds,
-                    onChange: setVoteIds,
-                  }}
                   columns={[
                     { title: '结果版本', dataIndex: 'resultId' },
                     { title: '来源', dataIndex: 'sourceKind' },
@@ -1322,105 +1304,7 @@ export default function WorkflowDemo() {
                     },
                   ]}
                 />
-                <Button
-                  disabled={busy || !historySample || !voteIds.length}
-                  onClick={() =>
-                    void act(
-                      `aggregate:${historySample?.sampleId}:${voteIds.join(',')}`,
-                      async (key) => {
-                        if (!historySample) return;
-                        const created = await api.aggregate(
-                          {
-                            algorithmId: 'majority-vote-v1',
-                            specVersionId: specs,
-                            inputs: [
-                              {
-                                sampleId: historySample.sampleId,
-                                resultIds: voteIds,
-                              },
-                            ],
-                            parameters: {},
-                          },
-                          key,
-                        );
-                        await api.aggregation(created.aggregationId);
-                        const output = await api.aggregationItems(
-                          created.aggregationId,
-                        );
-                        setAggregation({
-                          aggregationId: created.aggregationId,
-                          items: output.items,
-                        });
-                      },
-                    )
-                  }
-                >
-                  生成集成建议（不审核）
-                </Button>
-                {aggregation && (
-                  <Table
-                    rowKey="sampleId"
-                    dataSource={aggregation.items}
-                    scroll={{ x: 800 }}
-                    pagination={false}
-                    columns={[
-                      { title: '状态', dataIndex: 'status' },
-                      {
-                        title: '各类票数',
-                        render: (_, r) => JSON.stringify(r.voteCounts),
-                      },
-                      { title: '有效票数', dataIndex: 'validVoteCount' },
-                      {
-                        title: '投票支持比例',
-                        render: (_, r) => r.voteSupport ?? '无共识/不足',
-                      },
-                      {
-                        title: '需求方操作',
-                        render: (_, r) => (
-                          <Button
-                            disabled={busy || !r.suggestedResultId}
-                            onClick={() =>
-                              modal.confirm({
-                                title: '明确采用此集成建议？',
-                                onOk: () =>
-                                  act(
-                                    `adopt:${r.suggestedResultId}`,
-                                    async (key) => {
-                                      const current = rows.find(
-                                        (v) => v.sampleId === r.sampleId,
-                                      );
-                                      if (!current)
-                                        throw new Error(
-                                          '请在当前结果范围重新读取该样本',
-                                        );
-                                      await api.review(
-                                        {
-                                          action: 'ACCEPT',
-                                          items: [
-                                            {
-                                              sampleId: r.sampleId,
-                                              resultId: r.suggestedResultId,
-                                              baseReviewRevision:
-                                                current.reviewRevision,
-                                            },
-                                          ],
-                                          reason:
-                                            reason || '需求方明确采用集成建议',
-                                        },
-                                        key,
-                                      );
-                                    },
-                                  ),
-                              })
-                            }
-                          >
-                            明确采用建议
-                          </Button>
-                        ),
-                      },
-                    ]}
-                  />
-                )}
+
               </Card>
             </section>
             <section
@@ -1591,8 +1475,6 @@ export default function WorkflowDemo() {
                               setChosen([]);
                               setHistory([]);
                               setHistorySample(undefined);
-                              setVoteIds([]);
-                              setAggregation(undefined);
                               setRows([]);
                               setFinals([]);
                               setState(undefined);
