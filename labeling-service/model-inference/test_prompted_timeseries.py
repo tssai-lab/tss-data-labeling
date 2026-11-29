@@ -156,6 +156,33 @@ class PromptedTimeseriesTest(unittest.TestCase):
                     "response_format": {"schema": {"required": ["label"]}},
                 })
 
+    def test_online_http_error_records_provider_code_without_echoing_the_response(self):
+        endpoint = "https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions"
+        request_id = str(uuid4())
+        secret = "sk-fixture-private"
+        error_body = {"error": {"code": "Arrearage", "message": "private prompt and key " + secret},
+                      "request_id": request_id}
+        connection = {"protocol": "openai-chat", "model": "fixture", "endpoint": endpoint,
+                      "managedCredential": True, "apiKey": secret}
+        request = {"messages": [{"content": "{}"}], "response_format": {"schema": {"required": ["label"]}}}
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "maas.qianwenaiapi.com"}), \
+                patch.object(online_model, "build_opener") as opener:
+            opener.return_value.open.side_effect = HTTPError(
+                endpoint, 400, "Bad Request", {}, BytesIO(json.dumps(error_body).encode()),
+            )
+            with self.assertRaises(online_model.OnlineModelError) as failure:
+                online_model.predict(connection, request)
+        self.assertEqual(failure.exception.code, "MODEL_REQUEST_REJECTED")
+        detail = {"httpStatus": 400, "code": "Arrearage", "requestId": request_id}
+        self.assertEqual(failure.exception.provider_error, detail)
+        execution_id, sample_id = uuid4(), uuid4()
+        self.worker.infer = Mock(side_effect=failure.exception)
+        self.worker.call = Mock(return_value={"items": [{"sampleId": str(sample_id)}]})
+        self.worker.execute({"executionId": str(execution_id), "generation": 1})
+        written = next(call.args[2] for call in self.worker.call.call_args_list if call.args[0] == "PUT")
+        self.assertEqual(written["providerError"], detail)
+        self.assertNotIn(secret, json.dumps(written))
+
     def test_custom_model_receives_image_and_prediction_contract(self):
         image = "data:image/png;base64,fixture"
         schema = {"required": ["label"], "properties": {"label": {"enum": ["正常"]}}}

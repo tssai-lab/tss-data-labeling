@@ -218,7 +218,7 @@ class Worker:
                     except OnlineModelError as error:
                         if lost.is_set():
                             return
-                        self.fail_item(output_path, lease, error.code)
+                        self.fail_item(output_path, lease, error.code, error.provider_error)
                     except HTTPError as error:
                         if error.code != 422:
                             raise
@@ -238,9 +238,12 @@ class Worker:
             stop.set()
             thread.join(timeout=1)
 
-    def fail_item(self, path, lease, code):
-        self.call("PUT", path, dict(lease, status="FAILED", errorCode=code,
-                                    errorMessage="Model inference or candidate validation failed"))
+    def fail_item(self, path, lease, code, provider_error=None):
+        failure = dict(lease, status="FAILED", errorCode=code,
+                       errorMessage="Model inference or candidate validation failed")
+        if provider_error:
+            failure["providerError"] = provider_error
+        self.call("PUT", path, failure)
 
     def run_once(self):
         online = self.model["mode"] in {"image", "timeseries"} and os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").strip()
