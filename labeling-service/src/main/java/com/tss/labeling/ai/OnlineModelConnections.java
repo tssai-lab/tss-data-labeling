@@ -120,7 +120,7 @@ public class OnlineModelConnections {
         return new Selection(UUID.fromString(worker), store.read((String) rows.get(0).get("configuration")));
     }
 
-    private void admin(ActorContext actor) {
+    void admin(ActorContext actor) {
         store.enabled(actor);
         if (!actor.labelingAdmin()) throw error(403, "FORBIDDEN", "仅标注管理员可管理模型连接");
     }
