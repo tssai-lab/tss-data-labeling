@@ -148,7 +148,9 @@ export default function ServerWorkspace() {
     [suggestion, setSuggestion] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
   const [publishSelection, setPublishSelection] = useState<string[]>([]);
-  const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>('HUMAN');
+  const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>(
+    'HUMAN',
+  );
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -847,7 +849,7 @@ export default function ServerWorkspace() {
                     </span>
                   ),
                 },
-                ...(publishMode !== 'HUMAN' || tab === 'ai' || !!aiSession
+                ...(publishMode !== 'HUMAN' || tab === 'ai' || aiSession
                   ? [{ key: 'ai', label: 'AI 执行' }]
                   : []),
                 {
@@ -947,6 +949,9 @@ export default function ServerWorkspace() {
                   )}
                   running={!finishedExecutions.has(aiSession.execution.status)}
                   executionStatus={aiSession.execution.status}
+                  confidenceDescription={
+                    aiSession.execution.confidenceDescription
+                  }
                   onReview={() =>
                     navigate(`/labeling/projects/${projectId}?panel=review`)
                   }
@@ -1020,22 +1025,27 @@ export default function ServerWorkspace() {
                 onAiPublished={(selectedSamples, selectedVersion, plan) => {
                   const executionId = plan.aiExecutions?.[0]?.executionId;
                   if (!executionId) return;
-                  void ownerApi.execution(executionId).then((execution) => {
-                    if (execution.projectId !== current.projectId) return;
-                    setAiSession({
-                      projectId: current.projectId,
-                      samples: selectedSamples,
-                      version: selectedVersion,
-                      config: {
-                        modelId: execution.agentDisplayName || execution.modelVersion,
-                        instructions: '',
-                      },
-                      execution,
-                      results: [],
-                    });
-                    setTab('ai');
-                    navigate(`/labeling/projects/${projectId}?panel=ai`);
-                  }).catch((e) => setError(describeLabelingError(e)));
+                  void ownerApi
+                    .execution(executionId)
+                    .then((execution) => {
+                      if (execution.projectId !== current.projectId) return;
+                      setAiSession({
+                        projectId: current.projectId,
+                        samples: selectedSamples,
+                        version: selectedVersion,
+                        config: {
+                          modelId:
+                            execution.agentDisplayName ||
+                            execution.modelVersion,
+                          instructions: '',
+                        },
+                        execution,
+                        results: [],
+                      });
+                      setTab('ai');
+                      navigate(`/labeling/projects/${projectId}?panel=ai`);
+                    })
+                    .catch((e) => setError(describeLabelingError(e)));
                 }}
                 initialSelection={publishSelection}
                 project={current}
@@ -1053,6 +1063,11 @@ export default function ServerWorkspace() {
             {tab === 'review' && (
               <NativeReview
                 samples={samples}
+                confidenceDescription={
+                  aiSession?.projectId === projectId
+                    ? aiSession.execution.confidenceDescription
+                    : undefined
+                }
                 aiSources={groupExecutions.map((item) => ({
                   value: item.execution.executionId,
                   label: `${item.model} · ${({ QUEUED: '排队中', RUNNING: '执行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', CANCELLED: '已取消' } as Record<string, string>)[item.execution.status] || item.execution.status}`,

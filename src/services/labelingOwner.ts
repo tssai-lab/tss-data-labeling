@@ -5,7 +5,11 @@ import {
   pageQuery,
   post,
 } from './labeling';
-import type { AnnotatorSelection, ClassificationResult, Plan } from './labelingTasks';
+import type {
+  AnnotatorSelection,
+  ClassificationResult,
+  Plan,
+} from './labelingTasks';
 import type { ResultRow, Selection, SelectionItem } from './labelingWorkflow';
 
 /** Real contracts verified against backend f68b8a8 (2026-11-17). */
@@ -51,6 +55,7 @@ export type LiveExecution = {
   specVersionId: string;
   agentId: string;
   agentDisplayName?: string | null;
+  confidenceDescription?: string;
   agentActorId?: string;
   modelVersion: string;
   annotatorProviderId: string;
@@ -232,13 +237,16 @@ export type AggregationAlgorithm = {
   description: string;
   parametersSchema?: {
     type?: string;
-    properties?: Record<string, {
-      type?: string;
-      minimum?: number;
-      maximum?: number;
-      default?: number;
-      description?: string;
-    }>;
+    properties?: Record<
+      string,
+      {
+        type?: string;
+        minimum?: number;
+        maximum?: number;
+        default?: number;
+        description?: string;
+      }
+    >;
   };
 };
 export type AggregationItem = {

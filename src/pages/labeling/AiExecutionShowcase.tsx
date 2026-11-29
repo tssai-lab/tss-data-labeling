@@ -110,6 +110,7 @@ export default function AiExecutionShowcase({
   running,
   modelName,
   executionStatus,
+  confidenceDescription,
   instructions,
   versionNo,
   onReview,
@@ -122,6 +123,7 @@ export default function AiExecutionShowcase({
   progress: number;
   running: boolean;
   executionStatus?: string;
+  confidenceDescription?: string;
   modelName: string;
   instructions: string;
   versionNo?: number;
@@ -338,7 +340,9 @@ export default function AiExecutionShowcase({
                     : '执行过程中将逐步显示候选结果'}
             </div>
             <small className={ui.simulationNote}>
-              模型未提供置信度时显示为未知
+              {candidate?.confidence != null && confidenceDescription
+                ? confidenceDescription
+                : '模型未提供置信度时显示为未知'}
             </small>
           </section>
         </div>

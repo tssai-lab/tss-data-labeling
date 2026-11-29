@@ -45,6 +45,7 @@ export default function NativeAi({
   progress = 0,
   running = false,
   executionStatus,
+  confidenceDescription,
   submitting = false,
   onReview,
   demonstration = false,
@@ -59,6 +60,7 @@ export default function NativeAi({
   progress?: number;
   running?: boolean;
   executionStatus?: string;
+  confidenceDescription?: string;
   submitting?: boolean;
   onReview?: () => void;
   demonstration?: boolean;
@@ -127,6 +129,7 @@ export default function NativeAi({
         progress={progress}
         running={running}
         executionStatus={executionStatus}
+        confidenceDescription={confidenceDescription}
         modelName={
           modelOptions.find((model) => model.value === execution.modelId)
             ?.label || execution.modelId
