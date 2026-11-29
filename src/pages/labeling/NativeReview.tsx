@@ -38,6 +38,7 @@ export default function NativeReview({
   busy,
   onGuard,
   aiResults,
+  confidenceDescription,
   samples,
   onAiResultsChange,
   aiSources = [],
@@ -47,6 +48,7 @@ export default function NativeReview({
   project: NativeProject;
   samples: NativeSample[];
   aiResults?: DemoResult[];
+  confidenceDescription?: string;
   onAiResultsChange: (results: DemoResult[]) => Promise<void>;
   aiSources?: { value: string; label: string }[];
   selectedAiSource?: string;
@@ -224,6 +226,7 @@ export default function NativeReview({
             type="info"
             showIcon
             message="AI 候选来自本轮后台执行。核查确认后会保存到项目；未完成的结果不可确认。"
+            description={confidenceDescription}
           />
           <AiDemoReview
             projectId={project.projectId}
