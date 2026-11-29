@@ -26,6 +26,10 @@ test('freezes the selected scope and submits legacy agents and an online model i
   r.nodes('Checkbox')[1].props.onChange({ target: { checked: true } });
   r.render(); await flushHooks(); r.render();
   button(r, '下一步：配置任务').props.onClick(); r.render();
+  const modelTable = r.nodes('Table')[0];
+  const onlineModel = modelTable.props.dataSource.find((row) => row.connectionId === 'online-1');
+  assert.equal(onlineModel.displayName, 'test-model');
+  assert.equal(modelTable.props.columns[1].render(undefined, onlineModel), null);
   r.nodes('Table')[0].props.rowSelection.onChange(['agent-1', 'agent-2', 'online-1']); r.render();
   button(r, '下一步：确认发布').props.onClick(); await flushHooks(); r.render();
   assert.equal(selectedCalls[0].body.purpose, 'PUBLISH');
