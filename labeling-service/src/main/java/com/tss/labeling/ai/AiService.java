@@ -934,7 +934,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         if (e.get("online_model") != null) {
             JsonNode connection = read(e.get("online_model").toString());
             out.put("connectionId", connection.path("connectionId").asText());
-            out.put("agentDisplayName", connection.path("displayName").asText());
+            out.put("agentDisplayName", connection.path("model").asText());
             if ("openai-chat".equals(connection.path("protocol").asText()))
                 out.put("confidenceDescription", "整条样本的模型自评分数，未经准确率校准。");
         }
