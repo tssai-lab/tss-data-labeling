@@ -39,6 +39,7 @@ public class AiService {
     private final com.tss.labeling.usage.UsageEventRecorder usageEvents;
     private final int maxSamples;
     private final NativeTaskService nativeTasks;
+    private final OnlineModelCredentials onlineCredentials;
 
     @Value("${labeling.ai.worker-lease-seconds:120}")
     private int workerLeaseSeconds = 120;
@@ -50,7 +51,7 @@ public class AiService {
             com.tss.labeling.plugins.TaskPluginRegistry plugins,
             com.tss.labeling.annotators.AnnotatorProviderRegistry annotators,
             com.tss.labeling.usage.UsageEventRecorder usageEvents,
-            NativeTaskService nativeTasks,
+            NativeTaskService nativeTasks, OnlineModelCredentials onlineCredentials,
             @Value("${labeling.tasks.max-samples:10000}") int maxSamples) {
         this.db = db;
         this.json = json;
@@ -62,6 +63,7 @@ public class AiService {
         this.references = references;
         this.maxSamples = maxSamples;
         this.nativeTasks = nativeTasks;
+        this.onlineCredentials = onlineCredentials;
     }
 
     // ---------- 公开接口（需求方） ----------
@@ -425,16 +427,16 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
     // ---------- 内部工作端接口（D 调用） ----------
 
     @Transactional
-    public JsonNode claim(String workerKey, boolean onlineModels) {
+    public JsonNode claim(String workerKey, boolean onlineModels, boolean managedCredentials) {
         int leaseSeconds = validatedWorkerLeaseSeconds();
         Map<String,Object> agent = agent(workerKey);
         List<Map<String,Object>> rows = db.queryForList(
                         """
 SELECT id FROM ai_execution
 WHERE agent_actor_id=? AND (status='QUEUED' OR (status='RUNNING' AND lease_until < CURRENT_TIMESTAMP))
-  AND (? OR online_model IS NULL)
+  AND (online_model IS NULL OR (? AND (? OR NOT jsonb_exists(online_model, 'encryptedApiKey'))))
 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-""", agent.get("actor_id"), onlineModels);
+""", agent.get("actor_id"), onlineModels, managedCredentials);
         if (rows.isEmpty()) return null;
         UUID id = (UUID) rows.get(0).get("id");
         db.update(
@@ -444,6 +446,17 @@ UPDATE ai_execution SET status='RUNNING', generation=generation+1, revision=revi
 WHERE id=?
 """, agent.get("actor_id"), leaseSeconds, id);
         return claimView(id);
+    }
+
+    @Transactional(readOnly = true)
+    public JsonNode modelCredential(String workerKey, UUID id, long generation) {
+        Map<String,Object> worker = agent(workerKey);
+        Map<String,Object> execution = one("SELECT * FROM ai_execution WHERE id=?", id);
+        checkLease(worker, execution, generation);
+        Object online = execution.get("online_model");
+        JsonNode config = online == null ? json.nullNode() : read(online.toString());
+        if (!config.hasNonNull("encryptedApiKey")) throw error(404, "RESOURCE_NOT_FOUND", "执行未配置托管凭据");
+        return json.createObjectNode().put("apiKey", onlineCredentials.decrypt(config));
     }
 
     @Transactional
@@ -973,7 +986,11 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("resultFormat", validator.format((UUID) e.get("spec_version_id")));
         out.put("editorConfig", read((String) spec.get("editor_config")));
         out.put("specInstructions", spec.get("instructions"));
-        if (e.get("online_model") != null) out.put("onlineModel", read(e.get("online_model").toString()));
+        if (e.get("online_model") != null) {
+            var config = (com.fasterxml.jackson.databind.node.ObjectNode) read(e.get("online_model").toString());
+            if (config.remove("encryptedApiKey") != null) config.put("managedCredential", true);
+            out.put("onlineModel", config);
+        }
         out.put("instructions", one("SELECT instructions FROM publication_round WHERE id=?", e.get("round_id")).get("instructions"));
         out.put("modelVersion", e.get("model_version"));
         out.put("supportsReference", agent.get("supports_reference"));

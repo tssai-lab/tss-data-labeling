@@ -22,12 +22,21 @@ public class AiWorkerController {
 
     @PostMapping("/executions/claim")
     public ResponseEntity<JsonNode> claim(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
-            @RequestParam(defaultValue = "false") boolean onlineModels) {
-        JsonNode result = ai.claim(workerKey, onlineModels);
+            @RequestParam(defaultValue = "false") boolean onlineModels,
+            @RequestParam(defaultValue = "false") boolean managedCredentials) {
+        JsonNode result = ai.claim(workerKey, onlineModels, managedCredentials);
         if (result == null) {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/executions/{executionId}/credential")
+    public ResponseEntity<JsonNode> modelCredential(
+            @RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
+            @PathVariable UUID executionId, @RequestParam long generation) {
+        return ResponseEntity.ok().header("Cache-Control", "private, no-store")
+                .body(ai.modelCredential(workerKey, executionId, generation));
     }
 
     @PostMapping("/executions/{executionId}/heartbeat")
