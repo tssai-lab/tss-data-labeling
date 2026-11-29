@@ -480,12 +480,13 @@ class ImportIntegrationTest {
         var service = context.getBean(com.tss.labeling.ai.OnlineModelConnections.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", workerId);
         try {
-            var connectionBody = Map.of("displayName", "在线测试模型", "protocol", "openai-chat", "model", "fixture-model",
+            var connectionBody = Map.of("protocol", "openai-chat", "model", "fixture-model",
                     "endpoint", "https://models.example.test/v1/chat/completions", "apiKeyEnv", "LABELING_MODEL_API_KEY_TEST");
             taskPost("/admin/model-connections", "owner", UUID.randomUUID().toString(), connectionBody, 403);
             var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(), connectionBody, 201);
             String connectionId = connection.path("connectionId").asText();
             assertFalse(connection.has("apiKeyEnv"));
+            assertEquals("fixture-model", connection.path("displayName").asText());
             var items = new java.util.ArrayList<Map<String,Object>>();
             for (JsonNode row : resultGet(base + "/results?specVersionId=" + spec, "owner", 200).path("items"))
                 items.add(Map.of("sampleId", row.path("sampleId").asText(), "reviewRevision", row.path("reviewRevision").asLong()));
@@ -497,6 +498,7 @@ class ImportIntegrationTest {
             var execution = receipt.path("executions").get(0);
             assertEquals(connectionId, execution.path("connectionId").asText());
             assertEquals("fixture-model", execution.path("modelVersion").asText());
+            assertEquals("fixture-model", execution.path("agentDisplayName").asText());
             assertFalse(execution.has("onlineModel"));
             mvc.perform(delete(API + "/admin/model-connections/" + connectionId).header("Authorization", "Bearer admin-test"))
                     .andExpect(status().isOk());
