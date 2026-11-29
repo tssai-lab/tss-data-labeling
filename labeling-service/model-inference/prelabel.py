@@ -1,7 +1,10 @@
 """Standalone model adapters. Read a request file and write candidates as JSON."""
 
+from __future__ import annotations
+
 import argparse
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from functools import lru_cache
 
 from energy_evidence import DEFAULT_RULES, day_candidates, energy_candidates, select_energy_candidates
@@ -13,6 +16,12 @@ import sys
 
 
 MAX_ENERGY_RATIONALE_LENGTH = 96
+
+
+@dataclass
+class Prediction:
+    candidates: list
+    confidence: float | None = None
 
 
 def result(binding, kind, value):
@@ -199,11 +208,16 @@ def series_result(binding, regions, daily_label, rationale):
 
 
 def prompted(request):
+    return prompted_prediction(request).candidates
+
+
+def prompted_prediction(request):
     binding = request["binding"]
     label_schema = {"type": "string", "enum": binding["labels"]}
     is_series = request.get("mode") == "timeseries"
     sample = request.get("sample")
     grounded_energy = is_series and "legacyEnergyRules" in request
+    online = request.get("onlineModel")
     if is_series:
         if request.get("image"):
             raise ValueError("Time-series mode requires numeric input")
@@ -260,9 +274,9 @@ def prompted(request):
                     "when its evidence is sufficient. Use 待复核 when evidence is insufficient or conflicting."
                 )
                 if not evidence and len(daily_labels) == 1:
-                    return energy_result(binding, times, [], "待复核", daily_evidence)
+                    return Prediction(energy_result(binding, times, [], "待复核", daily_evidence))
             elif not evidence:
-                return []
+                return Prediction([])
         else:
             sample.update(request.get("seriesMetadata", {}))
             daily = binding.get("daily")
@@ -288,6 +302,16 @@ def prompted(request):
         instruction = "Select one configured label. Return JSON with a single label field."
     if is_series:
         instruction += " Return one JSON object with only the requested fields."
+    required = list(properties)
+    if online is not None:
+        properties["confidence"] = {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+        if online.get("protocol") == "openai-chat":
+            required.append("confidence")
+            instruction += (
+                " Include confidence as one number from 0 to 1 for the entire sample prediction. "
+                "Estimate how well the available evidence supports all returned labels and intervals. "
+                "Use null when you cannot assess confidence."
+            )
     prompt = {
         "task": instruction, "labels": binding["labels"],
         "guidelines": request["guidelines"], "sample": sample,
@@ -315,10 +339,9 @@ def prompted(request):
         "temperature": 0,
         "response_format": {"type": "json_object", "schema": {
             "type": "object", "properties": properties,
-            "required": list(properties), "additionalProperties": False,
+            "required": required, "additionalProperties": False,
         }},
     }
-    online = request.get("onlineModel")
     if online is not None:
         from online_model import predict
 
@@ -344,14 +367,15 @@ def prompted(request):
                                request["projector"] if request.get("image") else None)
         response = model.create_chat_completion(**completion)
         output = json.loads(response["choices"][0]["message"]["content"])
+    confidence = output.get("confidence") if online is not None else None
     if grounded_energy:
         selected = select_energy_candidates(evidence, output["selectedIds"])
         if binding.get("daily"):
             daily_label = output["dailyLabel"]
             if daily_label not in daily_labels:
                 raise ValueError("Model selected a daily label without sufficient evidence")
-            return energy_result(binding, times, selected, daily_label, daily_evidence)
-        return energy_result(binding, times, selected)
+            return Prediction(energy_result(binding, times, selected, daily_label, daily_evidence), confidence)
+        return Prediction(energy_result(binding, times, selected), confidence if selected else None)
     if is_series:
         regions = prompted_intervals(binding, times, output["intervals"])
         if binding.get("daily"):
@@ -360,9 +384,9 @@ def prompted(request):
                 if len(rationale) > MAX_ENERGY_RATIONALE_LENGTH:
                     raise ValueError("Model judgment rationale exceeded the length limit")
                 rationale = " ".join(rationale.split())
-            return series_result(binding, regions, output["dailyLabel"], rationale)
-        return regions
-    return [result(binding, "choices", {"choices": [output["label"]]})]
+            return Prediction(series_result(binding, regions, output["dailyLabel"], rationale), confidence)
+        return Prediction(regions, confidence if regions else None)
+    return Prediction([result(binding, "choices", {"choices": [output["label"]]})], confidence)
 
 
 def prompted_intervals(binding, times, predictions):
@@ -446,9 +470,10 @@ def main():
     parser.add_argument("request", type=Path)
     args = parser.parse_args()
     request = json.loads(args.request.read_text(encoding="utf-8-sig"))
-    infer = {"yolo": yolo, "grounded": grounded, "prompted": prompted, "timeseries": timeseries}
+    infer = {"yolo": yolo, "grounded": grounded, "timeseries": timeseries}
     with redirect_stdout(sys.stderr):
-        candidates = infer[args.model](request)
+        prediction = prompted_prediction(request) if args.model == "prompted" else Prediction(infer[args.model](request))
+    candidates = prediction.candidates
     if args.model in {"yolo", "grounded"}:
         from PIL import Image
 
@@ -459,7 +484,7 @@ def main():
                 candidate.update(original_width=width, original_height=height)
     for index, candidate in enumerate(candidates):
         candidate["id"] = f"prediction-{index}"
-    print(json.dumps({"annotations": candidates, "confidence": None}, ensure_ascii=False, allow_nan=False))
+    print(json.dumps({"annotations": candidates, "confidence": prediction.confidence}, ensure_ascii=False, allow_nan=False))
 
 
 if __name__ == "__main__":

@@ -129,7 +129,7 @@ class Worker:
                 for key in ("station", "date", "context"):
                     if key in task_data:
                         context[key] = task_data[key]
-            return prelabel.prompted(request)
+            return prelabel.prompted_prediction(request)
 
         resource, = [item for item in input_data["resources"] if item["field"] == source]
         suffix = {"image/jpeg": ".jpg", "image/png": ".png"}.get(resource["mediaType"])
@@ -144,7 +144,7 @@ class Worker:
             request["image"] = str(image)
             if mode == "image":
                 request.pop("mode", None)
-                return prelabel.prompted(request)
+                return prelabel.prompted_prediction(request)
 
             from PIL import Image
 
@@ -159,7 +159,7 @@ class Worker:
                 width, height = opened.size
             for candidate in candidates:
                 candidate.update(original_width=width, original_height=height)
-            return candidates
+            return prelabel.Prediction(candidates)
 
     def execute(self, execution):
         execution_id = UUID(execution["executionId"])
@@ -193,7 +193,8 @@ class Worker:
                     sample_id = UUID(item["sampleId"])
                     output_path = f"{path}/outputs/{sample_id}"
                     try:
-                        candidates = self.infer(f"{path}/samples/{sample_id}", lease, execution)
+                        prediction = self.infer(f"{path}/samples/{sample_id}", lease, execution)
+                        candidates = prediction.candidates
                         for index, candidate in enumerate(candidates):
                             candidate["id"] = f"prediction-{index}"
                         if lost.is_set():
@@ -201,7 +202,8 @@ class Worker:
                         result = {"result": candidates}
                         if not candidates:
                             result["emptyReason"] = "模型未生成有依据的标注候选"
-                        self.call("PUT", output_path, dict(lease, status="SUCCEEDED", result=result))
+                        self.call("PUT", output_path, dict(lease, status="SUCCEEDED", result=result,
+                                                          confidence=prediction.confidence))
                     except OnlineModelError as error:
                         if lost.is_set():
                             return

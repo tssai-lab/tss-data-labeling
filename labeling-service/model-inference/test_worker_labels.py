@@ -37,11 +37,12 @@ class WorkerLabelsTest(unittest.TestCase):
         model = Mock()
         model.create_chat_completion.side_effect = respond
         with patch.object(prelabel, "prompted_model", return_value=model):
-            candidates = worker.infer("/sample", {"generation": 1}, {
+            prediction = worker.infer("/sample", {"generation": 1}, {
                 "editorConfig": {"labelConfig": IMAGE_CONFIG},
                 "specInstructions": "发现表面裂痕就标异常。",
             })
-        self.assertEqual(candidates[0]["value"]["choices"], ["label_31e67818e7804b2d5b7493f1196399a3"])
+        self.assertEqual(prediction.candidates[0]["value"]["choices"], ["label_31e67818e7804b2d5b7493f1196399a3"])
+        self.assertIsNone(prediction.confidence)
 
     def test_energy_daily_and_interval_controls_use_their_own_aliases(self):
         xml = Path(__file__).with_name("energy-prelabel.xml").read_text(encoding="utf-8")
