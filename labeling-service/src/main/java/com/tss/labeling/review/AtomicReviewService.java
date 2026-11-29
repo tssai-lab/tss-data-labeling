@@ -69,6 +69,19 @@ public class AtomicReviewService {
                 true);
         for (var item : scope.items()) {
             boolean accept = "ACCEPT".equals(input.action());
+            if (accept && Boolean.TRUE.equals(s.db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM sample_review WHERE project_id=? AND sample_id=?"
+                            + " AND status='ACCEPTED')",
+                    Boolean.class, project, item.sampleId())))
+                throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+            if (!accept)
+                s.db.update(
+                        "UPDATE sample_review SET status='NEEDS_REVISION', source_kind=NULL,"
+                                + " submission_id=NULL, execution_id=NULL, result_id=NULL,"
+                                + " revision=revision+1, updated_at=CURRENT_TIMESTAMP"
+                                + " WHERE project_id=? AND sample_id=? AND status='ACCEPTED'"
+                                + " AND spec_version_id<>?",
+                        project, item.sampleId(), scope.specVersionId());
             var c =
                     accept
                             ? scopes.candidate(

@@ -50,6 +50,7 @@ public class ReviewService {
             return previous;
         }
         if("ARCHIVED".equals(s.get("project_status")))throw error(409,"PROJECT_ARCHIVED","归档项目不可修改结果");
+        Set<UUID> superseded = supersededSamples(submissionId);
         Set<UUID> seen = new HashSet<>();
         for (ReviewController.ItemInput item : items) {
             if (!seen.add(item.sampleId())) {
@@ -58,6 +59,14 @@ public class ReviewService {
             if (!ITEM_ACTIONS.contains(item.action())) {
                 throw error(422, "INVALID_REQUEST", "审核动作无效");
             }
+            String previousAction = db.query(
+                    "SELECT action FROM review_item WHERE submission_id=? AND sample_id=?",
+                    rs -> rs.next() ? rs.getString(1) : null,
+                    submissionId, item.sampleId());
+            if ("REJECT".equals(previousAction) && !"REJECT".equals(item.action()))
+                throw error(409, "RESULT_RETURNED_FOR_REWORK", "该提交已标记重标，不能再确认或修改");
+            if (superseded.contains(item.sampleId()))
+                throw error(409, "RESULT_SUPERSEDED", "该原提交已由重标结果确认，不能再次核查");
             apply(actor, submissionId, s.get("project_id"), item.sampleId(), item.action(), item.reason(), item.result());
         }
         JsonNode response = view(submissionId, s);
@@ -80,17 +89,22 @@ public class ReviewService {
         if (!DECISION_ACTIONS.contains(input.action())) {
             throw error(422, "INVALID_REQUEST", "整份决策仅支持接受/退回/待修正");
         }
+        Set<UUID> superseded = supersededSamples(submissionId);
         var rows = db.queryForList(
                         "SELECT sample_id, result::text AS result FROM submission_item WHERE"
                             + " submission_id=? ORDER BY sample_id",
                 submissionId);
         for (var row : rows) {
             UUID sampleId = (UUID) row.get("sample_id");
+            if (superseded.contains(sampleId))
+                throw error(409, "RESULT_SUPERSEDED", "该原提交已由重标结果确认，不能再次核查");
             String before = (String) row.get("result");
             String itemAction = db.query(
                     "SELECT action FROM review_item WHERE submission_id=? AND sample_id=?",
                     rs -> rs.next() ? rs.getString(1) : null,
                     submissionId, sampleId);
+            if ("REJECT".equals(itemAction) && !"REJECT".equals(input.action()))
+                throw error(409, "RESULT_RETURNED_FOR_REWORK", "该提交已标记重标，不能再确认或修改");
             // 整份接受保留逐项修改后的答案；其他决策覆盖逐项状态。
             if (!("ACCEPT".equals(input.action()) && "MODIFY".equals(itemAction))) {
                 upsert(submissionId, sampleId, input.action(), null, null, input.reason(), actor.actorId());
@@ -201,6 +215,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
                         """, submissionId);
         UUID projectId = (UUID) submission.get("project_id");
         UUID specVersionId = (UUID) submission.get("spec_version_id");
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                projectId + ":" + sampleId);
         one("SELECT id FROM sample WHERE id=? AND project_id=?", sampleId, projectId);
 
         boolean accepted = "ACCEPT".equals(action) || "MODIFY".equals(action);
@@ -213,9 +229,36 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
                         WHERE project_id=? AND sample_id=? AND spec_version_id=? FOR UPDATE
                         """, rs -> rs.next() ? rs.getLong(1) : 0L, projectId, sampleId, specVersionId);
         long beforeRevision = oldRevision == null ? 0L : oldRevision;
-        long afterRevision = beforeRevision + 1;
+        Map<String, Object> acceptedReview = db.query(
+                "SELECT submission_id, source_kind FROM sample_review WHERE project_id=?"
+                        + " AND sample_id=? AND status='ACCEPTED' FOR UPDATE",
+                rs -> {
+                    if (!rs.next()) return Map.of();
+                    Map<String, Object> row = new HashMap<>();
+                    row.put("submission_id", rs.getObject("submission_id", UUID.class));
+                    row.put("source_kind", rs.getString("source_kind"));
+                    return row;
+                }, projectId, sampleId);
+        boolean currentAccepted = !acceptedReview.isEmpty();
+        UUID currentSubmission = (UUID) acceptedReview.get("submission_id");
+        boolean modifyingAcceptedSubmission = "MODIFY".equals(action)
+                && currentAccepted && "HUMAN".equals(acceptedReview.get("source_kind"))
+                && submissionId.equals(currentSubmission);
+        if (accepted && currentAccepted && !modifyingAcceptedSubmission)
+            throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+        boolean acceptedByAnotherSubmission = currentAccepted && !submissionId.equals(currentSubmission);
+        long afterRevision = acceptedByAnotherSubmission ? beforeRevision : beforeRevision + 1;
 
-        db.update(
+        if (!accepted)
+            db.update(
+                    "UPDATE sample_review SET status='NEEDS_REVISION', source_kind=NULL,"
+                            + " submission_id=NULL, execution_id=NULL, result_id=NULL,"
+                            + " revision=revision+1, updated_at=CURRENT_TIMESTAMP"
+                            + " WHERE project_id=? AND sample_id=? AND status='ACCEPTED'"
+                            + " AND spec_version_id<>?",
+                    projectId, sampleId, specVersionId);
+
+        if (!acceptedByAnotherSubmission) db.update(
                 """
 INSERT INTO sample_review(project_id,sample_id,spec_version_id,status,source_kind,submission_id,
   execution_id,reviewed_by,reason,revision)
@@ -265,11 +308,22 @@ ON CONFLICT (project_id,sample_id,spec_version_id) DO UPDATE SET
         }
         var items = db.queryForList(
                         """
-SELECT sample_id AS "sampleId", action, result_format AS "resultFormat",
-  result::text AS result, reason, reviewed_by AS "reviewedBy", reviewed_at::text AS "reviewedAt"
-FROM review_item WHERE submission_id=? ORDER BY sample_id
+SELECT si.sample_id AS "sampleId", ri.action, ri.result_format AS "resultFormat",
+  ri.result::text AS result, ri.reason, ri.reviewed_by AS "reviewedBy",
+  ri.reviewed_at::text AS "reviewedAt",
+  EXISTS(SELECT 1 FROM sample_review sr WHERE sr.project_id=sub.project_id
+    AND sr.sample_id=si.sample_id AND sr.status='ACCEPTED') AS "sampleAccepted",
+  EXISTS(SELECT 1 FROM sample_review sr WHERE sr.project_id=sub.project_id
+    AND sr.sample_id=si.sample_id AND sr.status='ACCEPTED' AND sr.source_kind='HUMAN'
+    AND sr.submission_id=si.submission_id) AS "acceptedByThisSubmission"
+FROM submission_item si
+JOIN submission sub ON sub.id=si.submission_id
+LEFT JOIN review_item ri ON ri.submission_id=si.submission_id AND ri.sample_id=si.sample_id
+WHERE si.submission_id=? ORDER BY si.sample_id
 """, submissionId);
+        Set<UUID> superseded = supersededSamples(submissionId);
         for (var item : items) {
+            item.put("superseded", superseded.contains((UUID) item.get("sampleId")));
             if (item.get("result") != null) {
                 item.put("result", read((String) item.get("result")));
             }
@@ -281,6 +335,38 @@ FROM review_item WHERE submission_id=? ORDER BY sample_id
         response.put("sampleCount", total);
         response.put("items", items);
         return json.valueToTree(response);
+    }
+
+    /** 找出已被后续重标提交并确认的旧样本答案。 */
+    private Set<UUID> supersededSamples(UUID submissionId) {
+        var rows = db.queryForList(
+                """
+                WITH RECURSIVE descendants(sample_id, submission_id) AS (
+                  SELECT old_item.sample_id, child_submission.id
+                  FROM submission_item old_item
+                  JOIN round_item item ON item.sample_id=old_item.sample_id
+                    AND item.reference_result_id=?
+                  JOIN assignment child_assignment ON child_assignment.round_id=item.round_id
+                    AND child_assignment.status='SUBMITTED'
+                  JOIN submission child_submission ON child_submission.assignment_id=child_assignment.id
+                  WHERE old_item.submission_id=?
+                  UNION
+                  SELECT prior.sample_id, child_submission.id
+                  FROM descendants prior
+                  JOIN round_item item ON item.sample_id=prior.sample_id
+                    AND item.reference_result_id=prior.submission_id
+                  JOIN assignment child_assignment ON child_assignment.round_id=item.round_id
+                    AND child_assignment.status='SUBMITTED'
+                  JOIN submission child_submission ON child_submission.assignment_id=child_assignment.id
+                )
+                SELECT DISTINCT d.sample_id AS "sampleId"
+                FROM descendants d
+                JOIN review_event e ON e.submission_id=d.submission_id AND e.sample_id=d.sample_id
+                WHERE e.action IN ('SUBMISSION_ACCEPT','SUBMISSION_MODIFY')
+                """, submissionId, submissionId);
+        Set<UUID> sampleIds = new HashSet<>();
+        for (var row : rows) sampleIds.add((UUID) row.get("sampleId"));
+        return sampleIds;
     }
 
     /** owner 或提交者均可查看审核结论。 */
