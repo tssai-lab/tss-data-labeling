@@ -384,10 +384,11 @@ export default function ServerWorkspace() {
                     : '待核查'
                 : '执行失败',
               reviewable: output.reviewable,
-              reason:
-                savedReviews.get(output.sampleId)?.reason ||
-                output.errorMessage ||
-                output.errorCode,
+              reason: succeeded
+                ? savedReviews.get(output.sampleId)?.reason
+                : [output.errorMessage, output.errorCode]
+                    .filter(Boolean)
+                    .join(' · '),
             },
           ];
         });
