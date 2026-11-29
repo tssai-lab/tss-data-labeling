@@ -19,13 +19,11 @@ import {
 
 type ConnectionSummary = {
   connectionId: string;
-  displayName: string;
   modelVersion: string;
   credentialSource?: 'MANAGED' | 'WORKER_ENV' | 'NONE';
 };
 
 type ConnectionInput = {
-  displayName: string;
   protocol: 'openai-chat' | 'prediction-v1';
   endpoint: string;
   model: string;
@@ -88,6 +86,8 @@ export default function OnlineModelRegistration() {
         '/admin/model-connections',
         {
           ...values,
+          // Older backend releases still require this field.
+          displayName: values.model,
           apiKey,
           enableThinking:
             values.protocol === 'openai-chat' ? values.enableThinking : null,
@@ -171,13 +171,6 @@ export default function OnlineModelRegistration() {
       >
         <Space wrap align="start">
           <Form.Item
-            name="displayName"
-            label="显示名称"
-            rules={[{ required: true, whitespace: true }]}
-          >
-            <Input maxLength={200} />
-          </Form.Item>
-          <Form.Item
             name="protocol"
             label="接口协议"
             rules={[{ required: true }]}
@@ -245,7 +238,6 @@ export default function OnlineModelRegistration() {
         size="small"
         dataSource={connections}
         columns={[
-          { title: '模型', dataIndex: 'displayName' },
           { title: '模型 ID', dataIndex: 'modelVersion' },
           {
             title: '凭据',
@@ -280,7 +272,7 @@ export default function OnlineModelRegistration() {
       <Modal
         open={Boolean(rotating)}
         title={
-          rotating ? `更换 API Key · ${rotating.displayName}` : '更换 API Key'
+          rotating ? `更换 API Key · ${rotating.modelVersion}` : '更换 API Key'
         }
         okText="测试并保存"
         cancelText="取消"
