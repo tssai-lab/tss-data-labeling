@@ -478,6 +478,7 @@ class ImportIntegrationTest {
         String credential = UUID.randomUUID().toString();
         String workerId = agent("IMAGE_CLASSIFICATION", credential);
         var service = context.getBean(com.tss.labeling.ai.OnlineModelConnections.class);
+        var ai = context.getBean(com.tss.labeling.ai.AiService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", workerId);
         try {
             var connectionBody = Map.of("protocol", "openai-chat", "model", "fixture-model",
@@ -492,6 +493,18 @@ class ImportIntegrationTest {
                 items.add(Map.of("sampleId", row.path("sampleId").asText(), "reviewRevision", row.path("reviewRevision").asLong()));
             var selection = taskPost(base + "/result-selections", "owner", UUID.randomUUID().toString(),
                     Map.of("purpose", "PUBLISH", "specVersionId", spec, "items", items), 201);
+            assertTrue(resultGet("/agents?taskType=IMAGE_CLASSIFICATION", "owner", 200)
+                    .findValuesAsText("agentId").contains(workerId));
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", workerId);
+            assertFalse(resultGet("/agents?taskType=IMAGE_CLASSIFICATION", "owner", 200)
+                    .findValuesAsText("agentId").contains(workerId));
+            mvc.perform(post(API + base + "/ai-executions").header("Authorization", "Bearer owner")
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType("application/json")
+                            .content(json.writeValueAsString(Map.of("specVersionId", spec, "agentId", workerId,
+                                    "selectionId", selection.path("selectionId").asText()))))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.error.code").value("LOCAL_MODEL_DISABLED"));
             var receipt = taskPost(base + "/publication-groups", "owner", UUID.randomUUID().toString(),
                     Map.of("specVersionId", spec, "selectionId", selection.path("selectionId").asText(),
                             "human", false, "connectionIds", java.util.List.of(connectionId), "reopenAccepted", false), 201);
@@ -521,6 +534,7 @@ class ImportIntegrationTest {
             assertEquals(claim.path("onlineModel"), worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
                     .path("onlineModel"));
         } finally {
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", "");
             org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", "");
         }
     }

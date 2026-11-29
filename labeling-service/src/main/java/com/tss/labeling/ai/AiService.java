@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class AiService {
@@ -43,6 +44,17 @@ public class AiService {
 
     @Value("${labeling.ai.worker-lease-seconds:120}")
     private int workerLeaseSeconds = 120;
+
+    private Set<UUID> onlineOnlyAgentIds = Set.of();
+
+    @Value("${LABELING_ONLINE_ONLY_AGENT_IDS:}")
+    void configureOnlineOnlyAgents(String ids) {
+        onlineOnlyAgentIds = Arrays.stream(ids.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .map(UUID::fromString)
+                .collect(Collectors.toUnmodifiableSet());
+    }
 
     public AiService(JdbcTemplate db, ObjectMapper json, ImportStorage storage, OutcomeService outcomes,
             com.tss.labeling.tasks.TaskResultValidator validator,
@@ -77,7 +89,9 @@ SELECT id AS "agentId", display_name AS "displayName", task_type AS "taskType",
   model_version AS "modelVersion", supports_reference AS "supportsReference",
   confidence_description AS "confidenceDescription", capabilities::text AS "capabilitiesJson", enabled
 FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY display_name
-""", taskType, taskType);
+""", taskType, taskType).stream()
+                .filter(row -> !onlineOnlyAgentIds.contains(row.get("agentId")))
+                .toList();
         rows.forEach(row -> {
             JsonNode capabilities = read((String) row.remove("capabilitiesJson"));
             row.put("providerId", "ai-agent-worker");
@@ -207,6 +221,8 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
         String hash = hash(write(onlineModel == null ? input : List.of(input, onlineModel)));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
+        if (onlineModel == null && onlineOnlyAgentIds.contains(input.agentId()))
+            throw error(422, "LOCAL_MODEL_DISABLED", "本地推理已停用，请选择在线模型后发布");
         Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=? AND project_id=?", input.specVersionId(), project);
         if (!Objects.equals(spec.get("task_type"), p.get("task_type"))) throw error(409,"SPEC_MISMATCH","规范任务类型不匹配");
         var agentRows = db.queryForList("SELECT * FROM ai_agent_config WHERE id=? AND enabled=TRUE", input.agentId());
