@@ -522,11 +522,21 @@ class ImportIntegrationTest {
             assertEquals(spec, claim.path("specVersionId").asText());
             String executionId = claim.path("executionId").asText();
             long generation = claim.path("generation").asLong();
+            String providerRequestId = UUID.randomUUID().toString();
             for (var item : items) {
                 worker("PUT", "/executions/" + executionId + "/outputs/" + item.get("sampleId"), credential,
-                        Map.of("generation", generation, "status", "FAILED", "errorCode", "MODEL_RATE_LIMITED"), 200);
+                        Map.of("generation", generation, "status", "FAILED", "errorCode", "MODEL_REQUEST_REJECTED",
+                                "errorMessage", "provider raw secret must not appear",
+                                "providerError", Map.of("httpStatus", 400, "code", "Arrearage", "requestId", providerRequestId)), 200);
             }
+            var liveError = resultGet("/ai-executions/" + executionId + "/results", "owner", 200).path("items").get(0);
+            assertEquals("Arrearage", liveError.path("providerError").path("code").asText());
             worker("POST", "/executions/" + executionId + "/finish", credential, Map.of("generation", generation), 200);
+            var frozenError = resultGet("/ai-executions/" + executionId + "/results", "owner", 200).path("items").get(0);
+            assertEquals(liveError.path("providerError"), frozenError.path("providerError"));
+            assertTrue(frozenError.path("errorMessage").asText().contains("欠费"));
+            assertTrue(frozenError.path("errorMessage").asText().contains(providerRequestId));
+            assertFalse(frozenError.toString().contains("provider raw secret"));
             var finished = resultGet("/ai-executions/" + executionId, "owner", 200);
             var retried = taskPost("/ai-executions/" + executionId + "/retries", "owner", UUID.randomUUID().toString(),
                     Map.of("baseRevision", finished.path("revision").asLong()), 201);
