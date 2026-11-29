@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.tss.labeling.identity.ActorService.ActorContext;
-import com.tss.labeling.tasks.TaskService;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -21,10 +20,9 @@ public class NativeTaskService {
     private final ObjectMapper json;
     private final ImportService imports;
     private final ImportStorage storage;
-    private final TaskService tasks;
     private final NativeInputParser parser;
-    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,TaskService tasks,NativeInputParser parser) {
-        this.db=db;this.json=json;this.imports=imports;this.storage=storage;this.tasks=tasks;
+    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,NativeInputParser parser) {
+        this.db=db;this.json=json;this.imports=imports;this.storage=storage;
         this.parser=parser;
     }
 
@@ -90,7 +88,7 @@ public class NativeTaskService {
 
     @Transactional
     public JsonNode referenceTask(ActorContext actor,UUID assignment,UUID sample){
-        tasks.file(actor,assignment,sample);
+        assignmentDataAccess(actor,assignment,sample);
         var version=one("""
             SELECT s.project_id,sv.editor_config::text AS config FROM assignment a
             JOIN round_item r ON r.round_id=a.round_id AND r.sample_id=?
@@ -368,6 +366,43 @@ public class NativeTaskService {
         var out=json.createObjectNode();out.set("items",json.valueToTree(rows));
         if(more)out.put("nextCursor",rows.get(rows.size()-1).get("resourceId").toString());else out.putNull("nextCursor");
         return out;
+    }
+
+    @Transactional
+    public JsonNode deleteInputResource(ActorContext actor, UUID project, UUID resource) {
+        owner(actor, project);
+        String projectStatus = (String) one(
+                "SELECT status FROM project WHERE id=? FOR UPDATE", project).get("status");
+        if (!List.of("DRAFT", "OPEN").contains(projectStatus))
+            throw error(409, "PROJECT_CLOSED", "项目当前只读，不能删除导入文件");
+
+        var resourceRow = one(
+                "SELECT batch_id FROM input_resource WHERE id=? AND project_id=? FOR UPDATE",
+                resource, project);
+        UUID batch = (UUID) resourceRow.get("batch_id");
+        String batchStatus = (String) one(
+                "SELECT status FROM import_batch WHERE id=? AND project_id=? FOR UPDATE",
+                batch, project).get("status");
+        if (!"READY".equals(batchStatus))
+            throw error(409, "IMPORT_NOT_READY", "只有已解析完成的导入文件可以删除");
+        if (!db.queryForList("SELECT id FROM sample WHERE batch_id=? LIMIT 1", batch).isEmpty())
+            throw error(409, "RESOURCE_BATCH_IN_USE", "该批次已生成样本，不能删除其中的导入文件");
+
+        db.update("DELETE FROM input_resource WHERE id=? AND project_id=?", resource, project);
+        db.update("UPDATE import_batch SET resource_count=(SELECT count(*) FROM input_resource WHERE batch_id=?) WHERE id=?",
+                batch, batch);
+        org.springframework.transaction.support.TransactionSynchronizationManager
+                .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            storage.deleteResourceFiles(batch, resource);
+                        } catch (IOException ignored) {
+                            // 数据库记录已删除；清理失败只会留下不可见的缓存文件。
+                        }
+                    }
+                });
+        return json.createObjectNode().put("deleted", true).put("resourceId", resource.toString());
     }
 
     @Transactional
