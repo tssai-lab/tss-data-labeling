@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from urllib.error import HTTPError
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import online_model
 import prelabel
@@ -44,7 +45,7 @@ class PromptedTimeseriesTest(unittest.TestCase):
             return self.worker.infer("/sample", {"generation": 1}, {
                 "editorConfig": {"labelConfig": xml, **config},
                 "specInstructions": self.guidelines, "instructions": "先核查异常候选。",
-            })
+            }).candidates
 
     def test_instructions_can_produce_an_event_outside_the_old_thresholds(self):
         xml = self.xml.replace('value="尖峰"', 'value="环比跳升"')
@@ -99,9 +100,10 @@ class PromptedTimeseriesTest(unittest.TestCase):
                       "apiKeyEnv": "DASHSCOPE_API_KEY", "model": "qwen3.6-plus", "enableThinking": False}
         with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "maas.qianwenaiapi.com", "DASHSCOPE_API_KEY": "fake"}), \
                 patch.object(online_model, "build_opener") as opener:
-            response = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(self.output)}}]}
+            response = {"choices": [{"finish_reason": "stop", "message": {
+                "content": json.dumps({**self.output, "confidence": 0.82})}}]}
             opener.return_value.open.return_value = BytesIO(json.dumps(response).encode())
-            results = self.worker.infer("/sample", {"generation": 1}, {
+            prediction = self.worker.infer("/sample", {"generation": 1}, {
                 "editorConfig": {"labelConfig": xml, "timeseriesPrelabelMode": "instructions"},
                 "specInstructions": self.guidelines, "onlineModel": connection,
             })
@@ -114,8 +116,34 @@ class PromptedTimeseriesTest(unittest.TestCase):
         self.assertEqual(body["model"], "qwen3.6-plus")
         self.assertIs(body["enable_thinking"], False)
         self.assertEqual(request.get_header("Authorization"), "Bearer fake")
-        self.assertEqual(results[0]["value"]["choices"], ["低负荷"])
-        self.assertEqual(results[1]["value"]["start"], 8)
+        self.assertIn("Include confidence", prompt["task"])
+        self.assertEqual(prediction.candidates[0]["value"]["choices"], ["低负荷"])
+        self.assertEqual(prediction.candidates[1]["value"]["start"], 8)
+        execution_id, sample_id = uuid4(), uuid4()
+        self.worker.infer = Mock(return_value=prediction)
+        self.worker.call = Mock(return_value={"items": [{"sampleId": str(sample_id)}]})
+        self.worker.execute({"executionId": str(execution_id), "generation": 1})
+        written = next(call.args for call in self.worker.call.call_args_list if call.args[0] == "PUT")
+        self.assertEqual(written[1], f"/executions/{execution_id}/outputs/{sample_id}")
+        self.assertEqual(written[2]["confidence"], 0.82)
+
+    def test_online_confidence_must_be_a_number_in_range_or_null(self):
+        completion = {"messages": [{"content": '{"labels":["正常"]}'}], "response_format": {
+            "schema": {"properties": {"label": {}, "confidence": {}}, "required": ["label", "confidence"]},
+        }}
+        connection = {"protocol": "openai-chat", "model": "test-model",
+                      "endpoint": "https://models.example.test/predict"}
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
+                patch.object(online_model, "build_opener") as opener:
+            for value in (None, 0, 1, True, "0.8", 1.4, -0.5, float("nan")):
+                with self.subTest(value=value):
+                    response = {"choices": [{"message": {"content": json.dumps({"label": "正常", "confidence": value})}}]}
+                    opener.return_value.open.return_value = BytesIO(json.dumps(response).encode())
+                    if value is None or type(value) is int:
+                        self.assertEqual(online_model.predict(connection, completion)["confidence"], value)
+                    else:
+                        with self.assertRaisesRegex(online_model.OnlineModelError, "^MODEL_OUTPUT_INVALID$"):
+                            online_model.predict(connection, completion)
 
     def test_online_rate_limit_is_reported_without_provider_response(self):
         url = "https://models.example.test/predict"

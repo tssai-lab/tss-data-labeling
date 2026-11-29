@@ -87,7 +87,12 @@ def predict(connection, completion):
             if choice.get("finish_reason") == "length":
                 raise OnlineModelError("MODEL_OUTPUT_TRUNCATED")
             payload = json.loads(choice["message"]["content"])
-        if not isinstance(payload, dict) or set(payload) != set(schema["required"]):
+        required = set(schema["required"])
+        allowed = required | set(schema.get("properties", {}))
+        if not isinstance(payload, dict) or not required <= payload.keys() <= allowed:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID")
+        confidence = payload.get("confidence")
+        if confidence is not None and (type(confidence) not in (int, float) or not 0 <= confidence <= 1):
             raise OnlineModelError("MODEL_OUTPUT_INVALID")
         return payload
     except (AttributeError, KeyError, ValueError, TypeError, IndexError):
