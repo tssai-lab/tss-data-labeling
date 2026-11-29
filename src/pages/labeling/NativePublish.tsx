@@ -24,6 +24,7 @@ import ui from './workspaceUi.less';
 export type ReworkScope = {
   ids: string[];
   references: Record<string, string>;
+  referenceKind: 'HUMAN_SUBMISSION' | 'RESULT_CANDIDATE';
   specVersionId: string;
 };
 
@@ -95,13 +96,14 @@ export default function NativePublish({
         : 'PENDING';
   const visible = samples.filter(
     (sample) =>
+      (!rework || rework.ids.includes(sample.sampleId)) &&
       (sample.metadata.displayName || sample.sourcePath)
         .toLowerCase()
         .includes(search.toLowerCase()) &&
       (reviewFilter === 'ALL' || reviewStatus(sample) === reviewFilter),
   );
   const selectableIds = visible
-    .filter((sample) => reopen || !accepted.has(sample.sampleId))
+    .filter((sample) => !!rework || reopen || !accepted.has(sample.sampleId))
     .map((sample) => sample.sampleId);
   const selectionWithVisible = [
     ...new Set([...selected.map(String), ...selectableIds]),
@@ -372,7 +374,9 @@ export default function NativePublish({
                     samples: selected.map((id) => ({
                       sampleId: id,
                       ...(rework?.references[String(id)]
-                        ? { referenceResultId: rework.references[String(id)] }
+                        ? rework.referenceKind === 'RESULT_CANDIDATE'
+                          ? { referenceCandidateId: rework.references[String(id)] }
+                          : { referenceResultId: rework.references[String(id)] }
                         : {}),
                     })),
                   };

@@ -326,6 +326,12 @@ export default function NativeDataPreparation({
   const imageResourceCount = resources.filter((row) =>
     row.mediaType.startsWith('image/'),
   ).length;
+  const hasCsvResources = resources.some((row) => row.mediaType === 'text/csv');
+  const isImagePlugin =
+    ['IMAGE_CLASSIFICATION', 'COMPUTER_VISION'].includes(project.taskType) ||
+    ['image-classification', 'computer-vision'].includes(
+      activeVersion?.editorConfig.templateId || project.templateId || '',
+    );
   const [mode, setMode] = useState(
     categoryOf(project) === 'Computer Vision' ? 'rows' : 'timeseries',
   );
@@ -357,6 +363,25 @@ export default function NativeDataPreparation({
   const options =
     current?.metadata.columns?.map((value) => ({ value, label: value })) || [];
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
+  const removeResource = (resource: InputResource) => {
+    if (
+      !window.confirm(
+        `确定从当前导入批次删除“${resource.sourcePath}”吗？`,
+      )
+    )
+      return;
+    void run(async () => {
+      await labelingJson(
+        `/projects/${project.projectId}/input-resources/${resource.resourceId}`,
+        { method: 'DELETE' },
+      );
+      setSelectedImages((keys) =>
+        keys.filter((key) => key !== resource.resourceId),
+      );
+      setConfirmedResourceSnapshot('');
+      refresh();
+    });
+  };
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
       <Card
@@ -585,15 +610,20 @@ export default function NativeDataPreparation({
                 </Typography.Text>
               }
             >
-              <section className={styles.importSummary} aria-label="解析统计">
+              <section
+                className={`${styles.importSummary} ${isImagePlugin ? styles.imageOnlyImportSummary : ''}`}
+                aria-label="解析统计"
+              >
                 <div>
                   <strong>{imageResourceCount}</strong>
                   <span>图片文件</span>
                 </div>
-                <div>
-                  <strong>{totalParsedRows}</strong>
-                  <span>CSV 数据行</span>
-                </div>
+                {!isImagePlugin && (
+                  <div>
+                    <strong>{totalParsedRows}</strong>
+                    <span>数据行</span>
+                  </div>
+                )}
                 <div>
                   <strong>{samples.length}</strong>
                   <span>标注样本</span>
@@ -633,6 +663,7 @@ export default function NativeDataPreparation({
                   ),
                 }}
                 rowSelection={{
+                  hideSelectAll: true,
                   selectedRowKeys: selectedImages,
                   onChange: setSelectedImages,
                   getCheckboxProps: (r) => ({
@@ -642,14 +673,29 @@ export default function NativeDataPreparation({
                 columns={[
                   { title: '文件', dataIndex: 'sourcePath' },
                   { title: '类型', dataIndex: 'mediaType' },
-                  {
-                    title: '数据行数',
-                    render: (_, r) => r.metadata.rowCount ?? '—',
-                  },
-                  {
-                    title: '操作',
-                    render: (_, r) =>
-                      r.mediaType === 'text/csv' ? (
+                  ...(!isImagePlugin
+                    ? [
+                        {
+                          title: '数据行数',
+                          render: (_: unknown, r: InputResource) =>
+                            r.metadata.rowCount ?? '—',
+                        },
+                      ]
+                    : []),
+                  ...(isImagePlugin || hasCsvResources
+                    ? [
+                        {
+                          title: '操作',
+                          render: (_: unknown, r: InputResource) =>
+                            isImagePlugin ? (
+                              <Button
+                                danger
+                                disabled={locked || busy}
+                                onClick={() => removeResource(r)}
+                              >
+                                删除
+                              </Button>
+                            ) : r.mediaType === 'text/csv' ? (
                         <Space wrap>
                           {categoryOf(project) === 'Time Series Analysis' && (
                             <Button
@@ -740,8 +786,10 @@ export default function NativeDataPreparation({
                             高级整理
                           </Button>
                         </Space>
-                      ) : null,
-                  },
+                      ) : '—',
+                        },
+                      ]
+                    : []),
                 ]}
                 expandable={{
                   expandedRowRender: (resource) => {
@@ -800,13 +848,24 @@ export default function NativeDataPreparation({
                 <Checkbox
                   checked={parseConfirmed}
                   disabled={!resources.length || locked || busy}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    const checked = event.target.checked;
                     setConfirmedResourceSnapshot(
-                      event.target.checked ? resourceSnapshot : '',
-                    )
-                  }
+                      checked ? resourceSnapshot : '',
+                    );
+                    if (categoryOf(project) === 'Computer Vision')
+                      setSelectedImages(
+                        checked
+                          ? resources
+                              .filter((resource) =>
+                                resource.mediaType.startsWith('image/'),
+                              )
+                              .map((resource) => resource.resourceId)
+                          : [],
+                      );
+                  }}
                 >
-                  已核对文件、字段和样例
+                  我已核对文件、字段和样例（勾选后全选图片）
                 </Checkbox>
                 {categoryOf(project) === 'Computer Vision' &&
                   resources.length > 0 &&
@@ -821,7 +880,7 @@ export default function NativeDataPreparation({
                   parseConfirmed &&
                   selectedImages.length === 0 && (
                     <Typography.Text type="secondary">
-                      请先勾选要生成样本的图片。
+                      请至少保留一张要生成样本的图片。
                     </Typography.Text>
                   )}
                 {!parseConfirmed && resources.length > 0 && (

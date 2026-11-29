@@ -415,6 +415,7 @@ export default function LiveResults({
               action.busy ||
               selected.some(
                 (row) =>
+                  row.reviewStatus === 'ACCEPTED' ||
                   !row.resultId ||
                   !row.reviewable ||
                   row.requiresResultSelection ||

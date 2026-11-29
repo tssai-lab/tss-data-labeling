@@ -343,6 +343,20 @@ export default function TaskList() {
                 : [
                     { title: '项目', dataIndex: 'projectName' },
                     {
+                      title: '标注说明',
+                      dataIndex: 'instructions',
+                      width: 280,
+                      render: (value?: string) => (
+                        <Typography.Text
+                          title={value?.trim() || '未填写标注说明。'}
+                          ellipsis
+                          style={{ maxWidth: 260 }}
+                        >
+                          {value?.trim() || '未填写标注说明。'}
+                        </Typography.Text>
+                      ),
+                    },
+                    {
                       title: '发布时间',
                       dataIndex: 'publishedAt',
                       width: 180,

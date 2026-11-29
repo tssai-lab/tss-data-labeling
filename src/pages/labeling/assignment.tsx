@@ -118,7 +118,6 @@ function ClassificationAssignment() {
   const editorRef = useRef<ClassificationEditorHandle>(null);
   const [editorState, setEditorState] = useState<EditorState>();
   const [listOpen, setListOpen] = useState(false);
-  const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [sampleSearch, setSampleSearch] = useState('');
   const [work, setWork] = useState<WorkPage>();
   const [identity, setIdentity] = useState<LabelingIdentity>();
@@ -559,12 +558,27 @@ function ClassificationAssignment() {
           <div className={workspace.toolbarGroup}>
             {work && <Tag>{completed} / {work.items.length} 个样本已完成</Tag>}
             {readOnly && <Tag>{work?.status === 'RELEASED' || work?.status === 'REVOKED' ? '领取已结束 · 只读' : '已交回 · 待需求方审核 · 只读'}</Tag>}
-            <Button disabled={!work || navigationDisabled} onClick={() => setInstructionsOpen(true)}>规范与说明</Button>
             <Button disabled={navigationDisabled} onClick={() => { void canLeave().then((ok) => { if (ok) setRefresh((value) => value + 1); }); }}>重新读取任务</Button>
             <Button disabled={navigationDisabled || draftLoading || !selected} onClick={() => { if (!editorRef.current?.getState().dirty || window.confirm('重新读取将替换未保存选择，是否继续？')) setDraftRetry((value) => value + 1); }}>重新读取草稿</Button>
             {receiptId && <Link to={`/labeling/submissions/${encodeURIComponent(receiptId)}`}>查看已交回包</Link>}
           </div>
         </div>
+        {work && (
+          <section className={workspace.instructionsPanel} aria-label="标注规范">
+            <Typography.Text strong>标注规范</Typography.Text>
+            <Typography.Paragraph className={workspace.instructions}>
+              {work.specification.instructions?.trim() || '未填写标注说明。'}
+            </Typography.Paragraph>
+            {!!work.roundInstructions && (
+              <>
+                <Typography.Text strong>本轮说明</Typography.Text>
+                <Typography.Paragraph className={workspace.instructions}>
+                  {work.roundInstructions}
+                </Typography.Paragraph>
+              </>
+            )}
+          </section>
+        )}
         {error && <Alert className={workspace.message} type="error" showIcon message={error} />}
         {draftError && <Alert className={workspace.message} type="error" showIcon message={draftError} action={<Button disabled={draftLoading} onClick={() => setDraftRetry((value) => value + 1)}>重新读取草稿</Button>} />}
         {pending && !receiptId && <Alert className={workspace.message} type="warning" showIcon message="上一次提交结果待确认，编辑暂时锁定" description="可重放原版本清单与幂等键，确认服务器是否已经接受。" action={submissionAction} />}
@@ -606,12 +620,6 @@ function ClassificationAssignment() {
               <li key={item.sampleId}><button className={workspace.sampleButton} type="button" disabled={navigationDisabled} aria-current={item.sampleId === selectedId ? 'true' : undefined} onClick={() => void changeSample(item.sampleId)}><span title={item.sourcePath}>{item.sourcePath}</span><Tag>{item.explicitDone ? '已完成' : item.draftRevision ? '草稿' : '待标注'}</Tag></button></li>
             ))}
           </ul>
-        </Drawer>
-        <Drawer title="规范与说明" width={480} open={instructionsOpen} onClose={() => setInstructionsOpen(false)}>
-          <Typography.Title level={5}>本任务绑定的分类规范</Typography.Title>
-          <Space wrap>{work?.specification.labels.map((label) => <Tag key={label.id}>{label.name}</Tag>)}</Space>
-          <Typography.Paragraph className={workspace.instructions} style={{ marginTop: 16 }}>{work?.specification.instructions || '暂无补充说明'}</Typography.Paragraph>
-          <Typography.Text type="secondary">本包全部图片保存有效分类后才可提交，提交后仍需需求方核查。</Typography.Text>
         </Drawer>
       </div>
     </WorkspaceLayout>

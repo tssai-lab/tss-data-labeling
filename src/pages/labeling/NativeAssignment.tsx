@@ -7,7 +7,6 @@ import { history, Link, useParams } from '@umijs/max';
 import {
   Alert,
   Button,
-  Checkbox,
   Drawer,
   Empty,
   Input,
@@ -39,10 +38,8 @@ export default function NativeAssignment() {
     [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0),
     [busy, setBusy] = useState(false),
-    [useReference, setUseReference] = useState(true),
     [showReference, setShowReference] = useState(false);
   const [listOpen, setListOpen] = useState(false),
-    [instructionsOpen, setInstructionsOpen] = useState(false),
     [search, setSearch] = useState('');
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
@@ -101,11 +98,7 @@ export default function NativeAssignment() {
     work?.specification?.taskType === 'TIME_SERIES'
       ? 'Time Series Analysis'
       : 'Computer Vision';
-  const envelope =
-    row?.result ||
-    (useReference && row?.referenceResult?.compatible !== false
-      ? row?.referenceResult?.result
-      : undefined);
+  const envelope = row?.result;
   const completed =
     work?.items.filter((item: any) => item.explicitDone).length || 0;
   const displayName = (item: any) =>
@@ -126,7 +119,6 @@ export default function NativeAssignment() {
     }
     if (!saving.current && guard.current()) {
       setSampleId(id);
-      setUseReference(true);
       setShowReference(false);
       setNotice('');
       setError('');
@@ -271,12 +263,6 @@ export default function NativeAssignment() {
             )}
             {readOnly && <Tag>本包已提交，结果只读。</Tag>}
             <Button
-              disabled={!work || busy}
-              onClick={() => setInstructionsOpen(true)}
-            >
-              规范与说明
-            </Button>
-            <Button
               disabled={busy}
               onClick={() => {
                 if (guard.current()) setReload((value) => value + 1);
@@ -291,6 +277,22 @@ export default function NativeAssignment() {
             )}
           </div>
         </div>
+        {work && (
+          <section className={styles.instructionsPanel} aria-label="标注规范">
+            <Typography.Text strong>标注规范</Typography.Text>
+            <Typography.Paragraph className={styles.instructions}>
+              {work.specification.instructions?.trim() || '未填写标注说明。'}
+            </Typography.Paragraph>
+            {!!work.roundInstructions && (
+              <>
+                <Typography.Text strong>本轮说明</Typography.Text>
+                <Typography.Paragraph className={styles.instructions}>
+                  {work.roundInstructions}
+                </Typography.Paragraph>
+              </>
+            )}
+          </section>
+        )}
         {error && (
           <Alert
             className={styles.message}
@@ -319,20 +321,12 @@ export default function NativeAssignment() {
               <Space wrap style={{ marginBottom: 12 }}>
                 {row.referenceResult.compatible === false ? (
                   <Typography.Text type="secondary">
-                    上一轮规范不同，参考结果只读。
+                    上一轮规范不同，参考结果只读；新一轮从空白开始标注。
                   </Typography.Text>
                 ) : (
-                  !row.result && (
-                    <Checkbox
-                      checked={useReference}
-                      onChange={(event) => {
-                        if (guard.current())
-                          setUseReference(event.target.checked);
-                      }}
-                    >
-                      载入上一轮参考结果（仍需完成并提交）
-                    </Checkbox>
-                  )
+                  <Typography.Text type="secondary">
+                    新一轮从空白开始标注。
+                  </Typography.Text>
                 )}
                 <Button
                   onClick={() => {
@@ -358,7 +352,7 @@ export default function NativeAssignment() {
               ) : (
                 <NativeEditor
                   key="current"
-                  refreshKey={`${reload}:${useReference}`}
+                  refreshKey={`${reload}`}
                   compact
                   navigation={sampleNavigation}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/task`}
@@ -434,7 +428,6 @@ export default function NativeAssignment() {
                             work.items[index + 1];
                           if (next) {
                             setSampleId(next.sampleId);
-                            setUseReference(true);
                             setShowReference(false);
                           }
                           setNotice(
@@ -496,29 +489,6 @@ export default function NativeAssignment() {
                 search.trim() ? '没有找到匹配的样本' : '任务包暂无样本'
               }
             />
-          )}
-        </Drawer>
-        <Drawer
-          title="规范与说明"
-          width={480}
-          open={instructionsOpen}
-          onClose={() => setInstructionsOpen(false)}
-        >
-          <Typography.Title level={5}>{work?.projectName}</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            任务包按领取时的规范执行。
-          </Typography.Paragraph>
-          <Typography.Title level={5}>标注规范</Typography.Title>
-          <Typography.Paragraph className={styles.instructions}>
-            {work?.specification.instructions || '未填写标注说明。'}
-          </Typography.Paragraph>
-          {!!work?.roundInstructions && (
-            <>
-              <Typography.Title level={5}>本轮说明</Typography.Title>
-              <Typography.Paragraph className={styles.instructions}>
-                {work.roundInstructions}
-              </Typography.Paragraph>
-            </>
           )}
         </Drawer>
       </div>

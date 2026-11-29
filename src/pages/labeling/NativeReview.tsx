@@ -115,11 +115,24 @@ export default function NativeReview({
     (value) => value.specVersionId === submission?.specVersionId,
   );
   const result = reviewed?.action === 'MODIFY' ? reviewed.result : item?.result;
+  const reviewFor = (row: any) =>
+    row
+      ? review?.items.find((value: any) => value.sampleId === row.sampleId)
+      : undefined;
   const statusFor = (row: any) =>
-    review?.items.find((value: any) => value.sampleId === row.sampleId)
-      ?.action || 'PENDING';
-  const statusLabel = (status?: string) =>
-    (
+    reviewFor(row)?.action || 'PENDING';
+  const supersededFor = (row: any) => !!reviewFor(row)?.superseded;
+  const sampleAccepted = (row: any) => !!reviewFor(row)?.sampleAccepted;
+  const acceptedByThisSubmission = (row: any) =>
+    !!reviewFor(row)?.acceptedByThisSubmission;
+  const canModifySample = (row: any) =>
+    !sampleAccepted(row) || acceptedByThisSubmission(row);
+  const returnedForRework = (row: any) => statusFor(row) === 'REJECT';
+  const reviewLockedForSample = (row: any) =>
+    supersededFor(row) || returnedForRework(row);
+  const statusLabel = (status?: string, superseded = false) => {
+    if (superseded) return '已由重标结果替代';
+    return (
       ({
         ACCEPT: '已确认',
         MODIFY: '修订并确认',
@@ -127,6 +140,7 @@ export default function NativeReview({
         CORRECTION: '待修正',
       }) as Record<string, string>
     )[status || ''] || reviewStatusName(status);
+  };
   const hasAnswer = (row: any) => hasProjectAnswer(row.result);
   const totalCount = submission?.items.length || 0;
   const answeredCount = submission?.items.filter(hasAnswer).length || 0;
@@ -134,11 +148,19 @@ export default function NativeReview({
     submission?.items.filter((row: any) =>
       ['ACCEPT', 'MODIFY'].includes(statusFor(row)),
     ).length || 0;
+  const supersededItems = (submission?.items || []).filter(supersededFor);
+  const unavailableItems = (submission?.items || []).filter(
+    (row: any) => reviewLockedForSample(row) || sampleAccepted(row),
+  );
+  const reworkItems = (submission?.items || []).filter(
+    (row: any) => statusFor(row) === 'REJECT' && !supersededFor(row),
+  );
   const visibleItems = (submission?.items || []).filter((row: any) => {
     if (sampleFilter === 'ANSWERED') return hasAnswer(row);
     if (sampleFilter === 'NO_ANSWER') return !hasAnswer(row);
     if (sampleFilter === 'ACCEPTED')
       return ['ACCEPT', 'MODIFY'].includes(statusFor(row));
+    if (sampleFilter === 'NEEDS_REVISION') return statusFor(row) === 'REJECT';
     return true;
   });
   const names = new Map(samples.map((sample) => [sample.sampleId, sample]));
@@ -180,6 +202,18 @@ export default function NativeReview({
     setEditing(false);
     setReload((v) => v + 1);
     refresh();
+  };
+  const prepareRework = () => {
+    if (!submission || !reworkItems.length) return;
+    const ids = reworkItems.map((row: any) => row.sampleId);
+    rework({
+      ids,
+      references: Object.fromEntries(
+        ids.map((id: string) => [id, submission.submissionId]),
+      ),
+      referenceKind: 'HUMAN_SUBMISSION',
+      specVersionId: submission.specVersionId,
+    });
   };
   return (
     <div className={ui.nativeReview}>
@@ -255,6 +289,7 @@ export default function NativeReview({
                 <Select
                   aria-label="核查提交"
                   value={selected}
+                  style={{ minWidth: 320 }}
                   onChange={(id) => {
                     if (guard.current()) {
                       setSubmissionId(id);
@@ -303,6 +338,14 @@ export default function NativeReview({
                   </div>
                   <div className={ui.resultsTools}>
                     <span>统计基于当前提交 · 点击卡片筛选样本</span>
+                    {reworkItems.length > 0 && (
+                      <Space wrap>
+                        <Tag color="orange">{reworkItems.length} 个样本待修正</Tag>
+                        <Button onClick={prepareRework} disabled={locked || busy}>
+                          准备重标任务
+                        </Button>
+                      </Space>
+                    )}
                   </div>
                   <div className={ui.nativeReviewGrid}>
                     <Card
@@ -320,6 +363,7 @@ export default function NativeReview({
                               { value: 'ANSWERED', label: '有答案' },
                               { value: 'NO_ANSWER', label: '无答案' },
                               { value: 'ACCEPTED', label: '已确认' },
+                              { value: 'NEEDS_REVISION', label: '待修正' },
                             ]}
                           />
                           <Button
@@ -341,7 +385,8 @@ export default function NativeReview({
                       <div className={ui.reviewSampleList}>
                         {visibleItems.map((row: any) => {
                           const action = statusFor(row);
-                          const status = statusLabel(action);
+                          const superseded = supersededFor(row);
+                          const status = statusLabel(action, superseded);
                           return (
                             <button
                               key={row.sampleId}
@@ -359,11 +404,13 @@ export default function NativeReview({
                                 </span>
                                 <Tag
                                   color={
-                                    action === 'ACCEPT' || action === 'MODIFY'
-                                      ? 'green'
-                                      : action === 'REJECT'
-                                        ? 'orange'
-                                        : 'blue'
+                                    superseded
+                                      ? 'default'
+                                      : ['ACCEPT', 'MODIFY'].includes(action)
+                                        ? 'green'
+                                        : action === 'REJECT'
+                                          ? 'orange'
+                                          : 'blue'
                                   }
                                 >
                                   {status}
@@ -397,7 +444,7 @@ export default function NativeReview({
                             onGuard(fn);
                           }}
                           onSave={
-                            editing && !locked
+                            editing && !locked && canModifySample(item)
                               ? async (savedResult) => {
                                   await labelingJson(
                                     `/submissions/${selected}/review/items`,
@@ -469,21 +516,30 @@ export default function NativeReview({
                           <Space wrap>
                             <Tag
                               color={
-                                reviewed?.action === 'ACCEPT' ||
-                                reviewed?.action === 'MODIFY'
-                                  ? 'green'
-                                  : reviewed?.action === 'REJECT'
-                                    ? 'orange'
-                                    : 'blue'
+                                reviewed?.superseded
+                                  ? 'default'
+                                  : ['ACCEPT', 'MODIFY'].includes(
+                                        reviewed?.action,
+                                      )
+                                    ? 'green'
+                                    : reviewed?.action === 'REJECT'
+                                      ? 'orange'
+                                      : 'blue'
                               }
                             >
                               {statusLabel(
                                 reviewed?.action || submission.reviewStatus,
+                                !!reviewed?.superseded,
                               )}
                             </Tag>
                             <Button
                               size="small"
-                              disabled={locked || busy}
+                              disabled={
+                                locked ||
+                                busy ||
+                                reviewLockedForSample(item) ||
+                                !canModifySample(item)
+                              }
                               onClick={() => {
                                 if (guard.current()) setEditing(!editing);
                               }}
@@ -518,6 +574,7 @@ export default function NativeReview({
                           <strong>
                             {statusLabel(
                               reviewed?.action || submission.reviewStatus,
+                              !!reviewed?.superseded,
                             )}
                           </strong>
                         </div>
@@ -541,12 +598,41 @@ export default function NativeReview({
                           description={reviewed.reason}
                         />
                       )}
+                      {reviewed?.superseded && (
+                        <Alert
+                          style={{ marginTop: 10 }}
+                          type="info"
+                          showIcon
+                          message="该原提交已被重标结果替代，不能再次确认或退回。"
+                        />
+                      )}
+                      {!reviewed?.superseded &&
+                        reviewed?.action === 'REJECT' && (
+                          <Alert
+                            style={{ marginTop: 10 }}
+                            type="warning"
+                            showIcon
+                            message="该提交已标记待重标，不能再确认或修订；请核查重标后的新提交。"
+                          />
+                        )}
+                      {!reviewed?.superseded && sampleAccepted(item) && (
+                        <Alert
+                          style={{ marginTop: 10 }}
+                          type="info"
+                          showIcon
+                          message={
+                            reviewed?.acceptedByThisSubmission
+                              ? '该样本已确认。若需更换结果，请先标记待修正，再发布重标任务。'
+                              : '该样本已有其他标注结果确认，当前答案不能再次确认。'
+                          }
+                        />
+                      )}
                       <Input.TextArea
                         aria-label="核查说明"
                         className={ui.reviewReason}
                         maxLength={500}
                         value={reason}
-                        disabled={locked}
+                        disabled={locked || reviewLockedForSample(item)}
                         onChange={(e) => setReason(e.target.value)}
                         placeholder="填写核查或重标说明"
                       />
@@ -554,7 +640,12 @@ export default function NativeReview({
                         <Space wrap className={ui.reviewActions}>
                           <Button
                             type="primary"
-                            disabled={locked || busy}
+                            disabled={
+                              locked ||
+                              busy ||
+                              reviewLockedForSample(item) ||
+                              sampleAccepted(item)
+                            }
                             onClick={() =>
                               void run(() => update('ACCEPT', [item]))
                             }
@@ -563,15 +654,15 @@ export default function NativeReview({
                           </Button>
                           <Button
                             danger
-                            disabled={locked || busy || !reason.trim()}
+                            disabled={
+                              locked ||
+                              busy ||
+                              !reason.trim() ||
+                              reviewLockedForSample(item)
+                            }
                             onClick={() =>
                               void run(async () => {
                                 await update('REJECT', [item]);
-                                rework({
-                                  ids: [item.sampleId],
-                                  references: { [item.sampleId]: selected },
-                                  specVersionId: submission.specVersionId,
-                                });
                               })
                             }
                           >
@@ -583,7 +674,9 @@ export default function NativeReview({
                         <summary>整包操作</summary>
                         <Space wrap>
                           <Button
-                            disabled={locked || busy}
+                            disabled={
+                              locked || busy || unavailableItems.length > 0
+                            }
                             onClick={() =>
                               void run(async () => {
                                 await post(
@@ -600,26 +693,19 @@ export default function NativeReview({
                           </Button>
                           <Button
                             danger
-                            disabled={locked || busy || !reason.trim()}
+                            disabled={
+                              locked ||
+                              busy ||
+                              !reason.trim() ||
+                              supersededItems.length > 0
+                            }
                             onClick={() =>
                               void run(async () => {
                                 await update('REJECT', submission.items);
-                                rework({
-                                  ids: submission.items.map(
-                                    (row: any) => row.sampleId,
-                                  ),
-                                  references: Object.fromEntries(
-                                    submission.items.map((row: any) => [
-                                      row.sampleId,
-                                      selected,
-                                    ]),
-                                  ),
-                                  specVersionId: submission.specVersionId,
-                                });
                               })
                             }
                           >
-                            整包退回并准备重标
+                            整包标记待修正
                           </Button>
                         </Space>
                       </details>

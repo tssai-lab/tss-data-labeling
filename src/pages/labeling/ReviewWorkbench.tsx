@@ -97,6 +97,16 @@ export default function ReviewWorkbench(props: Props) {
       !busy &&
       !loading &&
       !row.activeProcessing &&
+      row.reviewStatus !== 'ACCEPTED' &&
+      row.resultId &&
+      row.reviewable &&
+      !row.requiresResultSelection,
+  );
+  const canRevise = Boolean(
+    row &&
+      !busy &&
+      !loading &&
+      !row.activeProcessing &&
       row.resultId &&
       row.reviewable &&
       !row.requiresResultSelection,
@@ -328,6 +338,13 @@ export default function ReviewWorkbench(props: Props) {
         </div>
         {row ? (
           <>
+            {row.reviewStatus === 'ACCEPTED' && (
+              <Alert
+                type="info"
+                showIcon
+                message="该样本已有已确认结果。如需更换，请先标记待修正，再发布重标任务。"
+              />
+            )}
             {row.requiresResultSelection && (
               <Alert
                 type="warning"
@@ -398,7 +415,7 @@ export default function ReviewWorkbench(props: Props) {
               {props.allowRevision !== false && (
                 <Button
                   type="link"
-                  disabled={!canReview}
+                  disabled={!canRevise}
                   onClick={() => props.onRevise(row)}
                 >
                   修订为新候选
