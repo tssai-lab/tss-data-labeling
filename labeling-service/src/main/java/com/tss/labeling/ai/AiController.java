@@ -13,10 +13,12 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -36,6 +38,9 @@ public class AiController {
 
     @Value("${LABELING_PRELABEL_QWEN_TIMESERIES_AGENT_ID:}")
     private String qwenTimeseriesAgentId;
+
+    @Value("${LABELING_MODEL_CREDENTIAL_HTTP_ORIGIN:}")
+    private String credentialHttpOrigin = "";
 
     public AiController(AiService ai, IdentityClient identity, ActorService actors, OnlineModelConnections onlineModels) {
         this.ai = ai;
@@ -64,12 +69,21 @@ public class AiController {
         return response(onlineModels.list(actor(auth)), req);
     }
 
+    @GetMapping("/admin/model-connections/credential-entry")
+    public ResponseEntity<ApiResponse<Map<String, Boolean>>> credentialEntry(
+            @RequestHeader(value = "Authorization", required = false) String auth, HttpServletRequest req) {
+        onlineModels.admin(actor(auth));
+        return ResponseEntity.ok().header("Cache-Control", "private, no-store")
+                .body(ApiResponse.success(Map.of("allowHttp", allowHttpCredentialRequest(req)),
+                        MeController.requestId(req)));
+    }
+
     @PostMapping("/admin/model-connections")
     @ResponseStatus(HttpStatus.CREATED)
     public ApiResponse<JsonNode> createModelConnection(@RequestHeader(value = "Authorization", required = false) String auth,
             @RequestHeader("Idempotency-Key") String key, @RequestBody OnlineModelConnections.Input body,
             HttpServletRequest req) {
-        if (body.apiKey() != null) requireSecureCredentialRequest(req);
+        if (body.apiKey() != null) requireCredentialTransport(req);
         return response(onlineModels.create(actor(auth), body, key), req);
     }
 
@@ -78,13 +92,22 @@ public class AiController {
             @RequestHeader(value = "Authorization", required = false) String auth,
             @PathVariable UUID id, @RequestHeader("Idempotency-Key") String key,
             @RequestBody OnlineModelConnections.CredentialInput body, HttpServletRequest req) {
-        requireSecureCredentialRequest(req);
+        requireCredentialTransport(req);
         return response(onlineModels.replaceCredential(actor(auth), id, body, key), req);
     }
 
-    private void requireSecureCredentialRequest(HttpServletRequest req) {
+    boolean allowHttpCredentialRequest(HttpServletRequest req) {
+        if (!"http".equals(req.getScheme()) || credentialHttpOrigin.isBlank()) return false;
+        int port = req.getServerPort();
+        String origin = "http://" + req.getServerName() + (port == 80 ? "" : ":" + port);
+        if (!credentialHttpOrigin.equals(origin)) return false;
+        return "GET".equals(req.getMethod()) || origin.equals(req.getHeader("Origin"));
+    }
+
+    private void requireCredentialTransport(HttpServletRequest req) {
         var loopback = List.of("localhost", "127.0.0.1", "::1", "[::1]", "0:0:0:0:0:0:0:1");
-        if (!req.isSecure() && !(loopback.contains(req.getRemoteAddr()) && loopback.contains(req.getServerName())))
+        if (!req.isSecure() && !allowHttpCredentialRequest(req)
+                && !(loopback.contains(req.getRemoteAddr()) && loopback.contains(req.getServerName())))
             throw com.tss.labeling.common.WorkflowStore.error(422, "MODEL_CREDENTIAL_HTTPS_REQUIRED", "请通过 HTTPS 配置 API Key");
     }
 

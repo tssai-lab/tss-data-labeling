@@ -106,7 +106,7 @@ PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆
 
 1. Java 标注服务用 `LABELING_ONLINE_IMAGE_AGENT_ID` 和 `LABELING_ONLINE_TIMESERIES_AGENT_ID` 指向各任务类型的执行身份。对应 Worker 使用该执行身份的 `LABELING_MODEL_WORKER_KEY`，模式分别为 `image` 和 `timeseries`。
 2. 给 Java 和对应 Worker 设置 `LABELING_ONLINE_MODEL_HOSTS`，内容为逗号分隔的已批准上游主机名。带网页凭据的连接使用 HTTPS 默认端口，探测和推理均禁用重定向。Java 另需通过服务环境设置 `LABELING_ONLINE_MODEL_ENCRYPTION_KEY`，值为 32 个随机字节的 Base64 编码，例如由 `openssl rand -base64 32` 在受控终端生成。各 Java 实例使用相同的密钥并安全保留，重启时继续使用该值。
-3. 网页通过 HTTPS 开放。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
+3. 网页默认通过 HTTPS 录入凭据。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。若需在指定的 HTTP 标注入口录入凭据，可在 Java 设置 `LABELING_MODEL_CREDENTIAL_HTTP_ORIGIN` 为该入口的完整来源，例如 `http://47.111.225.144:8001`，代理需保留原始 Host 和端口。凭据经该 HTTP 入口传输时为明文，存入数据库时照常加密。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
 4. 千问连接选择 `openai-chat`，填写供应商提供的完整 Chat Completions 地址、模型 ID（例如 `qwen3.6-plus`）和 API Key，关闭思考模式后测试保存。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
 5. 用户自建服务可选 `prediction-v1`，需要 Bearer 鉴权时填写 API Key。Worker 发出包含 `model`、`input` 和 `outputSchema` 的 JSON，图像任务另有 `image` 字段，值为 JPEG 或 PNG 的 Base64 数据 URL。预测服务直接返回与 `outputSchema` 匹配的 JSON。无凭据的自建连接可直接保存，之后使用小样本验证。以前通过环境变量保存的连接仍可执行，也可以在网页更换为托管凭据。
 
