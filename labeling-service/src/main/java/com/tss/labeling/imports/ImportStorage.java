@@ -59,6 +59,13 @@ public class ImportStorage {
         return result;
     }
 
+    void deleteResourceFiles(UUID batch, UUID resource) throws IOException {
+        Path directory = root.resolve(batch.toString()).resolve("samples");
+        if (!Files.isDirectory(directory, NOFOLLOW_LINKS)) return;
+        Files.deleteIfExists(directory.resolve(resource + ".bin"));
+        Files.deleteIfExists(directory.resolve(resource + ".preview.png"));
+    }
+
     /** Used only after the caller has authorized the corresponding sample/resource. */
     public com.tss.labeling.imports.ImportService.SampleFile display(UUID batch, UUID sample, String mediaType, long originalSize) throws IOException {
         var file = displayFile(batch, sample, mediaType, originalSize);

@@ -289,10 +289,12 @@ VALUES (?,?,?,?,?,?,?,'OPEN',?,?)
         List<Map<String,Object>> rows = db.queryForList(
                         """
 SELECT t.id AS "packageId", p.id AS "projectId", p.name AS "projectName", p.task_type AS "taskType",
+  s.instructions AS "instructions",
   t.sample_count AS "sampleCount", t.required_count AS "requiredCount", r.id AS "roundId", r.created_at AS "publishedAt",
   t.required_count - (SELECT count(*) FROM assignment a WHERE a.round_id=r.id
     AND a.status IN ('CLAIMED','IN_PROGRESS','SUBMITTED')) AS "remainingSlots"
 FROM task_package t JOIN publication_round r ON r.package_id=t.id AND r.status='OPEN'
+JOIN spec_version s ON s.id=r.spec_version_id
 JOIN package_plan plan ON plan.id=t.plan_id JOIN project p ON p.id=plan.project_id
 WHERE p.status='OPEN' AND p.visibility='PLATFORM' AND t.status='OPEN' AND plan.status='PUBLISHED'
   AND (? = '' OR p.task_type = ?)
@@ -438,6 +440,11 @@ FROM spec_version s WHERE s.id=?
         response.put("assignmentId", assignment.toString());
         response.put("packageId", a.get("package_id").toString());
         response.put("roundId", a.get("round_id").toString());
+        String roundInstructions = db.queryForObject(
+                "SELECT instructions FROM publication_round WHERE id=?",
+                String.class,
+                a.get("round_id"));
+        if (roundInstructions != null) response.put("roundInstructions", roundInstructions);
         response.put("status", a.get("status").toString());
         response.put("readOnly", !List.of("CLAIMED", "IN_PROGRESS").contains(a.get("status")));
         return response;
