@@ -108,8 +108,8 @@ public class OnlineModelConnections {
 
     public Selection select(UUID id, String taskType) {
         String worker = switch (taskType) {
-            case "IMAGE_CLASSIFICATION" -> imageWorker;
-            case "TIMESERIES_ANNOTATION" -> seriesWorker;
+            case "IMAGE_CLASSIFICATION", "COMPUTER_VISION" -> imageWorker;
+            case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
             default -> "";
         };
         if (worker.isBlank())
