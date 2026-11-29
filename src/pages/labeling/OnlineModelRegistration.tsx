@@ -42,10 +42,12 @@ export default function OnlineModelRegistration() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [allowHttp, setAllowHttp] = useState(false);
   const secure =
     window.isSecureContext &&
     (window.location.protocol === 'https:' ||
       ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname));
+  const canEnterKey = secure || allowHttp;
   const protocol = Form.useWatch('protocol', form);
   const enteredKey = Form.useWatch('apiKey', form);
 
@@ -59,12 +61,25 @@ export default function OnlineModelRegistration() {
         if (!controller.signal.aborted)
           setError(describeLabelingError(failure));
       });
+    if (!secure && window.location.protocol === 'http:') {
+      void labelingJson<{ allowHttp: boolean }>(
+        '/admin/model-connections/credential-entry',
+        { signal: controller.signal },
+      )
+        .then((policy) => {
+          if (!controller.signal.aborted)
+            setAllowHttp(policy.allowHttp === true);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAllowHttp(false);
+        });
+    }
     return () => controller.abort();
-  }, []);
+  }, [secure]);
 
   async function save(values: ConnectionInput) {
     const apiKey = values.apiKey?.trim() || null;
-    if (apiKey && !secure) return;
+    if (apiKey && !canEnterKey) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -96,7 +111,7 @@ export default function OnlineModelRegistration() {
   }
 
   async function replaceCredential({ apiKey }: { apiKey: string }) {
-    if (!rotating || !secure) return;
+    if (!rotating || !canEnterKey) return;
     setBusy(true);
     setNotice('');
     setError('');
@@ -141,7 +156,7 @@ export default function OnlineModelRegistration() {
     <Card title="在线模型连接" style={{ marginTop: 16 }}>
       {error && <Alert type="error" message={error} showIcon />}
       {notice && <Alert type="success" message={notice} showIcon />}
-      {!secure && (
+      {!canEnterKey && (
         <Alert
           type="warning"
           message="请通过 HTTPS 打开标注平台，以配置 API Key。"
@@ -199,7 +214,7 @@ export default function OnlineModelRegistration() {
             <Input.Password
               autoComplete="off"
               maxLength={2000}
-              disabled={!secure}
+              disabled={!canEnterKey}
             />
           </Form.Item>
           <Form.Item name="enableThinking" label="思考模式">
@@ -217,7 +232,7 @@ export default function OnlineModelRegistration() {
           type="primary"
           htmlType="submit"
           loading={busy}
-          disabled={!secure && protocol !== 'prediction-v1'}
+          disabled={!canEnterKey && protocol !== 'prediction-v1'}
         >
           {enteredKey?.trim() || protocol !== 'prediction-v1'
             ? '测试并保存'
@@ -246,7 +261,7 @@ export default function OnlineModelRegistration() {
             render: (_, row) => (
               <Space>
                 <Button
-                  disabled={busy || !secure}
+                  disabled={busy || !canEnterKey}
                   onClick={() => setRotating(row)}
                 >
                   更换 API Key
