@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import prelabel
 from worker import Worker, binding_for
@@ -16,6 +17,33 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_worker_loads_managed_key_once_and_keeps_claim_payload_unchanged(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture-worker", {"mode": "image"})
+        execution_id = uuid4()
+        path = f"/executions/{execution_id}"
+        execution = {"executionId": str(execution_id), "generation": 4,
+                     "onlineModel": {"managedCredential": True, "protocol": "openai-chat"}}
+        items = [{"sampleId": str(uuid4())} for _ in range(2)]
+        worker.infer = Mock(return_value=prelabel.Prediction([]))
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == path + "/items":
+                return {"items": items}
+            if endpoint == path + "/credential":
+                self.assertEqual(query, {"generation": 4})
+                return {"apiKey": "fixture-managed"}
+            self.assertNotIn("fixture-managed", json.dumps(body))
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        worker.execute(execution)
+        self.assertEqual(worker.infer.call_count, 2)
+        worker.call.assert_any_call("GET", path + "/credential", query={"generation": 4})
+        self.assertEqual(sum(call.args[1] == path + "/credential" for call in worker.call.call_args_list), 1)
+        self.assertNotIn("apiKey", execution["onlineModel"])
+        for call in worker.infer.call_args_list:
+            self.assertEqual(call.args[2]["onlineModel"]["apiKey"], "fixture-managed")
+
     def test_image_uses_display_labels_in_prompt_and_serializes_selected_alias(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {
             "mode": "image", "options": {"weights": "stub", "projector": "stub"},

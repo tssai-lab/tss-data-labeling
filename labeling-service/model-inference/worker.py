@@ -180,6 +180,8 @@ class Worker:
         thread.start()
         try:
             cursor = None
+            connection = execution.get("onlineModel")
+            needs_credential = connection is not None and connection.get("managedCredential")
             while not lost.is_set():
                 query = dict(lease, limit=20)
                 if cursor:
@@ -193,6 +195,15 @@ class Worker:
                     sample_id = UUID(item["sampleId"])
                     output_path = f"{path}/outputs/{sample_id}"
                     try:
+                        if needs_credential:
+                            try:
+                                credential = self.call("GET", path + "/credential", query=lease)
+                            except HTTPError as error:
+                                if error.code in (404, 503):
+                                    raise OnlineModelError("MODEL_CREDENTIAL_UNAVAILABLE") from None
+                                raise
+                            execution = dict(execution, onlineModel=dict(connection, apiKey=credential["apiKey"]))
+                            needs_credential = False
                         prediction = self.infer(f"{path}/samples/{sample_id}", lease, execution)
                         candidates = prediction.candidates
                         for index, candidate in enumerate(candidates):
@@ -233,7 +244,7 @@ class Worker:
 
     def run_once(self):
         online = self.model["mode"] in {"image", "timeseries"} and os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").strip()
-        query = {"onlineModels": "true"} if online else None
+        query = {"onlineModels": "true", "managedCredentials": "true"} if online else None
         execution = self.call("POST", "/executions/claim", query=query)
         if execution is None:
             return False

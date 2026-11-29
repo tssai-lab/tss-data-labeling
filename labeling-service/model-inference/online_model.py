@@ -29,7 +29,12 @@ def predict(connection, completion):
 
     secret_env = connection.get("apiKeyEnv")
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if secret_env:
+    if connection.get("managedCredential"):
+        secret = connection.get("apiKey")
+        if not secret:
+            raise OnlineModelError("MODEL_CREDENTIAL_MISSING")
+        headers["Authorization"] = f"Bearer {secret}"
+    elif secret_env:
         if secret_env == "DASHSCOPE_API_KEY" and not (
                 parsed.hostname == "dashscope.aliyuncs.com" or parsed.hostname.endswith(".maas.aliyuncs.com")
                 or parsed.hostname in {"dashscope-intl.aliyuncs.com", "dashscope-us.aliyuncs.com",

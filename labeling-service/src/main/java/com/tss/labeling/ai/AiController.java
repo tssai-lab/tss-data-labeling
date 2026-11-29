@@ -69,7 +69,23 @@ public class AiController {
     public ApiResponse<JsonNode> createModelConnection(@RequestHeader(value = "Authorization", required = false) String auth,
             @RequestHeader("Idempotency-Key") String key, @RequestBody OnlineModelConnections.Input body,
             HttpServletRequest req) {
+        if (body.apiKey() != null) requireSecureCredentialRequest(req);
         return response(onlineModels.create(actor(auth), body, key), req);
+    }
+
+    @PostMapping("/admin/model-connections/{id}/credential")
+    public ApiResponse<JsonNode> replaceModelCredential(
+            @RequestHeader(value = "Authorization", required = false) String auth,
+            @PathVariable UUID id, @RequestHeader("Idempotency-Key") String key,
+            @RequestBody OnlineModelConnections.CredentialInput body, HttpServletRequest req) {
+        requireSecureCredentialRequest(req);
+        return response(onlineModels.replaceCredential(actor(auth), id, body, key), req);
+    }
+
+    private void requireSecureCredentialRequest(HttpServletRequest req) {
+        var loopback = List.of("localhost", "127.0.0.1", "::1", "[::1]", "0:0:0:0:0:0:0:1");
+        if (!req.isSecure() && !(loopback.contains(req.getRemoteAddr()) && loopback.contains(req.getServerName())))
+            throw com.tss.labeling.common.WorkflowStore.error(422, "MODEL_CREDENTIAL_HTTPS_REQUIRED", "请通过 HTTPS 配置 API Key");
     }
 
     @DeleteMapping("/admin/model-connections/{id}")

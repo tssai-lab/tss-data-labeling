@@ -102,16 +102,17 @@ PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆
 
 ## 在线模型连接
 
-在标注管理员的「用户管理」页面新增在线模型连接。正常的联合发布页会显示已启用连接。连接配置只显示密钥的环境变量名，实际密钥注入 Python Worker 进程。
+部署配置一次后，标注管理员可以在「用户管理 → 在线模型连接」录入 API Key 并点击「测试并保存」。平台向模型发送一条合成样例，校验鉴权和返回格式，成功后加密保存。联合发布页会显示已启用连接。
 
 1. Java 标注服务用 `LABELING_ONLINE_IMAGE_AGENT_ID` 和 `LABELING_ONLINE_TIMESERIES_AGENT_ID` 指向各任务类型的执行身份。对应 Worker 使用该执行身份的 `LABELING_MODEL_WORKER_KEY`，模式分别为 `image` 和 `timeseries`。
-2. Worker 使用 `LABELING_ONLINE_MODEL_HOSTS` 配置逗号分隔的上游主机名。在线请求使用 HTTPS，且不跟随重定向。保留原本地 Worker 的配置可以继续处理历史执行。
-3. 百炼连接选择 `openai-chat`，填写工作空间对应的完整 Chat Completions 地址和模型 ID，例如 `qwen3.6-plus`。在 Worker 进程注入 `DASHSCOPE_API_KEY`，在连接中引用该变量并关闭思考模式。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
-4. 用户自建服务可选 `prediction-v1`。Worker 发出包含 `model`、`input` 和 `outputSchema` 的 JSON，图像任务另有 `image` 字段，值为 JPEG 或 PNG 的 Base64 数据 URL。预测服务直接返回与 `outputSchema` 匹配的 JSON。若需要 Bearer 鉴权，通过独立的 `LABELING_MODEL_API_KEY_` 前缀环境变量提供密钥。
+2. 给 Java 和对应 Worker 设置 `LABELING_ONLINE_MODEL_HOSTS`，内容为逗号分隔的已批准上游主机名。带网页凭据的连接使用 HTTPS 默认端口，探测和推理均禁用重定向。Java 另需通过服务环境设置 `LABELING_ONLINE_MODEL_ENCRYPTION_KEY`，值为 32 个随机字节的 Base64 编码，例如由 `openssl rand -base64 32` 在受控终端生成。各 Java 实例使用相同的密钥并安全保留，重启时继续使用该值。
+3. 网页通过 HTTPS 开放。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
+4. 千问连接选择 `openai-chat`，填写供应商提供的完整 Chat Completions 地址、模型 ID（例如 `qwen3.6-plus`）和 API Key，关闭思考模式后测试保存。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
+5. 用户自建服务可选 `prediction-v1`，需要 Bearer 鉴权时填写 API Key。Worker 发出包含 `model`、`input` 和 `outputSchema` 的 JSON，图像任务另有 `image` 字段，值为 JPEG 或 PNG 的 Base64 数据 URL。预测服务直接返回与 `outputSchema` 匹配的 JSON。无凭据的自建连接可直接保存，之后使用小样本验证。以前通过环境变量保存的连接仍可执行，也可以在网页更换为托管凭据。
 
-在千问 AI 平台创建的按量付费 Key 使用 `https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions`，Worker 的主机配置对应 `maas.qianwenaiapi.com`。[千问 AI 平台按量付费接口](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
+在千问 AI 平台创建的按量付费 Key 使用 `https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions`，Java 和 Worker 的主机配置对应 `maas.qianwenaiapi.com`。[千问 AI 平台按量付费接口](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
 
-新增连接会保留旧配置。切换地址或模型时，新增连接并停用旧连接。每个批次保存提交时的连接配置，重试沿用该配置。先用获准的单样本发布验证连接可用，再扩大批次。
+切换地址或模型时，新增连接并停用旧连接。同一连接可通过「更换 API Key」测试并保存新凭据。每个批次保存提交时的连接配置，重试沿用该配置。轮换后，新提交的批次使用新凭据，旧批次继续使用原凭据，撤销原凭据前需等待旧批次结束。文本连接测试通过后，可用单样本验证实际图像或时序预测。
 
 OpenAI 兼容模型的预测 JSON 同时返回整条样本的 `confidence`，取值为 0–1。它是模型对本条结果的自评，可以返回 `null` 表示未知。自定义预测服务可在原有结果中添加相同字段。Worker 将分数作为独立字段回写，结果列表和核查页继续按百分比展示。
 
