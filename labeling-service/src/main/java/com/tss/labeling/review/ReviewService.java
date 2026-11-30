@@ -241,10 +241,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
                 }, projectId, sampleId);
         boolean currentAccepted = !acceptedReview.isEmpty();
         UUID currentSubmission = (UUID) acceptedReview.get("submission_id");
-        boolean modifyingAcceptedSubmission = "MODIFY".equals(action)
-                && currentAccepted && "HUMAN".equals(acceptedReview.get("source_kind"))
+        boolean sameAcceptedSubmission = currentAccepted
+                && "HUMAN".equals(acceptedReview.get("source_kind"))
                 && submissionId.equals(currentSubmission);
-        if (accepted && currentAccepted && !modifyingAcceptedSubmission)
+        // 同一提交先逐样本修改、再整包确认属于同一个结果，不应被当成第二份确认。
+        boolean continuingSameAcceptedSubmission = sameAcceptedSubmission
+                && Set.of("ACCEPT", "MODIFY").contains(action);
+        if (accepted && currentAccepted && !continuingSameAcceptedSubmission)
             throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
         boolean acceptedByAnotherSubmission = currentAccepted && !submissionId.equals(currentSubmission);
         long afterRevision = acceptedByAnotherSubmission ? beforeRevision : beforeRevision + 1;
