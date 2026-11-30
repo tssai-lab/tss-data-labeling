@@ -393,9 +393,11 @@ class ImportIntegrationTest {
     }
 
     JsonNode taskPost(String path, String user, String key, Object body, int expected) throws Exception {
-        String content = mvc.perform(post(API + path).header("Authorization", "Bearer " + user)
+        var response = mvc.perform(post(API + path).header("Authorization", "Bearer " + user)
                 .header("Idempotency-Key", key).contentType("application/json").content(json.writeValueAsString(body)))
-                .andExpect(status().is(expected)).andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse();
+        String content = response.getContentAsString();
+        assertEquals(expected, response.getStatus(), content);
         return json.readTree(content).path("data");
     }
 
@@ -660,11 +662,13 @@ class ImportIntegrationTest {
     }
 
     JsonNode saveDraft(String assignment, String sample, String user, long revision, boolean done, String label, int expected) throws Exception {
-        String content = mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sample)
+        var response = mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sample)
                 .header("Authorization", "Bearer " + user).contentType("application/json")
                 .content(json.writeValueAsString(Map.of("baseRevision", revision, "explicitDone", done,
                         "resultFormat", "image-classification-v1", "result", label == null ? Map.of() : Map.of("labelId", label)))))
-                .andExpect(status().is(expected)).andReturn().getResponse().getContentAsString();
+                .andReturn().getResponse();
+        String content = response.getContentAsString();
+        assertEquals(expected, response.getStatus(), content);
         return json.readTree(content).path("data");
     }
 
@@ -718,6 +722,50 @@ class ImportIntegrationTest {
         resultGet("/assignments/" + first + "/drafts/" + sample, "author-a", 200);
         saveDraft(second, sample, "author-b", 0, true, "normal", 409);
         assertThrows(org.springframework.dao.DataAccessException.class, () -> db.update("UPDATE submission_item SET result='{}' WHERE submission_id=?", UUID.fromString(id)));
+    }
+
+    @Test
+    void parallelSeatSubmissionCanBeAcceptedBeforeAllSeatsFinishButOnlyOnce() throws Exception {
+        JsonNode published = fixture(2).plan();
+        String pkg = published.path("packages").get(0).path("packageId").asText();
+        String firstAssignment = taskPost("/packages/" + pkg + "/claims", "seat-a",
+                UUID.randomUUID().toString(), Map.of(), 201).path("assignmentId").asText();
+        String secondAssignment = taskPost("/packages/" + pkg + "/claims", "seat-b",
+                UUID.randomUUID().toString(), Map.of(), 201).path("assignmentId").asText();
+
+        String firstSubmission = submitAllItems(firstAssignment, "seat-a", "normal");
+        JsonNode visibleSubmission = resultGet("/submissions/" + firstSubmission, "owner", 200);
+        assertEquals("OPEN", visibleSubmission.path("reviewStatus").asText());
+        taskPost("/submissions/" + firstSubmission + "/review/decide", "owner",
+                UUID.randomUUID().toString(), Map.of("action", "ACCEPT"), 200);
+
+        String secondSubmission = submitAllItems(secondAssignment, "seat-b", "other");
+        taskPost("/submissions/" + firstSubmission + "/review/decide", "owner",
+                UUID.randomUUID().toString(), Map.of("action", "ACCEPT"), 200);
+        taskPost("/submissions/" + secondSubmission + "/review/decide", "owner",
+                UUID.randomUUID().toString(), Map.of("action", "ACCEPT"), 409);
+
+        taskPost("/submissions/" + firstSubmission + "/review/decide", "owner",
+                UUID.randomUUID().toString(),
+                Map.of("action", "CORRECTION", "reason", "改用另一席位的结果"), 200);
+        taskPost("/submissions/" + secondSubmission + "/review/decide", "owner",
+                UUID.randomUUID().toString(), Map.of("action", "ACCEPT"), 200);
+        assertEquals(2, db.queryForObject(
+                "SELECT count(*) FROM sample_review WHERE project_id=? AND status='ACCEPTED'",
+                Integer.class, UUID.fromString(visibleSubmission.path("projectId").asText())));
+    }
+
+    String submitAllItems(String assignment, String annotator, String label) throws Exception {
+        var revisions = new java.util.ArrayList<Map<String, Object>>();
+        for (JsonNode item : resultGet("/assignments/" + assignment + "/items", annotator, 200)
+                .path("items")) {
+            String sample = item.path("sampleId").asText();
+            saveDraft(assignment, sample, annotator, 0, true, label, 200);
+            revisions.add(Map.of("sampleId", sample, "revision", 1));
+        }
+        return taskPost("/assignments/" + assignment + "/submissions", annotator,
+                UUID.randomUUID().toString(), Map.of("items", revisions), 201)
+                .path("submissionId").asText();
     }
 
     @Test void projectResultsIncludeUnsubmittedSamplesAndFreezeTheFilteredSelection() throws Exception {
@@ -1593,90 +1641,38 @@ class ImportIntegrationTest {
     }
 
     @Test
-    void aggregationUsesIndependentAnswersAndExportsRealImmutableZip() throws Exception {
-        var f = fixture(2);
-        var first = complete(f, "vote-a-" + UUID.randomUUID(), "normal");
-        var second = complete(f, "vote-b-" + UUID.randomUUID(), "normal");
-        var inputs = new java.util.ArrayList<Map<String, Object>>();
-        for (int i = 0; i < first.path("items").size(); i++)
-            inputs.add(
-                    Map.of(
-                            "sampleId",
-                            first.path("items").get(i).path("sampleId").asText(),
-                            "resultIds",
-                            java.util.List.of(
-                                    first.path("items").get(i).path("resultId").asText(),
-                                    second.path("items").get(i).path("resultId").asText())));
-        var job =
-                taskPost(
-                        "/projects/" + f.project + "/aggregations",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "specVersionId",
-                                f.spec,
-                                "algorithmId",
-                                "majority-vote-v1",
-                                "items",
-                                inputs),
-                        201);
-        var items =
-                resultGet(
-                                "/aggregations/" + job.path("aggregationId").asText() + "/items",
-                                "owner",
-                                200)
-                        .path("items");
-        assertEquals("SUGGESTED", items.get(0).path("outcome").asText());
-        assertEquals(
-                "UNREVIEWED",
-                resultGet(
-                                "/projects/" + f.project + "/results?specVersionId=" + f.spec,
-                                "owner",
-                                200)
-                        .path("items")
-                        .get(0)
-                        .path("reviewStatus")
-                        .asText());
-        var accept = new java.util.ArrayList<Map<String, Object>>();
-        for (var row : items)
-            accept.add(
-                    Map.of(
-                            "sampleId",
-                            row.path("sampleId").asText(),
-                            "resultId",
-                            row.path("resultId").asText(),
-                            "baseReviewRevision",
-                            0));
+    void confirmedHumanResultsCanBeFrozenAndExportedAsRealImmutableZip() throws Exception {
+        var f = fixture(1);
+        var submitted = complete(f, "export-" + UUID.randomUUID(), "normal");
+        var accepted = exact(submitted, 0);
         taskPost(
                 "/projects/" + f.project + "/reviews",
                 "owner",
                 UUID.randomUUID().toString(),
-                Map.of("specVersionId", f.spec, "action", "ACCEPT", "items", accept),
+                Map.of("specVersionId", f.spec, "action", "ACCEPT", "items", accepted),
                 200);
-        var snapshot =
-                taskPost(
-                        "/projects/" + f.project + "/final-snapshots",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "name",
-                                "voted",
-                                "specVersionId",
-                                f.spec,
-                                "sampleIds",
-                                accept.stream().map(x -> x.get("sampleId")).toList()),
-                        201);
-        var export =
-                taskPost(
-                        "/projects/" + f.project + "/exports",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "format",
-                                "classification-csv-zip",
-                                "finalSnapshotIds",
-                                java.util.List.of(snapshot.path("finalSnapshotId").asText())),
-                        202);
+        var snapshot = taskPost(
+                "/projects/" + f.project + "/final-snapshots",
+                "owner",
+                UUID.randomUUID().toString(),
+                Map.of(
+                        "name",
+                        "human-confirmed",
+                        "specVersionId",
+                        f.spec,
+                        "sampleIds",
+                        accepted.stream().map(item -> item.get("sampleId")).toList()),
+                201);
+        var export = taskPost(
+                "/projects/" + f.project + "/exports",
+                "owner",
+                UUID.randomUUID().toString(),
+                Map.of(
+                        "format",
+                        "classification-csv-zip",
+                        "finalSnapshotIds",
+                        java.util.List.of(snapshot.path("finalSnapshotId").asText())),
+                202);
         String id = export.path("exportId").asText();
         assertEquals("QUEUED", export.path("status").asText());
         resultGet("/exports/" + id + "/download", "stranger", 404);
@@ -1684,15 +1680,14 @@ class ImportIntegrationTest {
         context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
         var done = resultGet("/exports/" + id, "owner", 200);
         assertEquals("SUCCEEDED", done.path("status").asText());
-        byte[] bytes =
-                mvc.perform(
-                                get(API + "/exports/" + id + "/download")
-                                        .header("Authorization", "Bearer owner"))
-                        .andExpect(status().isOk())
-                        .andExpect(content().contentType("application/zip"))
-                        .andReturn()
-                        .getResponse()
-                        .getContentAsByteArray();
+        byte[] bytes = mvc.perform(
+                        get(API + "/exports/" + id + "/download")
+                                .header("Authorization", "Bearer owner"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/zip"))
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray();
         assertEquals(sha(bytes), done.path("sha256").asText());
         Map<String, byte[]> files = new LinkedHashMap<>();
         try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
@@ -1703,7 +1698,8 @@ class ImportIntegrationTest {
         assertTrue(new String(files.get("results.csv"), StandardCharsets.UTF_8).contains("normal"));
         var manifest = json.readTree(files.get("manifest.json"));
         assertEquals(2, manifest.path("sampleCount").asInt());
-        assertFalse(manifest.path("specifications").isEmpty());assertFalse(manifest.path("finalSnapshots").isEmpty());
+        assertFalse(manifest.path("specifications").isEmpty());
+        assertFalse(manifest.path("finalSnapshots").isEmpty());
         assertEquals(
                 sha(files.get("results.csv")),
                 manifest.path("files").get(0).path("sha256").asText());
@@ -2543,43 +2539,11 @@ class ImportIntegrationTest {
     }
 
     @Test
-    void tiesDoNotBecomeSuggestionsAndDerivedOrRepeatedVotesAreRejected() throws Exception {
-        var f = fixture(2);
-        String a = "tie-a-" + UUID.randomUUID(), b = "tie-b-" + UUID.randomUUID();
-        var first = complete(f, a, "normal");
-        var second = complete(f, b, "other");
-        String sample = first.path("items").get(0).path("sampleId").asText(),
-                ra = first.path("items").get(0).path("resultId").asText(),
-                rb = second.path("items").get(0).path("resultId").asText();
-        var body =
-                Map.of(
-                        "specVersionId",
-                        f.spec,
-                        "algorithmId",
-                        "majority-vote-v1",
-                        "items",
-                        java.util.List.of(
-                                Map.of(
-                                        "sampleId",
-                                        sample,
-                                        "resultIds",
-                                        java.util.List.of(ra, rb))));
-        var job =
-                taskPost(
-                        "/projects/" + f.project + "/aggregations",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        body,
-                        201);
-        var item =
-                resultGet(
-                                "/aggregations/" + job.path("aggregationId").asText() + "/items",
-                                "owner",
-                                200)
-                        .path("items")
-                        .get(0);
-        assertEquals("TIE", item.path("outcome").asText());
-        assertTrue(item.path("resultId").isNull());
+    void aggregationHasNoAlgorithmRegisteredByDefault() throws Exception {
+        var f = fixture(1);
+        assertTrue(
+                resultGet("/aggregation-algorithms?taskType=IMAGE_CLASSIFICATION", "owner", 200)
+                        .isEmpty());
         taskPost(
                 "/projects/" + f.project + "/aggregations",
                 "owner",
@@ -2593,36 +2557,9 @@ class ImportIntegrationTest {
                         java.util.List.of(
                                 Map.of(
                                         "sampleId",
-                                        sample,
+                                        UUID.randomUUID().toString(),
                                         "resultIds",
-                                        java.util.List.of(ra, ra)))),
-                422);
-        taskPost(
-                "/packages/"
-                        + f.plan.path("packages").get(0).path("packageId").asText()
-                        + "/rounds",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(),
-                201);
-        var third = complete(f, a, "normal");
-        String rc = third.path("items").get(0).path("resultId").asText();
-        taskPost(
-                "/projects/" + f.project + "/aggregations",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "specVersionId",
-                        f.spec,
-                        "algorithmId",
-                        "majority-vote-v1",
-                        "items",
-                        java.util.List.of(
-                                Map.of(
-                                        "sampleId",
-                                        sample,
-                                        "resultIds",
-                                        java.util.List.of(ra, rc)))),
+                                        java.util.List.of(UUID.randomUUID().toString())))),
                 422);
     }
 

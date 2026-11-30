@@ -66,7 +66,7 @@ public class AtomicReviewService {
                 scope.specVersionId(),
                 scope.items(),
                 "ACCEPT".equals(input.action()),
-                true);
+                false);
         for (var item : scope.items()) {
             boolean accept = "ACCEPT".equals(input.action());
             if (accept && Boolean.TRUE.equals(s.db.queryForObject(
