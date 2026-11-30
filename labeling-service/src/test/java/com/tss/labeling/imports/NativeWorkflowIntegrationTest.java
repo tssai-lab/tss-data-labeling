@@ -388,8 +388,12 @@ class NativeWorkflowIntegrationTest {
         String spec1=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","TIME_SERIES","schemaVersion","label-studio-v1","labels",List.of(),"editorConfig",Map.of("labelConfig",XML)),201).path("specVersionId").asText();
         Done old=annotateOne(project,first,spec1,null);JsonNode historical=getApi("owner","/submissions/"+old.submission());
         String spec2=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","TIME_SERIES","schemaVersion","label-studio-v1","labels",List.of(),"instructions","第二版","editorConfig",Map.of("labelConfig",XML.replace("<View>","<View><Header value=\"第二版\"/>"))),201).path("specVersionId").asText();
+        postApi("owner","/submissions/"+old.submission()+"/review/decide",Map.of("action","CORRECTION","reason","验证重标后仅保留一个已确认结果"),200);
         Done revised=annotateOne(project,first,spec2,old.submission());Done other=annotateOne(project,second,spec1,null);
-        assertEquals(historical,getApi("owner","/submissions/"+old.submission()));
+        JsonNode correctedOld=getApi("owner","/submissions/"+old.submission());
+        assertEquals(historical.path("contentHash"),correctedOld.path("contentHash"));
+        assertEquals(historical.path("items"),correctedOld.path("items"));
+        assertEquals("CORRECTION",correctedOld.path("reviewStatus").asText());
         assertEquals(1,getApi("owner","/assignments/"+revised.assignment()+"/items").path("items").size());
         JsonNode page=getApi("owner","/projects/"+project+"/sample-reviews?limit=1");int count=page.path("items").size();
         while(!page.path("nextCursor").isNull()){page=getApi("owner","/projects/"+project+"/sample-reviews?limit=1&cursor="+page.path("nextCursor").asText());count+=page.path("items").size();}
