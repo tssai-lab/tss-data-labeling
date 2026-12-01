@@ -71,6 +71,7 @@ const _Tool = types
   })
   .volatile(() => ({
     canInteractWithRegions: false,
+    lastPointerPosition: null,
   }))
   .views((self) => ({
     get viewClass() {
@@ -91,6 +92,7 @@ const _Tool = types
 
     mouseupEv() {
       self.mode = "viewing";
+      self.lastPointerPosition = null;
       self.stageContainer.style.cursor = "grab";
     },
 
@@ -106,8 +108,23 @@ const _Tool = types
 
     handleDrag(ev) {
       const item = self.obj;
-      const posx = item.zoomingPositionX + ev.movementX;
-      const posy = item.zoomingPositionY + ev.movementY;
+      const pointerEvent = ev.evt ?? ev;
+      const { clientX, clientY } = pointerEvent;
+
+      if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+
+      if (!self.lastPointerPosition) {
+        self.lastPointerPosition = { x: clientX, y: clientY };
+        return;
+      }
+
+      // 使用相邻鼠标事件的坐标差，避免 movementX/Y 在部分浏览器中跳变。
+      const deltaX = clientX - self.lastPointerPosition.x;
+      const deltaY = clientY - self.lastPointerPosition.y;
+      self.lastPointerPosition = { x: clientX, y: clientY };
+
+      const posx = item.zoomingPositionX + deltaX;
+      const posy = item.zoomingPositionY + deltaY;
 
       item.setZoomPosition(posx, posy);
     },
@@ -126,6 +143,10 @@ const _Tool = types
       // don't pan on right click
       if (ev.button === 2) return;
 
+      const pointerEvent = ev.evt ?? ev;
+      self.lastPointerPosition = Number.isFinite(pointerEvent.clientX) && Number.isFinite(pointerEvent.clientY)
+        ? { x: pointerEvent.clientX, y: pointerEvent.clientY }
+        : null;
       self.mode = "moving";
       self.stageContainer.style.cursor = "grabbing";
     },

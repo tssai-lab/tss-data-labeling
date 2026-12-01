@@ -14,6 +14,7 @@ export type Package = {
   projectId: string;
   projectName: string;
   taskType: string;
+  instructions?: string;
   publishedAt: string;
   sampleCount: number;
   requiredCount: number;
@@ -95,6 +96,7 @@ export type WorkPage = Page<WorkSample> &
     assignmentId: string;
     packageId: string;
     roundId?: string;
+    roundInstructions?: string;
     status: string;
     readOnly: boolean;
     specification: TaskBinding & {

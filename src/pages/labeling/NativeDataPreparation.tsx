@@ -34,6 +34,7 @@ import {
 import ArchiveImportPanel from './ArchiveImportPanel';
 import styles from './index.less';
 import ProjectSampleEditor from './ProjectSampleEditor';
+import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
 type RawInputPreview = {
   task?: { id: string; data: Record<string, unknown> };
@@ -219,44 +220,68 @@ export default function NativeDataPreparation({
   const [selectedSamples, setSelectedSamples] = useState<React.Key[]>([]),
     [status, setStatus] = useState('ALL');
   const activeVersion = version || project.specVersions[0];
-  const reviewHeads = useMemo(
-    () =>
-      new Map(
-        reviews
-          .filter((row) => row.specVersionId === activeVersion?.specVersionId)
-          .map((row) => [row.sampleId, row.status]),
-      ),
-    [reviews, activeVersion?.specVersionId],
-  );
-  const [resultSampleIds, setResultSampleIds] = useState<Set<string> | null>(
-    null,
-  );
+  const reviewsBySample = useMemo(() => {
+    const grouped = new Map<
+      string,
+      { specVersionId: string; status: string }[]
+    >();
+    reviews.forEach((row) => {
+      const sampleReviews = grouped.get(row.sampleId) || [];
+      sampleReviews.push({
+        specVersionId: row.specVersionId,
+        status: row.status,
+      });
+      grouped.set(row.sampleId, sampleReviews);
+    });
+    return grouped;
+  }, [reviews]);
+  const [resultSpecsBySample, setResultSpecsBySample] = useState<
+    Map<string, Set<string>> | null
+  >(null);
   const [resultStatusError, setResultStatusError] = useState(false);
+  const specVersionIds = project.specVersions
+    .map((spec) => spec.specVersionId)
+    .join(',');
   useEffect(() => {
     const controller = new AbortController();
     setResultStatusError(false);
-    if (!activeVersion) {
-      setResultSampleIds(new Set());
+    const versionIds = specVersionIds ? specVersionIds.split(',') : [];
+    if (!versionIds.length) {
+      setResultSpecsBySample(new Map());
       return () => controller.abort();
     }
-    setResultSampleIds(null);
-    void collectPages<{ sampleId: string; hasResult: boolean }>(
-      `/projects/${project.projectId}/results?specVersionId=${encodeURIComponent(activeVersion.specVersionId)}`,
-      controller.signal,
+    setResultSpecsBySample(null);
+    void Promise.all(
+      versionIds.map((specVersionId) =>
+        collectPages<{
+          sampleId: string;
+          hasResult: boolean;
+        }>(
+          `/projects/${project.projectId}/results?specVersionId=${encodeURIComponent(specVersionId)}`,
+          controller.signal,
+        ),
+      ),
     )
-      .then((rows) => {
-        if (!controller.signal.aborted)
-          setResultSampleIds(
-            new Set(
-              rows.filter((row) => row.hasResult).map((row) => row.sampleId),
-            ),
-          );
+      .then((pages) => {
+        if (!controller.signal.aborted) {
+          const resultSpecs = new Map<string, Set<string>>();
+          pages.forEach((rows, index) => {
+            rows.forEach((row) => {
+              if (!row.hasResult) return;
+              const versions =
+                resultSpecs.get(row.sampleId) || new Set<string>();
+              versions.add(versionIds[index]);
+              resultSpecs.set(row.sampleId, versions);
+            });
+          });
+          setResultSpecsBySample(resultSpecs);
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setResultStatusError(true);
       });
     return () => controller.abort();
-  }, [project.projectId, activeVersion?.specVersionId]);
+  }, [project.projectId, specVersionIds]);
   const reviewState = (
     id: string,
   ):
@@ -266,12 +291,13 @@ export default function NativeDataPreparation({
     | 'NOT_ANNOTATED'
     | 'LOADING'
     | 'ERROR' => {
-    const reviewed = reviewHeads.get(id);
-    if (reviewed === 'ACCEPTED' || reviewed === 'NEEDS_REVISION')
-      return reviewed;
     if (resultStatusError) return 'ERROR';
-    if (resultSampleIds === null) return 'LOADING';
-    return resultSampleIds.has(id) ? 'UNREVIEWED' : 'NOT_ANNOTATED';
+    if (resultSpecsBySample === null) return 'LOADING';
+    const resultSpecs = resultSpecsBySample.get(id) || new Set<string>();
+    return getProjectSampleStatus(
+      Array.from(resultSpecs),
+      reviewsBySample.get(id) || [],
+    );
   };
   const visibleSamples = samples.filter(
     (row) =>
