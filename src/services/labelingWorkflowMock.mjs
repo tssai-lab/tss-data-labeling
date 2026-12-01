@@ -26,46 +26,6 @@ export function confidenceBand(confidence, lower, upper) {
     return 'UNKNOWN';
   return confidence >= upper ? 'HIGH' : confidence >= lower ? 'MEDIUM' : 'LOW';
 }
-export function majorityVote(results) {
-  const actors = new Set();
-  const counts = {};
-  for (const r of results) {
-    if (
-      !r?.result?.labelId ||
-      !r.sourceActor ||
-      r.parentResultId ||
-      r.referenceResultId ||
-      !['HUMAN', 'AI'].includes(r.sourceKind) ||
-      actors.has(r.sourceActor)
-    )
-      throw new WorkflowMockError(
-        422,
-        'NON_INDEPENDENT_INPUT',
-        '重复或派生来源不能计为独立选票',
-      );
-    actors.add(r.sourceActor);
-    counts[r.result.labelId] = (counts[r.result.labelId] || 0) + 1;
-  }
-  if (results.length < 2)
-    return {
-      status: 'INSUFFICIENT_INPUT',
-      voteCounts: counts,
-      validVoteCount: results.length,
-      labelId: null,
-      voteSupport: null,
-    };
-  const winner = Object.keys(counts).find(
-    (k) => counts[k] > results.length / 2,
-  );
-  return {
-    status: winner ? 'CONSENSUS' : 'NO_CONSENSUS',
-    voteCounts: counts,
-    validVoteCount: results.length,
-    labelId: winner || null,
-    voteSupport: winner ? counts[winner] / results.length : null,
-  };
-}
-
 export function createWorkflowMock({
   enabled = false,
   production = true,
@@ -817,33 +777,7 @@ export function createWorkflowMock({
         };
         db.exports.push(data);
       } else if (method === 'POST' && action === 'aggregations') {
-        validSpec(body.specVersionId);
-        if (
-          body.algorithmId !== 'majority-vote-v1' ||
-          !Array.isArray(body.inputs) ||
-          !body.inputs.length
-        )
-          fail(422, 'INVALID_ALGORITHM', '需要固定样本及独立答案');
-        const items = body.inputs.map((input) => {
-          sample(input.sampleId);
-          if (
-            !Array.isArray(input.resultIds) ||
-            new Set(input.resultIds).size !== input.resultIds.length
-          )
-            fail(422, 'NON_INDEPENDENT_INPUT', '重复结果');
-          const answers = input.resultIds.map((id) => result(id));
-          if (
-            answers.some((r) => r.sampleId !== input.sampleId || !r.reviewable)
-          )
-            fail(422, 'INVALID_RESULT', '结果样本或状态不匹配');
-          return {
-            sampleId: input.sampleId,
-            ...majorityVote(answers),
-            suggestedResultId: null,
-          };
-        });
-        data = { aggregationId: uid('aggregation'), status: 'QUEUED', items };
-        db.aggregations.push(data);
+        fail(422, 'UNSUPPORTED_ALGORITHM', '当前没有注册结果集成算法');
       } else if (
         method === 'POST' &&
         ['pause', 'resume', 'archive'].includes(action)
@@ -1015,13 +949,7 @@ export function createWorkflowMock({
         data = plan;
       }
     } else if (route[0] === 'aggregation-algorithms' && method === 'GET')
-      data = [
-        {
-          algorithmId: 'majority-vote-v1',
-          description:
-            '严格过半；至少两份独立答案；voteSupport不是模型confidence；建议不自动审核',
-        },
-      ];
+      data = [];
     else if (route[0] === 'aggregations' && method === 'GET') {
       const a = db.aggregations.find((a) => a.aggregationId === route[1]);
       if (!a) fail(404, 'RESOURCE_NOT_FOUND', '集成不存在');

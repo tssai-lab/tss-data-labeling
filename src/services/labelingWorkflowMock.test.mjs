@@ -3,7 +3,6 @@ import test from 'node:test';
 import {
   confidenceBand,
   createWorkflowMock,
-  majorityVote,
 } from './labelingWorkflowMock.mjs';
 
 const prefix = '/api/labeling/v1';
@@ -395,64 +394,18 @@ test('AI works without human package; running outputs not reviewable, partial fa
     (e) => e.status === 404,
   );
 });
-test('strict majority excludes duplicate actors and derived answers; suggestion is not automatic acceptance', () => {
-  const vote = (actor, label, parent) => ({
-    sourceKind: 'HUMAN',
-    sourceActor: actor,
-    result: { labelId: label },
-    parentResultId: parent,
-  });
-  assert.equal(
-    majorityVote([vote('a', 'normal')]).status,
-    'INSUFFICIENT_INPUT',
-  );
-  assert.equal(
-    majorityVote([vote('a', 'normal'), vote('b', 'defect')]).status,
-    'NO_CONSENSUS',
-  );
-  assert.equal(
-    majorityVote([
-      vote('a', 'normal'),
-      vote('b', 'normal'),
-      vote('c', 'defect'),
-    ]).voteSupport,
-    2 / 3,
-  );
+test('result aggregation exposes no registered algorithm by default', () => {
+  const { post, get } = setup();
+  assert.deepEqual(get('/aggregation-algorithms'), []);
   assert.throws(
-    () => majorityVote([vote('a', 'normal'), vote('a', 'normal')]),
-    (e) => e.code === 'NON_INDEPENDENT_INPUT',
+    () =>
+      post('/projects/demo-project/aggregations', {
+        algorithmId: 'majority-vote-v1',
+        specVersionId: 'demo-spec-v1',
+        items: [],
+      }),
+    (e) => e.code === 'UNSUPPORTED_ALGORITHM',
   );
-  assert.throws(
-    () => majorityVote([vote('a', 'normal', 'parent'), vote('b', 'normal')]),
-    (e) => e.code === 'NON_INDEPENDENT_INPUT',
-  );
-  const { post, get, rows } = setup();
-  const job = post('/projects/demo-project/aggregations', {
-    algorithmId: 'majority-vote-v1',
-    specVersionId: 'demo-spec-v1',
-    inputs: [
-      {
-        sampleId: 'demo-sample-1',
-        resultIds: ['demo-result-1', 'demo-vote-human-a', 'demo-vote-human-b'],
-      },
-    ],
-  });
-  const items = get(`/aggregations/${job.aggregationId}/items`).items;
-  assert.equal(items[0].status, 'CONSENSUS');
-  assert.equal(rows()[0].reviewStatus, 'PENDING');
-  post('/projects/demo-project/reviews', {
-    action: 'ACCEPT',
-    items: [
-      {
-        sampleId: 'demo-sample-1',
-        resultId: items[0].suggestedResultId,
-        baseReviewRevision: 0,
-      },
-    ],
-  });
-  assert.equal(rows()[0].sourceKind, 'AGGREGATION');
-  assert.equal(rows()[0].confidence, null);
-  assert.equal(rows()[0].reviewStatus, 'ACCEPTED');
 });
 test('export refuses unreviewed submission scope, originals, conflicting snapshots and handles failed/expired jobs', () => {
   const { post, review, finalize, exp, get, mock } = setup();

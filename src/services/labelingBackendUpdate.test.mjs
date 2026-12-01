@@ -179,7 +179,7 @@ test('server histories and receipts forward opaque cursors and cancellation sign
 test('aggregation sends explicit multi-result IDs; suggestions are read separately', async () => {
   const { api, calls } = setup();
   const body = {
-    algorithmId: 'majority-vote-v1',
+    algorithmId: 'future-strategy-v1',
     specVersionId: 'v',
     items: [{ sampleId: 's', resultIds: ['one', 'two'] }],
   };

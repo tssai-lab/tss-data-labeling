@@ -8,13 +8,6 @@ export function confidenceBand(
   lower: number,
   upper: number,
 ): string;
-export function majorityVote(results: unknown[]): {
-  status: string;
-  voteCounts: Record<string, number>;
-  validVoteCount: number;
-  labelId: string | null;
-  voteSupport: number | null;
-};
 export function createWorkflowMock(options?: {
   enabled?: boolean;
   production?: boolean;
