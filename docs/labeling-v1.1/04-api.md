@@ -530,7 +530,7 @@ POST /projects/{id}/result-selections，owner＋幂等键：
 }
 ```
 
-支持两种互斥输入：filter＋excludeSampleIds，或items[{sampleId,resultId,reviewRevision}]；不能混填。purpose 可为 PUBLISH/REVIEW/FINALIZE。PUBLISH允许没有答案，resultId仅表示明确选择的参考结果；REVIEW必须指定reviewAction=ACCEPT或NEEDS_REVISION，ACCEPT要求可审核的不可变候选，NEEDS_REVISION允许无答案；FINALIZE只能选择当前已确认结果。消费接口必须匹配purpose及reviewAction，错用返回409 SELECTION_PURPOSE_MISMATCH。多数投票使用第10节items中的多个resultIds及独立 aggregation_job 输入快照，不使用此单结果选择表。固定selectionId、selectionHash、count、expiresAt；GET /result-selections/{id}/items 分页预览该清单。
+支持两种互斥输入：filter＋excludeSampleIds，或items[{sampleId,resultId,reviewRevision}]；不能混填。purpose 可为 PUBLISH/REVIEW/FINALIZE。PUBLISH允许没有答案，resultId仅表示明确选择的参考结果；REVIEW必须指定reviewAction=ACCEPT或NEEDS_REVISION，ACCEPT要求可审核的不可变候选，NEEDS_REVISION允许无答案；FINALIZE只能选择当前已确认结果。消费接口必须匹配purpose及reviewAction，错用返回409 SELECTION_PURPOSE_MISMATCH。后续已注册的结果集成策略使用第10节items中的多个resultIds及独立 aggregation_job 输入快照，不使用此单结果选择表。固定selectionId、selectionHash、count、expiresAt；GET /result-selections/{id}/items 分页预览该清单。
 
 选择快照固定projectId、specVersionId、createdBy、purpose、reviewAction（仅REVIEW）、筛选与policyId、每项sampleId/resultId/reviewRevision、selectionHash、count、createdAt、expiresAt；无审核行时revision=0。默认有效期30分钟，过期重新生成，不延长旧预览。hash按稳定sampleId顺序计算，覆盖范围、答案、revision及用途。空集合拒绝422 EMPTY_SELECTION，多候选未明确选答案且用途需要答案时拒绝422 RESULT_SELECTION_REQUIRED；未知筛选字段拒绝，不能静默忽略。referenceMode=SELECTED可有部分样本resultId为空，表示该样本无参考；NONE不向执行者展示任何已有答案。消费时不自动换用新答案。
 
@@ -612,21 +612,21 @@ POST `/projects/{id}/final-snapshots`，owner + 幂等键：`{name,specVersionId
 
 新批量确认及精确答案 CAS 使用9.2，不在旧 sample-reviews 中猜测 resultId 或选择最新答案。
 
-## 10. 批量结果集成（已实现）
+## 10. 批量结果集成接口（框架保留，当前无已注册算法）
 
-GET `/aggregation-algorithms?taskType=IMAGE_CLASSIFICATION`：启用用户；从结果集成策略注册表返回算法目录，可按任务类型筛选，省略筛选时返回全部已注册算法。目录包含参数 JSON Schema。当前内置 `majority-vote-v1`，适用于 `IMAGE_CLASSIFICATION` / `image-classification-v1`，至少两名独立参与者，严格过半；可设置 `minimumVotes`（2—100）。GET 不运行集成。
+GET `/aggregation-algorithms?taskType=...`：启用用户；从结果集成策略注册表返回已注册算法及参数 JSON Schema。当前没有注册可运行算法，目录为空；GET 不运行集成。
 
 POST `/projects/{id}/aggregations`，owner + 幂等键：
 
 ```json
-{"algorithmId":"majority-vote-v1","specVersionId":"<UUID>","items":[{"sampleId":"<UUID>","resultIds":["<答案UUID1>","<答案UUID2>"]}]}
+{"algorithmId":"<已注册算法ID>","specVersionId":"<UUID>","items":[{"sampleId":"<UUID>","resultIds":["<答案UUID1>","<答案UUID2>"]}]}
 ```
 
-有界同步计算，201 返回作业标识、状态及所选参数；每次最多10000个不同样本，每样本1—100个明确当前答案。服务依据规范冻结的任务类型和结果格式查找算法实现，并校验参数 Schema。每样本同 sourceActor 只能一票，重复结果、同一参与者跨轮次答案、该算法不接受的来源以及 OWNER/AGGREGATION 派生答案均422。输入、参数及策略返回的证据持久保存。
+算法已注册时执行有界同步计算，201 返回作业标识、状态及所选参数；每次最多10000个不同样本，每样本1—100个明确当前答案。服务依据规范冻结的任务类型和结果格式查找算法实现，并校验参数 Schema。每样本同 sourceActor 只能一票，重复结果、同一参与者跨轮次答案、策略不接受的来源以及 OWNER/AGGREGATION 派生答案均422。当前算法目录为空，提交未注册算法返回422 `UNSUPPORTED_ALGORITHM`。
 
 发布计划可提交提供方清单：`{"annotatorRoster":[{"providerId":"human-pool","providerVersion":"1.0.0","count":2,"agentIds":[]},{"providerId":"ai-agent-worker","providerVersion":"1.0.0","count":1,"agentIds":["<Agent UUID>"]}]}`。计划会冻结清单及版本。V35 的 `assignmentPolicy` 和 `workflowSnapshot` 记录当前运行规则与阶段，属于可审计的计划快照；本版本仍只执行开放领取和现有标准工作流，不接受任意客户端传入的新运行规则。
 
-GET `/aggregations/{id}` 返回上述作业；GET `/aggregations/{id}/items?limit&cursor` 返回 `{sampleId,resultId,outcome,votes,result}`。当前 `majority-vote-v1` 的 outcome 为 SUGGESTED/TIE/INSUFFICIENT_INPUT；少于两名参与者不给建议；没有严格过半（含平票）不给建议。resultId/result 此时为 null。`votes` 是策略产生的证据；对当前多数投票实现，它是各 labelId 的票数，不是模型 confidence。建议是 AGGREGATION 候选，不能当成已接受成果；需 owner 用9.2明确审核。
+GET `/aggregations/{id}` 与 GET `/aggregations/{id}/items?limit&cursor` 用于读取已有集成作业及其条目。作业条目结构为 `{sampleId,resultId,outcome,votes,result}`；具体 outcome、result 和 votes 由策略定义。集成建议是 AGGREGATION 候选，不能当成已接受成果；需 owner 用9.2明确审核。
 
 ## 11. 正式成果导出（已实现）
 
@@ -709,7 +709,7 @@ GET `/task-templates`：启用身份，data 为内置模板数组；字段 templ
 
 `GET /annotator-providers` 返回随服务注册的标注员执行提供方描述。首批为 `human-pool@1.0.0`（HUMAN/HUMAN_POOL）和 `ai-agent-worker@1.0.0`（MODEL/AI_AGENT）。Agent 列表额外返回提供方 ID/版本、标注员类型及能力描述。同一轮最多可添加 10 个模型 Agent；混合轮次通过 `MIXED` 模式同时保留人工席位和 AI 执行。
 
-`GET /aggregation-algorithms?taskType=...` 返回已注册结果集成策略描述。策略按 algorithmId、任务类型和结果格式精确匹配；当前 `majority-vote-v1` 仅处理图片单标签结果。新策略的证据存入现有 `aggregation_item.votes` 字段，响应结构兼容现有作业与条目接口。
+`GET /aggregation-algorithms?taskType=...` 返回已注册结果集成策略描述。策略按 algorithmId、任务类型和结果格式精确匹配；当前没有注册结果集成策略。新策略的证据存入现有 `aggregation_item.votes` 字段，响应结构兼容现有作业与条目接口。
 
 2026-11-21 新增 `creationAvailable`，表示当前项目创建界面是否开放此契约。新项目仅选择 `COMPUTER_VISION`（图像标注）或 `TIME_SERIES`（时序标注），分别绑定 `computer-vision@1.0.0`、`time-series@1.0.0`。`IMAGE_CLASSIFICATION` 和 `TIMESERIES_ANNOTATION` 目录项保留且 `creationAvailable=false`，用于历史项目及旧客户端兼容；不改其冻结格式。具体分类、框选、时间点/区间由后续规范中的模板/XML 配置，业务细分不注册为独立项目类型。`GET /label-configs/task-types` 返回两个通用类别。
 
