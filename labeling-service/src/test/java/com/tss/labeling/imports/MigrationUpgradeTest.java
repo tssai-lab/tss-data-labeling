@@ -45,7 +45,7 @@ class MigrationUpgradeTest {
 
             var current = Flyway.configure().dataSource(pg.getPostgresDatabase()).defaultSchema("labeling").schemas("labeling").load();
             var pending = current.info().pending();
-            assertTrue(java.util.Arrays.stream(pending).anyMatch(migration -> "39".equals(migration.getVersion().getVersion())));
+            assertTrue(java.util.Arrays.stream(pending).anyMatch(migration -> "41".equals(migration.getVersion().getVersion())));
             assertEquals(pending.length,current.migrate().migrationsExecuted);
             current.validate();
             assertEquals(0,current.migrate().migrationsExecuted);
