@@ -59,7 +59,7 @@
 
 结果集成策略通过 `ResultAggregationStrategy` Spring Bean 注册。策略需声明稳定且带版本的 `algorithmId`、适用任务类型、结果格式、最低独立来源数和可接受的来源类型，并返回建议结果及可追溯证据。`ResultAggregationRegistry` 校验唯一 ID；创建集成时会根据冻结规范的任务类型和结果格式精确解析策略。平台仍负责检查结果是否属于该样本和规范、来源参与者是否重复、修订/集成结果是否被误当作原始票数，并保存建议与证据。
 
-当前 `majority-vote-v1` 是 `IMAGE_CLASSIFICATION` / `image-classification-v1` 的严格多数策略。算法目录 `GET /api/labeling/v1/aggregation-algorithms?taskType=IMAGE_CLASSIFICATION` 从注册表返回策略描述和参数 Schema；省略 `taskType` 时返回全部已安装策略。每次运行将经过策略自身校验的参数冻结到集成作业。增加通用图像、时序或其他策略时，应按结果契约新增实现并注册，不要在 `AggregationService` 追加任务类型分支。策略只生成待审核建议，不自动接受结果。现有数据库存储的算法 ID 不变。
+结果集成注册框架按算法 ID、任务类型和结果格式匹配策略。算法目录 `GET /api/labeling/v1/aggregation-algorithms?taskType=...` 返回已注册策略及参数 Schema；当前没有注册可运行的内置算法，因此目录为空，提交未注册算法会返回 `UNSUPPORTED_ALGORITHM`。后续新增图像、时序或其他策略时，应按结果契约新增实现并注册，不要在 `AggregationService` 追加任务类型分支。建议仍需审核确认。
 
 前端根据当前规范的任务类型读取策略目录，展示策略的最低独立来源数和说明；候选结果按通用 JSON 呈现。新增任务插件的集成策略注册后即可被工作台发现，不需要在工作台增加任务类型分支。
 
