@@ -32,6 +32,10 @@ def build(jar, wheelhouse, revision, output):
         raise ValueError('A full source commit SHA is required')
     files = {'service.jar': jar, 'release/runtime_check.py': SERVICE / 'scripts/runtime_check.py',
              'release/backup_database.py': SERVICE / 'scripts/backup_database.py'}
+    inference = SERVICE / 'model-inference'
+    for name in ('worker.py', 'prelabel.py', 'online_model.py', 'energy_evidence.py'):
+        files['model-inference/' + name] = inference / name
+    files['deploy/tss-labeling-model-worker@.service'] = SERVICE / 'deploy/tss-labeling-model-worker@.service'
     source = SERVICE / 'ls-source-adapter'
     for path in sorted(source.rglob('*')):
         relative = path.relative_to(source)

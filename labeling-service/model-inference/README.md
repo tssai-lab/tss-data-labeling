@@ -100,6 +100,28 @@ Qwen3-VL-2B-Instruct 的 GGUF 运行时验证了真实图像分类和能耗时�
 时序样本的部分区间与业务试标规则不符，流程验证不代表准确性验收通过。
 PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆盖率仍待验证。
 
+### 随标注后端自动发布
+
+推送 `labeling-service/model-inference/worker.py`、`prelabel.py`、`online_model.py` 或 `energy_evidence.py` 到 `backend` 后，后端发布包会携带这些运行文件，并重启已启用的 systemd Worker 实例。Worker 使用发布版本对应的 `/opt/tss-labeling-service/current/venv`；发布包也提供 `tss-labeling-model-worker@.service` 模板。
+
+首次启用时，在服务器创建实例配置和密钥文件，例如：
+
+```text
+/etc/tss-labeling-service/model-workers/qwen-image.json
+/etc/tss-labeling-service/model-workers/qwen-image.env
+```
+
+JSON 文件使用上面的 Worker 配置格式；`.env` 文件至少包含该实例的 `LABELING_MODEL_WORKER_KEY`。在线模型 Worker 还需设置 `LABELING_ONLINE_MODEL_HOSTS`。密钥和模型配置只保存在服务器，不提交到代码库。设置文件权限后启用实例：
+
+```bash
+sudo install -d -o root -g tsslabeling -m 0750 /etc/tss-labeling-service/model-workers
+sudo chown root:tsslabeling /etc/tss-labeling-service/model-workers/qwen-image.json /etc/tss-labeling-service/model-workers/qwen-image.env
+sudo chmod 0640 /etc/tss-labeling-service/model-workers/qwen-image.json /etc/tss-labeling-service/model-workers/qwen-image.env
+sudo systemctl enable --now tss-labeling-model-worker@qwen-image.service
+```
+
+每个模型实例使用独立的 JSON 和 `.env` 文件。已有手工运行的 Worker 需要迁移到这个 systemd 模板；迁移后，后续后端部署会自动重启它。发布不会覆盖实例配置、密钥或 `/opt/annotation/models` 下的权重。在线 API 模式使用发布包内的运行环境；依赖 PyTorch、Ultralytics 或 llama.cpp 的本地模型，请为实例配置独立 Python 3.11 环境，并在 `.env` 设置包含该环境的 `PATH`。
+
 ## 在线模型连接
 
 部署配置一次后，标注管理员可以在「用户管理 → 在线模型连接」录入 API Key 并点击「测试并保存」。平台向模型发送一条合成样例，校验鉴权和返回格式，成功后加密保存。联合发布页会显示已启用连接。

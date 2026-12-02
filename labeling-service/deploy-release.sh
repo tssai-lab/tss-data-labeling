@@ -18,6 +18,7 @@ log '已取得部署锁，检查运行环境与当前服务'
 base=/opt/tss-labeling-service
 target=$base/tss-labeling-service.jar
 dropin=/etc/systemd/system/tss-labeling.service.d/30-ls-source.conf
+worker_unit=/etc/systemd/system/tss-labeling-model-worker@.service
 [[ -d $base && ! -L $base && -f $target ]]
 if [[ -L $target ]]; then [[ $(readlink "$target") == "$base/current/service.jar" ]]; fi
 if [[ -x $base/runtimes/python3.11/bin/python3.11 ]]; then
@@ -27,6 +28,7 @@ elif ! python_bin=$(command -v python3.11); then echo 'python3.11 with venv must
 command -v psql >/dev/null
 systemctl is-active --quiet tss-labeling.service
 curl -fsS --max-time 10 http://127.0.0.1:8083/api/labeling/v1/health >/dev/null
+mapfile -t active_workers < <(systemctl list-units --type=service --state=active --plain --no-legend 'tss-labeling-model-worker@*.service' | awk '$1 ~ /^tss-labeling-model-worker@.*\.service$/ {print $1}')
 install -d -m 755 "$base/releases"
 install -d -m 700 "$base/backups"
 release=$(mktemp -d "$base/releases/${revision}.XXXXXX")
@@ -49,6 +51,7 @@ if [[ -e $base/current || -L $base/current ]]; then
     [[ $old_current == "$base/releases/"* && -d $old_current ]]
 fi
 if [[ -e $dropin ]]; then [[ -f $dropin && ! -L $dropin ]]; cp -p "$dropin" "$backup/ls-source.conf"; fi
+if [[ -e $worker_unit || -L $worker_unit ]]; then [[ -f $worker_unit && ! -L $worker_unit ]]; cp -p "$worker_unit" "$backup/model-worker-unit.service"; fi
 activated=false
 finish() {
     local status=$?
@@ -66,10 +69,21 @@ finish() {
                 rm -- "$base/current"
             fi
             if [[ -f $backup/ls-source.conf ]]; then install -m 644 "$backup/ls-source.conf" "$dropin"; else rm -f -- "$dropin"; fi
+            if [[ -f $backup/model-worker-unit.service ]]; then
+                install -o root -g root -m 644 "$backup/model-worker-unit.service" "$worker_unit"
+            else
+                rm -f -- "$worker_unit"
+            fi
             systemctl daemon-reload
         fi
         if [[ $activated == true ]] || ! systemctl is-active --quiet tss-labeling.service; then
             systemctl restart tss-labeling.service || echo 'Previous service did not restart; inspect migrations before restoring the database.' >&2
+        fi
+        if [[ $activated == true ]]; then
+            local worker
+            for worker in "${active_workers[@]}"; do
+                systemctl restart "$worker" || echo "Previous model worker did not restart: $worker" >&2
+            done
         fi
         echo "Database backup and failed release retained: $backup; $release" >&2
     fi
@@ -92,6 +106,7 @@ cat > "$release/ls-source.conf" <<EOF
 EnvironmentFile=$base/current/runtime.env
 EOF
 install -m 644 "$release/ls-source.conf" "$dropin"
+install -o root -g root -m 644 "$release/deploy/tss-labeling-model-worker@.service" "$worker_unit"
 ln -s "$release" "$base/.current-$$"
 mv -Tf "$base/.current-$$" "$base/current"
 ln -s "$base/current/service.jar" "$base/.jar-$$"
@@ -99,6 +114,11 @@ mv -Tf "$base/.jar-$$" "$target"
 systemctl daemon-reload
 log '重启标注服务'
 systemctl restart tss-labeling.service
+for worker in "${active_workers[@]}"; do
+    log "重启已启用的标注模型 Worker：$worker"
+    systemctl restart "$worker"
+    systemctl is-active --quiet "$worker"
+done
 for attempt in {1..15}; do
     log "就绪检查：第 $attempt/15 次"
     if systemctl is-active --quiet tss-labeling.service && \
