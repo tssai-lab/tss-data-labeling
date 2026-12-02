@@ -370,7 +370,6 @@ export default function LiveAi({
     : 0;
   const taskTypeName: Record<string, string> = {
     IMAGE_CLASSIFICATION: '图片分类',
-    COMPUTER_VISION: '计算机视觉',
     TIME_SERIES: '时序分析',
     TIMESERIES_ANNOTATION: '时序标注',
   };

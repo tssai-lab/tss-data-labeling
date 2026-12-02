@@ -8,8 +8,6 @@ export function deleteDraftProject(
 ) {
   if (project.status !== 'DRAFT')
     throw new LabelingError('只有草稿项目可以删除', 409, 'PROJECT_NOT_DRAFT');
-  if (!reason.trim())
-    throw new LabelingError('填写删除原因', 422, 'REASON_REQUIRED');
   return ownerApi.state(
     project.projectId,
     'delete',

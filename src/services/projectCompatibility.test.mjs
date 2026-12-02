@@ -70,6 +70,7 @@ test('old settings and workbench links map to the unified steps', () => {
 test('classification, energy and native results remain visible to review filters', () => {
   for (const value of [
     { labelId: 'stable-id' },
+    { labelIds: ['stable-id', 'second-id'] },
     { annotations: [{ type: 'choices' }] },
     { result: [{ type: 'choices' }] },
     { emptyReason: '无目标' },
@@ -80,6 +81,7 @@ test('classification, energy and native results remain visible to review filters
     null,
     {},
     { annotations: [] },
+    { labelIds: [] },
     { result: [] },
   ])
     assert.equal(hasProjectAnswer(value), false);

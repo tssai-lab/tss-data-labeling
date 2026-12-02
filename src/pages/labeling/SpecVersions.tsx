@@ -122,7 +122,7 @@ export default function SpecVersions({
       <Typography.Paragraph type="secondary">
         {project.taskType === 'TIMESERIES_ANNOTATION'
           ? '站点日能耗：24 小时曲线，完成需一个规范内主标签；点、区间、备注可选。标签语义仍需业务专家确认。'
-          : '图片单标签分类。空选择表示未完成；“无目标”如有业务含义，须建为合法分类。'}
+          : '整图单标签分类。空选择表示未完成；“无目标”如有业务含义，须建为合法分类。'}
       </Typography.Paragraph>
       {error && <Alert type="error" showIcon message={error} />}
       {specs.length > 0 && (

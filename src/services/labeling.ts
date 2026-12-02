@@ -35,6 +35,7 @@ export type Batch = {
   chunkSizeBytes: number;
   originalComplete: boolean;
   validSampleCount: number;
+  resourceCount?: number;
   errorCount: number;
   errors: {
     sourcePath: string;
@@ -195,11 +196,15 @@ export async function sampleBlob(
     { signal },
   );
   if (
-    !['image/jpeg', 'image/png'].includes(
-      (res.headers.get('Content-Type') ?? '').split(';')[0],
-    )
+    ![
+      'image/jpeg',
+      'image/png',
+      'image/tiff',
+      'image/webp',
+      'image/bmp',
+    ].includes((res.headers.get('Content-Type') ?? '').split(';')[0])
   ) {
-    throw new Error('图片接口未返回 JPEG/PNG，请检查服务配置');
+    throw new Error('图片接口未返回受支持的图片格式');
   }
   return res.blob();
 }

@@ -10,11 +10,13 @@ export type PendingSubmission = {
 export function submissionManifest(
   items: WorkSample[],
   labels: Label[],
+  format?: 'image-classification-v1' | 'image-multilabel-v1',
 ): RevisionItem[];
 export function confirmedDraft(
   draft: Draft,
   assignmentId: string,
   sampleId: string,
+  format?: 'image-classification-v1' | 'image-multilabel-v1',
 ): Draft;
 export function parsePendingSubmission(
   raw: string | null,

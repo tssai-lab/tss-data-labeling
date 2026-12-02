@@ -38,11 +38,17 @@ export function configurationApi(
             'Configuration request cancelled',
             'AbortError',
           );
-        if (name === 'configTemplates')
-          return await labelingJson(
+        if (name === 'configTemplates') {
+          const catalog = await labelingJson<{ templates: { id: string; group: string }[] }>(
             `/label-configs/templates${scope.category ? `?category=${encodeURIComponent(scope.category)}` : ''}`,
             { signal },
           );
+          return {
+            ...catalog,
+            templates: catalog.templates.filter((template) =>
+              template.group === 'Time Series Analysis'),
+          };
+        }
         if (name === 'dataSummary') {
           const query = new URLSearchParams({
             ...(scope.projectId ? { projectId: scope.projectId } : {}),
@@ -66,12 +72,7 @@ export function configurationApi(
               labelConfig: options.body?.label_config,
               projectId: scope.projectId,
               sampleId: scope.projectId ? scope.sampleId : undefined,
-              taskType:
-                scope.category === 'Time Series Analysis' ||
-                (!scope.category &&
-                  /<TimeSeries\b/.test(options.body?.label_config || ''))
-                  ? 'TIME_SERIES'
-                  : 'COMPUTER_VISION',
+              taskType: 'TIME_SERIES',
             }),
           },
         );

@@ -1,9 +1,16 @@
 // 随平台发布的可信声明，不加载远程代码或 Schema。
+export const taskCategoryPlugins = Object.freeze([
+  Object.freeze({ categoryId: "image", categoryVersion: "1.0.0", name: "图像标注", inputFormat: "image", inputSchemaId: "image-classification-input@1.0.0" }),
+  Object.freeze({ categoryId: "time-series", categoryVersion: "1.0.0", name: "时序标注", inputFormat: "label-studio-task-v1", inputSchemaId: "time-series-input@1.0.0" }),
+]);
 const builtInTemplates = [
   Object.freeze({
     id: "image-classification",
     version: "1.0.0",
-    name: "图片单标签分类",
+    categoryId: "image",
+    categoryVersion: "1.0.0",
+    projectCreation: true,
+    name: "整图单标签分类",
     taskType: "IMAGE_CLASSIFICATION",
     inputFormat: "image",
     inputSchemaId: "image-classification-input@1.0.0",
@@ -13,15 +20,19 @@ const builtInTemplates = [
     enabled: true,
   }),
   Object.freeze({
-    id: "energy-station-day",
+    id: "image-multilabel",
     version: "1.0.0",
-    name: "站点日能耗标注",
-    taskType: "TIMESERIES_ANNOTATION",
-    inputFormat: "energy-station-day-input-v1",
-    inputSchemaId: "energy-station-day-input@1.0.0",
-    resultSchemaId: "energy-station-day-result@1.0.0",
-    resultFormat: "annotation-record-v1",
-    editorKey: "energy-station-day-editor",
+    categoryId: "image",
+    categoryVersion: "1.0.0",
+    // 保留插件解析和既有任务编辑支持，暂不向新建项目界面展示。
+    projectCreation: false,
+    name: "整图多标签分类",
+    taskType: "IMAGE_MULTILABEL",
+    inputFormat: "image",
+    inputSchemaId: "image-classification-input@1.0.0",
+    resultSchemaId: "image-multilabel-result@1.0.0",
+    resultFormat: "image-multilabel-v1",
+    editorKey: "image-multilabel-editor",
     enabled: true,
   }),
 ];
@@ -74,6 +85,8 @@ export function createTaskPluginRegistry(definitions) {
       "resultFormat",
       "inputSchemaId",
       "resultSchemaId",
+      "categoryId",
+      "categoryVersion",
     ])
       if (binding[key] && binding[key] !== template[key])
         fail(
@@ -88,24 +101,21 @@ export function createTaskPluginRegistry(definitions) {
 }
 const nativeTemplates = [
   {
-    id: "computer-vision",
-    name: "图像标注",
-    taskType: "COMPUTER_VISION",
-    inputSchemaId: "computer-vision-input@1.0.0",
-  },
-  {
-    id: "time-series",
-    name: "时序标注",
+    id: "time-series-window",
+    name: "时序窗口标注",
     taskType: "TIME_SERIES",
     inputSchemaId: "time-series-input@1.0.0",
+    resultSchemaId: "time-series-window-result@1.0.0",
+    categoryId: "time-series",
+    categoryVersion: "1.0.0",
+    resultFormat: "time-series-window-v1",
+    editorKey: "time-series-window-editor",
+    projectCreation: true,
   },
 ].map((item) => ({
   ...item,
   version: "1.0.0",
-  editorKey: "label-studio-editor",
   inputFormat: "label-studio-task-v1",
-  resultFormat: "label-studio-v1",
-  resultSchemaId: "label-studio-result@1.0.0",
   enabled: true,
 }));
 const registry = createTaskPluginRegistry([
@@ -116,8 +126,8 @@ export const taskTemplates = registry.templates;
 export const resolveTaskTemplate = registry.resolve;
 
 export function taskTypeFilterKey(taskType) {
-  if (taskType === "COMPUTER_VISION" || taskType === "IMAGE_CLASSIFICATION")
-    return "COMPUTER_VISION";
+  if (taskType === "IMAGE_CLASSIFICATION" || taskType === "IMAGE_MULTILABEL")
+    return "IMAGE";
   if (taskType === "TIME_SERIES" || taskType === "TIMESERIES_ANNOTATION")
     return "TIME_SERIES";
   return taskType;
@@ -165,14 +175,22 @@ export function availableTaskPlugins(catalogue) {
   });
 }
 
-// 新项目按通用能力创建；细分格式仅用于历史项目，不回退为新项目入口。
-export function availableProjectTypes(catalogue) {
+// 项目先选数据类别，再选实际编辑和校验该数据的插件。
+export function availableProjectTypes(catalogue, categories = []) {
   const plugins = availableTaskPlugins(catalogue);
-  return nativeTemplates.map((template) => {
+  return taskTemplates.filter((template) => template.projectCreation === true).map((template) => {
     const plugin = plugins.find(
-      (item) => item.taskType === template.taskType && item.defaultVersion !== false,
+      (item) => item.templateId === template.id && item.templateVersion === template.version,
     );
     const enabled = !!plugin?.enabled && plugin.creationAvailable !== false;
+    const categoryTemplateId = plugin?.categoryId || template.categoryId || template.id;
+    const category = taskCategoryPlugins.find((item) =>
+      item.categoryId === categoryTemplateId && item.categoryVersion === template.categoryVersion);
+    const installedCategory = !template.categoryId || categories.some((item) =>
+      item.categoryId === category?.categoryId && item.categoryVersion === category.categoryVersion &&
+      item.inputFormat === category.inputFormat && item.inputSchemaId === category.inputSchemaId && item.enabled === true);
+    const categoryMatches = !template.categoryId ||
+      (plugin?.categoryId === category?.categoryId && plugin?.categoryVersion === category?.categoryVersion);
     return {
       templateId: template.id,
       templateVersion: template.version,
@@ -181,10 +199,15 @@ export function availableProjectTypes(catalogue) {
       installed: false,
       ...plugin,
       name: template.name,
-      enabled,
-      unavailableReason: enabled ? '' : plugin?.unavailableReason || '服务器尚未开放此任务类型，请检查标注服务版本和启用状态',
-      description: template.taskType === 'COMPUTER_VISION'
-        ? '创建后选择分类、画框、多边形等标注模板。'
+      categoryTemplateId,
+      enabled: enabled && installedCategory && categoryMatches,
+      unavailableReason: !installedCategory || !categoryMatches
+        ? '数据大类插件未安装或版本、输入契约不匹配'
+        : enabled ? '' : plugin?.unavailableReason || '服务器尚未开放此任务类型，请检查标注服务版本和启用状态',
+      description: categoryTemplateId === 'image'
+        ? template.taskType === 'IMAGE_MULTILABEL'
+          ? '为每张图片选择一个或多个分类标签；创建后配置标签和标注说明。'
+          : '为每张图片选择一个分类标签；创建后配置标签和标注说明。'
         : '创建后配置曲线、标签以及时间点或区间；能耗、温度等数据共用时序标注。',
     };
   });
@@ -192,8 +215,8 @@ export function availableProjectTypes(catalogue) {
 
 export function assertClassificationWork(work) {
   const base = resolveTaskTemplate(work.specification || {});
-  if (base.id !== "image-classification")
-    throw new Error("TEMPLATE_MISMATCH：当前真实工作台只接入图片分类");
+  if (base.categoryId !== "image")
+    throw new Error("TEMPLATE_MISMATCH：当前工作台只接入图像分类");
   for (const binding of [work, ...(work.items || [])])
     resolveTaskTemplate({
       templateId: base.id,

@@ -7,6 +7,8 @@ export type TaskBinding = {
   resultFormat?: string | null;
   inputSchemaId?: string;
   resultSchemaId?: string;
+  categoryId?: string;
+  categoryVersion?: string;
 };
 export type TaskTemplate = {
   id: string;
@@ -19,6 +21,9 @@ export type TaskTemplate = {
   enabled: boolean;
   inputSchemaId?: string;
   resultSchemaId?: string;
+  categoryId?: string;
+  categoryVersion?: string;
+  projectCreation?: boolean;
 };
 export const taskTemplates: readonly TaskTemplate[];
 export function taskTypeFilterKey(taskType: string): string;
@@ -50,5 +55,7 @@ export type RegisteredTaskPlugin = TaskBinding & {
 };
 export type AvailableTaskPlugin = RegisteredTaskPlugin & { key: string; name: string; installed: boolean; unavailableReason: string };
 export function availableTaskPlugins(catalogue: RegisteredTaskPlugin[]): AvailableTaskPlugin[];
-export type ProjectTaskType = AvailableTaskPlugin & { description: string };
-export function availableProjectTypes(catalogue: RegisteredTaskPlugin[]): ProjectTaskType[];
+export type ProjectTaskType = AvailableTaskPlugin & { description: string; categoryTemplateId: string };
+export type RegisteredTaskCategory = { categoryId: string; categoryVersion: string; name: string; inputFormat: string; inputSchemaId: string; enabled: boolean };
+export const taskCategoryPlugins: readonly RegisteredTaskCategory[];
+export function availableProjectTypes(catalogue: RegisteredTaskPlugin[], categories?: RegisteredTaskCategory[]): ProjectTaskType[];

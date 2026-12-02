@@ -562,7 +562,7 @@ export const ownerApi = {
     }),
   registerAgent: (
     body: {
-      taskType: 'IMAGE_CLASSIFICATION' | 'TIMESERIES_ANNOTATION';
+      taskType: 'IMAGE_CLASSIFICATION' | 'TIME_SERIES';
       displayName: string;
       modelVersion: string;
       supportsReference: boolean;

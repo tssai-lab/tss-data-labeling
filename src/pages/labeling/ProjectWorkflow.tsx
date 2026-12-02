@@ -78,7 +78,7 @@ export default function ProjectWorkflow() {
       )}
       {project &&
         project.status !== 'DRAFT' &&
-        (['IMAGE_CLASSIFICATION', 'TIMESERIES_ANNOTATION'].includes(
+        (['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
           project.taskType,
         ) ? (
           <ProjectReviewWorkbench

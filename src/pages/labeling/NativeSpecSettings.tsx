@@ -23,6 +23,17 @@ import styles from './annotationWorkspace.less';
 import LegacyProjectSettings from './LegacyProjectSettings';
 import LocalEditor from './LocalEditor';
 import NativeEditor from './NativeEditor';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import { timeSeriesBusinessPresets } from './timeSeriesBusinessPresets';
+
+function labelsFromWindowConfig(config: string): { id: string; name: string }[] {
+  const document = new DOMParser().parseFromString(config, 'application/xml');
+  return Array.from(new Set(
+    Array.from(document.querySelectorAll('Label[value]'))
+      .map((label) => label.getAttribute('value')?.trim() || '')
+      .filter(Boolean),
+  )).map((name) => ({ id: name, name }));
+}
 
 function NativeConfigurationSettings({
   project,
@@ -51,12 +62,14 @@ function NativeConfigurationSettings({
     [instructions, setInstructions] = useState(''),
     [allowEmpty, setAllowEmpty] = useState(false),
     [sampleId, setSampleId] = useState(''),
+    [presetId, setPresetId] = useState<string>(),
     // 模板配置器首次打开时默认就是模板列表，避免初始状态事件竞态导致返回按钮缺失。
     [templateBrowserOpen, setTemplateBrowserOpen] = useState(true);
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
+  const isWindow = project.templateId === 'time-series-window';
   const metadataDirty = useRef(false),
     editorGuard = useRef<() => boolean>(() => true);
   const installGuard = (fn: () => boolean) => {
@@ -83,9 +96,7 @@ function NativeConfigurationSettings({
       sessionStorage.getItem(`native-config-draft:${project.projectId}`);
     const fallback =
       nativeDefaults[project.taskType as keyof typeof nativeDefaults] ||
-      (isTimeSeries
-        ? nativeDefaults.TIME_SERIES
-        : nativeDefaults.COMPUTER_VISION);
+      nativeDefaults.TIME_SERIES;
     if (seed || !samples.length || isTimeSeries) setXml(seed || fallback);
     else {
       setXml('');
@@ -164,6 +175,7 @@ function NativeConfigurationSettings({
         });
     }
     setInstructions(version?.instructions || '');
+    setPresetId(undefined);
     setAllowEmpty(!!version?.editorConfig.completion?.allowEmpty);
     metadataDirty.current = false;
     return () => {
@@ -172,6 +184,7 @@ function NativeConfigurationSettings({
   }, [
     project.projectId,
     project.taskType,
+    project.templateId,
     version?.specVersionId,
     suggestion,
     samples[0]?.sampleId,
@@ -184,8 +197,8 @@ function NativeConfigurationSettings({
         taskType: project.taskType,
         templateId: version?.templateId || project.templateId,
         templateVersion: version?.templateVersion || project.templateVersion,
-        schemaVersion: 'label-studio-v1',
-        labels: [],
+        schemaVersion: isWindow ? '1.0.0' : 'label-studio-v1',
+        labels: isWindow ? labelsFromWindowConfig(config) : [],
         instructions,
         editorConfig: {
           labelConfig: config,
@@ -282,6 +295,88 @@ function NativeConfigurationSettings({
           </div>
         </details>
 
+        {isWindow && !locked && (
+          <section className={styles.businessTemplateSection}>
+            <div className={styles.businessTemplateHeading}>
+              <div>
+                <Typography.Text strong>选择业务模板</Typography.Text>
+                <Typography.Text type="secondary">
+                  模板会预填标签、标注工具和说明，之后仍可按项目需要修改。
+                </Typography.Text>
+              </div>
+              {presetId && <span className={styles.templateApplied}>已应用模板</span>}
+            </div>
+            <div className={styles.businessTemplateGrid}>
+              {timeSeriesBusinessPresets.map((preset) => {
+                const labels = labelsFromWindowConfig(preset.config);
+                const applied = presetId === preset.id;
+                return (
+                  <Card
+                    key={preset.id}
+                    size="small"
+                    className={`${styles.businessTemplateCard} ${applied ? styles.businessTemplateCardApplied : ''}`}
+                  >
+                    <div className={styles.businessTemplateCardTop}>
+                      <div>
+                        <Typography.Text strong>{preset.name}</Typography.Text>
+                        <Typography.Text type="secondary">
+                          适用于站点日能耗数据，查看一天的小时变化并标记异常。
+                        </Typography.Text>
+                      </div>
+                      {applied && <span className={styles.templateApplied}>当前配置</span>}
+                    </div>
+                    <div className={styles.templateFeatureRow}>
+                      <span>24 小时曲线</span>
+                      <span>整日分类</span>
+                      <span>异常时间点 / 区间</span>
+                    </div>
+                    <div className={styles.templateLabelPreview}>
+                      {labels.slice(0, 4).map((label) => (
+                        <span key={label.id}>{label.name}</span>
+                      ))}
+                      {labels.length > 4 && <span>+{labels.length - 4}</span>}
+                      <Typography.Text type="secondary">共 {labels.length} 个预设标签</Typography.Text>
+                    </div>
+                    <Button
+                      type={applied ? 'default' : 'primary'}
+                      block
+                      disabled={applied}
+                      aria-pressed={applied}
+                      onClick={() => {
+                        setPresetId(preset.id);
+                        setXml(preset.config);
+                        setInstructions(preset.instructions);
+                        metadataDirty.current = true;
+                      }}
+                    >
+                      {applied ? '已应用' : '使用此模板'}
+                    </Button>
+                  </Card>
+                );
+              })}
+              <div className={styles.manualTemplateCard}>
+                <div className={styles.manualTemplateCopy}>
+                  <Typography.Text strong>自行配置</Typography.Text>
+                  <Typography.Text type="secondary">
+                    不套用业务预设，直接在下方编辑标签、工具和标注说明。
+                  </Typography.Text>
+                </div>
+                <Button
+                  type="link"
+                  onClick={() => {
+                    setPresetId(undefined);
+                    setXml(nativeDefaults.TIME_SERIES);
+                    setInstructions('');
+                    metadataDirty.current = true;
+                  }}
+                >
+                  不套用模板
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
+
         <section className={styles.specEditorSection}>
           <div className={styles.specSectionHeader}>
             <div>
@@ -290,7 +385,7 @@ function NativeConfigurationSettings({
                 在下方编辑模板、设置标签，并检查标注界面效果。
               </Typography.Text>
             </div>
-            {!!samples.length && !isTimeSeries && (
+            {!!samples.length && (!isTimeSeries || isWindow) && (
               <div className={styles.specPreviewSelect}>
                 <label htmlFor={`${instructionsId}-sample`}>预览样本</label>
                 <Select
@@ -327,9 +422,16 @@ function NativeConfigurationSettings({
                 readOnly
                 autoSize={{ minRows: 8, maxRows: 24 }}
               />
+            ) : selected && isWindow ? (
+              <TimeSeriesWindowEditor
+                key={`${version?.specVersionId || 'draft'}:${sampleId}`}
+                path={`/projects/${project.projectId}/samples/${selected.sampleId}/native-input`}
+                labels={labelsFromWindowConfig(xml)}
+                readOnly
+              />
             ) : selected && !isTimeSeries ? (
               <NativeEditor
-                key={`${version?.specVersionId || 'draft'}:${suggestion}`}
+                key={`${version?.specVersionId || 'draft'}:${suggestion}:${presetId || ''}`}
                 path={`/projects/${project.projectId}/samples/${selected.sampleId}/native-input`}
                 sampleId={selected.sampleId}
                 configProjectId={project.projectId}
@@ -342,6 +444,7 @@ function NativeConfigurationSettings({
               />
             ) : (
               <LocalEditor
+                key={`${version?.specVersionId || 'draft'}:${presetId || ''}`}
                 config={xml}
                 configProjectId={project.projectId}
                 category={categoryOf(project)}
@@ -361,7 +464,7 @@ export default function NativeSpecSettings(
 ) {
   return isLegacyProjectSpec(props.version, props.project.taskType) ||
     (!props.version &&
-      ['IMAGE_CLASSIFICATION', 'TIMESERIES_ANNOTATION'].includes(
+      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
         props.project.taskType,
       )) ? (
     <LegacyProjectSettings {...props} />

@@ -1,9 +1,10 @@
-import { Alert } from 'antd';
-import { type ReactNode, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { classificationFromChoices, classificationLabelConfig, classificationSaveInput, classificationToChoices, initialClassification } from '@/services/classificationEditor.mjs';
+import { Alert, Button, Space } from 'antd';
+import { type ReactNode, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { initialClassification } from '@/services/classificationEditor.mjs';
 import { describeLabelingError } from '@/services/labeling';
 import type { Draft } from '@/services/labelingTasks';
-import LocalEditor, { type LocalEditorHandle, type LocalEditorState } from './LocalEditor';
+import ClassificationImageEditor from './ClassificationImageEditor';
+import styles from './annotationWorkspace.less';
 
 export type EditorIdentity = {
   assignmentId: string;
@@ -13,14 +14,14 @@ export type EditorIdentity = {
 export type ClassificationDraft = {
   revision: number;
   explicitDone: boolean;
-  resultFormat: 'image-classification-v1';
-  result: { labelId?: string };
+  resultFormat: 'image-classification-v1' | 'image-multilabel-v1';
+  result: { labelId?: string; labelIds?: string[] };
 };
 export type SaveInput = {
   baseRevision: number;
   explicitDone: boolean;
-  resultFormat: 'image-classification-v1';
-  result: { labelId?: string };
+  resultFormat: 'image-classification-v1' | 'image-multilabel-v1';
+  result: { labelId?: string; labelIds?: string[] };
 };
 export type EditorState = EditorIdentity & {
   dirty: boolean;
@@ -37,7 +38,7 @@ export type ClassificationEditorProps = EditorIdentity & {
   draft: ClassificationDraft;
   reference: {
     resultId?: string;
-    result: { labelId?: string };
+    result: { labelId?: string; labelIds?: string[] };
     sourceKind: 'HUMAN' | 'AI' | 'OWNER' | 'AGGREGATION';
     modelVersion?: string;
     confidence?: number | null;
@@ -50,48 +51,44 @@ export type ClassificationEditorProps = EditorIdentity & {
 };
 export type ClassificationEditorHandle = { getState: () => EditorState };
 
-// 分类任务复用原生标注编辑器，读写时转换为历史任务的稳定标签编号。
+// 分类结果直接使用冻结规范的标签编号，不依赖 XML 编辑器转换。
 export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>(function ClassificationEditorAdapter(props, ref) {
-  const local = useRef<LocalEditorHandle>(null);
   const lock = useRef(false);
   const [uncertain, setUncertain] = useState(false);
-  const [editorStatus, setEditorStatus] = useState<LocalEditorState>();
+  const [saving, setSaving] = useState(false);
   const initial = initialClassification(props.draft, props.reference, props.labels);
-  const prepared = useMemo(() => {
-    try {
-      const first = initialClassification(props.draft, props.reference, props.labels);
-      return { config: classificationLabelConfig(props.labels), result: classificationToChoices(first.labelId, props.labels), error: '' };
-    } catch (error) {
-      return { config: '', result: [], error: describeLabelingError(error) };
-    }
-  }, [props.labels, props.draft, props.reference]);
-  const task = useMemo(() => ({ id: props.sampleId, data: { image: props.imageUrl } }), [props.sampleId, props.imageUrl]);
+  const [selected, setSelected] = useState(initial.labelId);
+  const dirty = selected !== initial.labelId;
   function getState(): EditorState {
-    const current = local.current?.getState();
-    let valid = Boolean(initial.labelId);
-    if (current?.ready) {
-      try { classificationFromChoices(current.result, props.labels); valid = true; }
-      catch { valid = false; }
-    }
     return {
       assignmentId: props.assignmentId,
       sampleId: props.sampleId,
       specVersionId: props.specVersionId,
-      dirty: current?.dirty || false,
-      saving: lock.current || !!current?.saving,
-      valid,
-      explicitDone: current?.dirty ? false : props.draft.explicitDone,
+      dirty,
+      saving: lock.current || saving,
+      valid: props.labels.some((label) => label.id === selected),
+      explicitDone: dirty ? false : props.draft.explicitDone,
       revision: props.draft.revision,
     };
   }
   useImperativeHandle(ref, () => ({ getState }));
-  useEffect(() => { props.onStateChange(getState()); }, [editorStatus, props.draft, uncertain]);
-  useEffect(() => { setUncertain(false); }, [props.draft]);
+  useEffect(() => { props.onStateChange(getState()); }, [selected, saving, uncertain, props.draft]);
+  useEffect(() => {
+    setSelected(initial.labelId);
+    setUncertain(false);
+  }, [props.sampleId, props.draft.revision, props.draft.result.labelId]);
 
-  async function save(raw: unknown[], done: boolean): Promise<void> {
+  async function save(done: boolean): Promise<void> {
     if (props.readOnly || props.disabled || lock.current || uncertain) throw new Error('当前任务不能保存，请先核对草稿状态');
-    const input = classificationSaveInput(raw, props.labels, props.draft.revision, done);
+    if (done && !props.labels.some((label) => label.id === selected)) throw new Error('请先选择一个分类标签');
+    const input: SaveInput = {
+      baseRevision: props.draft.revision,
+      explicitDone: done,
+      resultFormat: 'image-classification-v1',
+      result: selected ? { labelId: selected } : {},
+    };
     lock.current = true;
+    setSaving(true);
     try {
       const result = await props.onSave(input);
       if (result.assignmentId !== props.assignmentId || result.sampleId !== props.sampleId ||
@@ -102,27 +99,30 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
       setUncertain(true);
       props.onError({ code: 'DRAFT_SAVE_UNCONFIRMED', message: describeLabelingError(error) });
       throw error;
-    } finally { lock.current = false; }
+    } finally { lock.current = false; setSaving(false); }
   }
-  if (prepared.error) return <Alert type="error" message={prepared.error} />;
   return (
-    <>
+    <div className={styles.editorPane}>
       {initial.referenceShown && !props.draft.explicitDone && <Alert type="info" showIcon message="上一轮参考结果 · 仍需明确完成并保存" />}
-      <LocalEditor
-        ref={local}
-        compact
-        nativeTask={task}
-        sample={{ id: props.sampleId, name: props.sampleId, input: undefined }}
-        category="Computer Vision"
-        config={prepared.config}
-        instructions={props.instructions}
-        result={prepared.result}
-        refreshKey={`${props.draft.revision}:${props.draft.result.labelId || ''}:${props.draft.explicitDone}`}
-        disabled={props.disabled || uncertain}
-        onSave={props.readOnly ? undefined : save}
-        onStateChange={setEditorStatus}
-        footerActions={props.footerActions}
+      <ClassificationImageEditor
+        imageUrl={props.imageUrl}
+        labels={props.labels}
+        value={selected}
+        onChange={setSelected}
+        disabled={props.readOnly || props.disabled || uncertain || saving}
       />
-    </>
+      {(props.instructions || !props.readOnly || props.footerActions) && (
+        <div className={styles.editorFooter}>
+          <Space wrap>
+            {!props.readOnly && <>
+              <Button disabled={props.disabled || uncertain || saving || !selected} onClick={() => setSelected('')}>清空选择</Button>
+              <Button disabled={props.disabled || uncertain || saving} loading={saving} onClick={() => { void save(false).catch(() => undefined); }}>保存草稿</Button>
+              <Button type="primary" disabled={props.disabled || uncertain || saving || !selected} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
+            </>}
+            {props.footerActions}
+          </Space>
+        </div>
+      )}
+    </div>
   );
 });

@@ -1,0 +1,161 @@
+import { Alert, Button, Card, Empty, Select, Space, Spin, Tag, Typography } from 'antd';
+import type { ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { describeLabelingError, labelingJson } from '@/services/labeling';
+
+type SeriesTask = {
+  id?: string;
+  data?: { series?: { time?: number[]; value?: (number | null)[] }; [key: string]: unknown };
+  meta?: { displayName?: string };
+};
+type TimeWindow = { id: string; startTime: number; endTime: number; labelId: string };
+type WindowResult = { schemaVersion: '1.0.0'; windows: TimeWindow[] };
+
+export default function TimeSeriesWindowEditor({
+  path,
+  result,
+  labels = [],
+  readOnly = false,
+  instructions,
+  navigation,
+  footerActions,
+  onSave,
+  onGuard,
+}: {
+  path: string;
+  result?: WindowResult;
+  labels?: readonly { id: string; name: string }[];
+  readOnly?: boolean;
+  instructions?: string;
+  navigation?: ReactNode;
+  footerActions?: ReactNode;
+  onSave?: (value: WindowResult, done: boolean) => Promise<void>;
+  onGuard?: (guard: () => boolean) => void;
+}) {
+  const [task, setTask] = useState<SeriesTask>();
+  const [error, setError] = useState('');
+  const [windows, setWindows] = useState<TimeWindow[]>(result?.windows || []);
+  const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
+  const [selection, setSelection] = useState<[number, number]>();
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const dragStart = useRef<number | undefined>(undefined);
+  const times = task?.data?.series?.time || [];
+  const values = task?.data?.series?.value || [];
+  const minTime = times[0] || 0;
+  const maxTime = times[times.length - 1] || 1;
+  const range = Math.max(1, maxTime - minTime);
+  const points = useMemo(() => values.map((value, index) => ({ time: times[index], value })), [times, values]);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    setTask(undefined);
+    setError('');
+    void labelingJson<any>(path, { signal: abort.signal })
+      .then((context) => {
+        const next = context.task as SeriesTask;
+        const time = next?.data?.series?.time;
+        const value = next?.data?.series?.value;
+        if (!Array.isArray(time) || !Array.isArray(value) || time.length !== value.length || time.length < 2)
+          throw new Error('样本不符合时序窗口输入格式');
+        setTask(next);
+      })
+      .catch((reason) => { if (!abort.signal.aborted) setError(describeLabelingError(reason)); });
+    return () => abort.abort();
+  }, [path]);
+
+  useEffect(() => {
+    setWindows(result?.windows || []);
+    setDirty(false);
+  }, [path, result]);
+
+  useEffect(() => {
+    onGuard?.(() => !dirty || window.confirm('当前窗口修改尚未保存，确认离开？'));
+    return () => onGuard?.(() => true);
+  }, [dirty, onGuard]);
+
+  const x = (time: number) => 36 + ((time - minTime) / range) * 728;
+  const known = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  const low = Math.min(0, ...known);
+  const high = Math.max(1, ...known);
+  const y = (value: number) => 250 - ((value - low) / Math.max(1, high - low)) * 210;
+  const pathData = points.map(({ time, value }) => typeof value === 'number' ? `${x(time)},${y(value)}` : '').join(' ');
+  const timeAt = (event: React.PointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, ((event.clientX - rect.left) / rect.width * 800 - 36) / 728));
+    const index = Math.round(ratio * (times.length - 1));
+    return times[index];
+  };
+  const save = async (done: boolean) => {
+    if (!onSave || readOnly || saving) return;
+    if (done && !windows.length) { setError('至少添加一个时间窗口后才能完成标注'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave({ schemaVersion: '1.0.0', windows }, done);
+      setDirty(false);
+      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
+    } catch (reason) {
+      setError(describeLabelingError(reason));
+    } finally { setSaving(false); }
+  };
+
+  return (
+    <>
+      {navigation}
+      <Card title={task?.meta?.displayName || '时序窗口标注'}>
+      {instructions && <Typography.Paragraph>{instructions}</Typography.Paragraph>}
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
+      {notice && <Alert type="success" message={notice} style={{ marginBottom: 12 }} />}
+      {!task ? (!error && <Spin />) : (
+        <>
+          <Space wrap style={{ marginBottom: 12 }}>
+            <Tag>{times.length} 个时间点</Tag>
+            <Tag>{new Date(minTime).toLocaleString()}</Tag>
+            <Tag>{new Date(maxTime).toLocaleString()}</Tag>
+            <Typography.Text type="secondary">在曲线上拖动选择窗口，再选择标签并添加。</Typography.Text>
+          </Space>
+          <svg viewBox="0 0 800 280" role="img" aria-label="时序曲线，拖动选择时间窗口"
+            style={{ width: '100%', background: '#f6f8fc', borderRadius: 8, touchAction: 'none' }}
+            onPointerDown={(event) => { if (!readOnly) { dragStart.current = timeAt(event); event.currentTarget.setPointerCapture(event.pointerId); } }}
+            onPointerUp={(event) => {
+              if (dragStart.current === undefined) return;
+              const start = dragStart.current;
+              const end = timeAt(event);
+              dragStart.current = undefined;
+              setSelection(start <= end ? [start, end] : [end, start]);
+            }}>
+            <path d="M36 20 V250 H764" fill="none" stroke="#98a2b3" />
+            <polyline points={pathData} fill="none" stroke="#2447b8" strokeWidth="2" />
+            {windows.map((window) => <rect key={window.id} x={x(window.startTime)} y="20" width={Math.max(2, x(window.endTime) - x(window.startTime))} height="230" fill="#526fe522" stroke="#526fe5" />)}
+            {selection && <rect x={x(selection[0])} y="20" width={Math.max(2, x(selection[1]) - x(selection[0]))} height="230" fill="#16a08533" stroke="#16a085" strokeDasharray="5 3" />}
+          </svg>
+          <Space wrap style={{ marginTop: 12 }}>
+            <Select aria-label="窗口标签" style={{ minWidth: 220 }} value={selectedLabel || undefined}
+              placeholder="选择窗口标签" onChange={setSelectedLabel}
+              options={labels.map((label) => ({ value: label.id, label: label.name }))} />
+            <Button disabled={readOnly || !selection || selection[0] === selection[1] || !selectedLabel} onClick={() => {
+              if (!selection || selection[0] === selection[1] || !selectedLabel) return;
+              setWindows((current) => [...current, { id: crypto.randomUUID(), startTime: selection[0], endTime: selection[1], labelId: selectedLabel }]);
+              setSelection(undefined); setDirty(true); setNotice('');
+            }}>添加窗口</Button>
+          </Space>
+          {windows.length ? <div style={{ marginTop: 12 }}>
+            {windows.map((window) => <Space key={window.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #e5eaf2' }}>
+              <span>{new Date(window.startTime).toLocaleString()} — {new Date(window.endTime).toLocaleString()}</span>
+              <Tag>{labels.find((label) => label.id === window.labelId)?.name || window.labelId}</Tag>
+              {!readOnly && <Button danger size="small" onClick={() => { setWindows((current) => current.filter((item) => item.id !== window.id)); setDirty(true); }}>删除</Button>}
+            </Space>)}
+          </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有添加窗口" />}
+          {!readOnly && <Space style={{ marginTop: 16 }}>
+            <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>
+            <Button type="primary" disabled={saving || windows.length === 0} loading={saving} onClick={() => void save(true)}>标注完成并保存</Button>
+            {footerActions}
+          </Space>}
+        </>
+      )}
+      </Card>
+    </>
+  );
+}

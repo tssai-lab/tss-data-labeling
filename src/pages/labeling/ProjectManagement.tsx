@@ -42,7 +42,7 @@ export default function ProjectManagement({
       : []),
   ];
   function send() {
-    if (!operation || !reason.trim()) return;
+    if (!operation || (operation !== 'delete' && !reason.trim())) return;
     const captured = operation;
     const body = { baseRevision: project.revision, reason: reason.trim() };
     modal.confirm({
@@ -98,7 +98,9 @@ export default function ProjectManagement({
         }}
         onOk={send}
         confirmLoading={action.busy}
-        okButtonProps={{ disabled: !reason.trim() }}
+        okButtonProps={{
+          disabled: operation !== 'delete' && !reason.trim(),
+        }}
         destroyOnHidden
       >
         <Input.TextArea
@@ -106,7 +108,11 @@ export default function ProjectManagement({
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           maxLength={1000}
-          placeholder="填写操作原因（必填）"
+          placeholder={
+            operation === 'delete'
+              ? '原因可选；留空将记录为“用户删除草稿项目”'
+              : '填写操作原因（必填）'
+          }
           disabled={action.busy}
         />
         {action.error && <Alert type="error" message={action.error} />}

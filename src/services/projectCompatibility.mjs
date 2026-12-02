@@ -15,7 +15,7 @@ export function isLegacyProjectSpec(version, taskType) {
   return Boolean(
     version &&
       version.schemaVersion !== 'label-studio-v1' &&
-      ['IMAGE_CLASSIFICATION', 'TIMESERIES_ANNOTATION'].includes(taskType),
+      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIMESERIES_ANNOTATION'].includes(taskType),
   );
 }
 
@@ -23,6 +23,7 @@ export function hasProjectAnswer(result) {
   return Boolean(
     result &&
       (result.labelId ||
+        result.labelIds?.length ||
         result.annotations?.length ||
         result.result?.length ||
         result.emptyReason),
@@ -63,8 +64,8 @@ export function legacyProjectSpecRequest(
     taskType,
     schemaVersion:
       version?.schemaVersion ||
-      (taskType === 'IMAGE_CLASSIFICATION'
-        ? 'image-classification-v1'
+      (taskType === 'IMAGE_CLASSIFICATION' || taskType === 'IMAGE_MULTILABEL'
+        ? taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel-v1' : 'image-classification-v1'
         : 'annotation-record-v1'),
     labels: labels.map((label) => ({ ...label, name: label.name.trim() })),
     instructions,

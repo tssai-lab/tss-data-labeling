@@ -603,7 +603,7 @@ export default function ParallelPublish({
                     />
                   </label>
                   <label htmlFor="publish-annotator-count">
-                    每个样本标注人数{' '}
+                    每包标注人数{' '}
                     <InputNumber
                       id="publish-annotator-count"
                       min={1}

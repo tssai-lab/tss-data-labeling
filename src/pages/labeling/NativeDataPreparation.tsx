@@ -71,13 +71,33 @@ function RawSamplePreview({
     setError('');
     setPreview(undefined);
     setImages([]);
-    const isTimeSeries = taskType === 'TIMESERIES_ANNOTATION';
-    const inputPath = isTimeSeries
+    if (['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(taskType)) {
+      void sampleBlob(projectId, sampleId, controller.signal)
+        .then((blob) => {
+          if (controller.signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          objectUrls.push(url);
+          setImages([{ field: 'image', url }]);
+          setPreview({ sourcePath: sampleId });
+        })
+        .catch((reason: unknown) => {
+          if (!controller.signal.aborted) setError(describeLabelingError(reason));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+      return () => {
+        controller.abort();
+        objectUrls.forEach(URL.revokeObjectURL);
+      };
+    }
+    const usesLegacyEnergyInput = taskType === 'TIMESERIES_ANNOTATION';
+    const inputPath = usesLegacyEnergyInput
       ? `/projects/${projectId}/samples/${sampleId}/data`
       : `/projects/${projectId}/samples/${sampleId}/native-input`;
     void labelingJson<RawInputPreview>(inputPath, { signal: controller.signal })
       .then(async (data) => {
-        if (isTimeSeries) {
+        if (usesLegacyEnergyInput) {
           setPreview({
             sourcePath: data.source?.sourceTaskId || sampleId,
             rawData: data,
@@ -87,15 +107,6 @@ function RawSamplePreview({
         const imageResources = (data.resources || []).filter((resource) =>
           resource.mediaType.startsWith('image/'),
         );
-        if (!imageResources.length && taskType === 'IMAGE_CLASSIFICATION') {
-          const blob = await sampleBlob(projectId, sampleId, controller.signal);
-          if (controller.signal.aborted) return;
-          const url = URL.createObjectURL(blob);
-          objectUrls.push(url);
-          setImages([{ field: 'image', url }]);
-          setPreview({ ...data, rawData: data.task?.data || {} });
-          return;
-        }
         const loadedImages = await Promise.all(
           imageResources.map(async (resource) => {
             const blob = await labelingBlob(
@@ -311,7 +322,7 @@ export default function NativeDataPreparation({
   );
   useEffect(
     () => setSelectedSamples([]),
-    [project.projectId, activeVersion?.specVersionId],
+    [project.projectId],
   );
   const previousCount = useRef(samples.length);
   useEffect(() => {
@@ -353,11 +364,8 @@ export default function NativeDataPreparation({
     row.mediaType.startsWith('image/'),
   ).length;
   const hasCsvResources = resources.some((row) => row.mediaType === 'text/csv');
-  const isImagePlugin =
-    ['IMAGE_CLASSIFICATION', 'COMPUTER_VISION'].includes(project.taskType) ||
-    ['image-classification', 'computer-vision'].includes(
-      activeVersion?.editorConfig.templateId || project.templateId || '',
-    );
+  const isImagePlugin = ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType) ||
+    (activeVersion?.editorConfig.templateId || project.templateId) === 'image-classification';
   const [mode, setMode] = useState(
     categoryOf(project) === 'Computer Vision' ? 'rows' : 'timeseries',
   );
@@ -450,7 +458,7 @@ export default function NativeDataPreparation({
           </Typography.Text>
           {!activeVersion && !!samples.length && (
             <Typography.Text type="secondary">
-              保存标注设置后，可预览和发布样本。
+              可先勾选样本；发布前需保存标注设置。
             </Typography.Text>
           )}
           {!!selectedSamples.length && (
@@ -463,13 +471,12 @@ export default function NativeDataPreparation({
               disabled={
                 locked ||
                 busy ||
-                !activeVersion ||
                 !selectedSamples.length ||
                 selectedSamples.length > 10000
               }
               onClick={() => onPublish(selectedSamples.map(String))}
             >
-              发布所选样本
+              {activeVersion ? '下一步：配置任务发布' : '下一步：配置标注规范'}
             </Button>
           )}
         </Space>
@@ -485,7 +492,6 @@ export default function NativeDataPreparation({
               disabled:
                 locked ||
                 busy ||
-                !activeVersion ||
                 reviewState(row.sampleId) === 'ACCEPTED',
             }),
           }}
@@ -621,9 +627,12 @@ export default function NativeDataPreparation({
               locked={locked}
               previewExpanded={previewExpanded}
               onReady={() => {
-                if (!previewExpanded) refresh();
-                setPreviewExpanded((open) => !open);
+                refresh();
+                setPreviewExpanded(true);
               }}
+              onTogglePreview={() =>
+                setPreviewExpanded((open) => !open)
+              }
             />
           </section>
           <div id="parsed-files-preview" hidden={!previewExpanded}>
@@ -654,14 +663,16 @@ export default function NativeDataPreparation({
                   <strong>{samples.length}</strong>
                   <span>标注样本</span>
                 </div>
-                <div className={styles.importFieldsSummary}>
-                  <span>识别字段</span>
-                  <strong>
-                    {parsedFields.length
-                      ? parsedFields.join(' · ')
-                      : '等待文件解析'}
-                  </strong>
-                </div>
+                {!isImagePlugin && (
+                  <div className={styles.importFieldsSummary}>
+                    <span>识别字段</span>
+                    <strong>
+                      {parsedFields.length
+                        ? parsedFields.join(' · ')
+                        : '等待文件解析'}
+                    </strong>
+                  </div>
+                )}
               </section>
               <Typography.Text className={styles.importHint} type="secondary">
                 JSON 任务可直接导入；CSV
@@ -826,10 +837,12 @@ export default function NativeDataPreparation({
                     const rows = resource.metadata.previewRows || [];
                     return (
                       <Space direction="vertical" style={{ width: '100%' }}>
-                        <Typography.Text>
-                          识别字段：
-                          {fields.length ? fields.join('、') : '无字段信息'}
-                        </Typography.Text>
+                        {!isImagePlugin && (
+                          <Typography.Text>
+                            识别字段：
+                            {fields.length ? fields.join('、') : '无字段信息'}
+                          </Typography.Text>
+                        )}
                         {resource.mediaType.startsWith('image/') && (
                           <ResourceImagePreview
                             projectId={project.projectId}

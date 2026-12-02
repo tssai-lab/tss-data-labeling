@@ -406,6 +406,7 @@ export default function NativeOutcome({
                     (
                       {
                         'classification-csv-zip': '图片分类 CSV · ZIP',
+                        'multilabel-csv-zip': '多标签分类 CSV · ZIP',
                         'energy-jsonl-zip': '能耗标注 JSONL · ZIP',
                         JSON: '任务与标注 JSON',
                         JSON_MIN: '精简标注 JSON',
