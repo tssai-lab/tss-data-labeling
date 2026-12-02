@@ -36,9 +36,15 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
 
     @Override
     public void validateImport(UUID project, ArchiveParser.ParsedArchive archive) {
-        if (archive.samples().isEmpty())
-            throw new ImportFailure("INVALID_TIME_SERIES_WINDOW", "", 0, "series", "归档中没有时序窗口任务");
+        // 原始 CSV 可以先作为资源导入，之后再通过字段映射生成时序任务样本。
+        if (archive.samples().isEmpty()) return;
         for (var sample : archive.samples()) {
+            Boolean alreadyImported = store.db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM sample WHERE project_id=? AND id=?)",
+                    Boolean.class, project, sample.id());
+            if (Boolean.TRUE.equals(alreadyImported))
+                throw new ImportFailure("DUPLICATE_TIME_SERIES_SAMPLE", sample.sourcePath(), 0,
+                        "sampleId", "该时序样本已导入当前项目");
             if (!"application/json".equals(sample.mediaType()))
                 throw new ImportFailure("INVALID_TIME_SERIES_WINDOW", sample.sourcePath(), 0,
                         "series", "时序窗口任务必须是 JSON");

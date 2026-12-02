@@ -16,8 +16,7 @@ public class ImageClassificationPlugin implements TaskPlugin {
     public String categoryId() { return "image"; }
     public String categoryVersion() { return "1.0.0"; }
     public ArchiveParser.ParsedArchive parseArchive(UUID batch, UUID project) throws IOException {
-        var parsed = image.parseArchive(batch, descriptor().taskType());
-        return new ArchiveParser.ParsedArchive(List.of(), parsed.samples(), parsed.errors(), parsed.errorCount());
+        return image.parseArchive(batch, descriptor().taskType());
     }
     public JsonNode readInput(UUID project, UUID sample, String path) {
         return image.readInput(project, sample, path);

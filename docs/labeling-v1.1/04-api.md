@@ -636,7 +636,7 @@ POST `/projects/{id}/exports`，owner + 幂等键：
 {"finalSnapshotIds":["<成果UUID>"],"format":"classification-csv-zip","includeOriginals":false}
 ```
 
-支持 `classification-csv-zip` 和 `energy-jsonl-zip`，202 `{exportId,projectId,format,status:"QUEUED",errorCode,sha256,createdAt,expiresAt,downloadUrl}`。仅消费该项目的不可变成果快照，1—100个不同快照、最多10000条输入；重叠样本不同结果/规范/审核版本409 OVERLAPPING_SNAPSHOTS，完全一致则去重。includeOriginals=true 或不支持格式422 UNSUPPORTED_EXPORT_FORMAT。
+支持 `classification-csv-zip` 和 `time-series-window-jsonl-zip`，202 `{exportId,projectId,format,status:"QUEUED",errorCode,sha256,createdAt,expiresAt,downloadUrl}`。仅消费该项目的不可变成果快照，1—100个不同快照、最多10000条输入；重叠样本不同结果/规范/审核版本409 OVERLAPPING_SNAPSHOTS，完全一致则去重。includeOriginals=true 或不支持格式422 UNSUPPORTED_EXPORT_FORMAT。
 
 持久作业由 Worker 处理，服务重启仍可继续；GET `/exports/{id}` 只查询 QUEUED/SUCCEEDED/FAILED，不模拟推进。失败 errorCode=EXPORT_BUILD_FAILED。导出生成数据上限64MiB，归档存入专用数据库 export_job；后续大规模导出可迁移对象存储，目前不宣称支持无限任务。`labeling.exports.worker-enabled` 默认true，poll-delay-ms 默认1000。
 
@@ -681,7 +681,7 @@ AI链路：上传READY→选择样本（不用包）→agents→ai-executions→
 
 ## 15. 注册模板与结构化输入（首轮已实现）
 
-GET `/task-templates`：启用身份，data 为后端注册的标注方式插件数组；字段 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。图像和时序方式额外返回 categoryId/categoryVersion。后端保留 `image-classification@1.0.0` 与 `image-multilabel@1.0.0` 注册；当前前端项目创建界面只展示整图单标签分类，整图多标签插件及编辑器代码保留但不向用户提供新建选项。时序方式为自研编辑器 `time-series-window@1.0.0`。旧 `time-series@1.0.0`、`energy-station-day@1.0.0` 标注方式不出现在新建目录中，但历史只读实现仍用于读取已归档项目；站点日 ZIP 由时序窗口输入适配器导入。此接口返回可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
+GET `/task-templates`：启用身份，data 为后端注册的标注方式插件数组；字段 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。图像和时序方式额外返回 categoryId/categoryVersion。后端保留 `image-classification@1.0.0` 与 `image-multilabel@1.0.0` 注册；当前前端项目创建界面只展示整图单标签分类，整图多标签插件及编辑器代码保留但不向用户提供新建选项。时序方式为自研编辑器 `time-series-window@1.0.0`。旧通用时序和站点日能耗标注方式不再注册，旧绑定项目虽由 V43 归档且数据库记录仍保留，但应用无法再按旧插件契约读取其结果；站点日 ZIP 仍由时序窗口输入适配器导入。此接口返回可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
 
 GET `/task-categories`：启用身份，data 为独立注册的数据大类插件数组；字段 categoryId/categoryVersion/name/inputFormat/inputSchemaId/enabled。当前 `image@1.0.0` 提供共用图片归档解析和按样本授权读取，`time-series@1.0.0` 提供通用时序任务解析和样本读取；创建项目时前端同时核对大类与具体标注方式的版本及输入契约。
 
@@ -715,7 +715,7 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 
 `creationAvailable` 表示当前项目创建界面是否开放此契约。新项目仅选择 `IMAGE_CLASSIFICATION`（图像标注）或 `TIME_SERIES`（时序标注）下已启用的具体标注方式。时序窗口方式绑定 `time-series-window@1.0.0`，其结果格式为 `time-series-window-v1`；旧的通用时序和站点日能耗任务插件不再保留兼容注册项。
 
-项目详情新增 `templateId`、`templateVersion`；创建项目传入这两个字段后，由 V24 持久绑定。导入批次也在创建时固定版本。V28 冻结成果审核来源，V29 支持同一发布组并行发布；V30 将标注员提供方版本固定到提交、AI 执行和成果快照，V31 允许同一 AI 轮次包含多个独立 Agent 执行，V32 支持人工与 AI 共用一轮。历史规范和成果继续按其冻结版本读取与校验，修改规范不覆盖旧版本。不兼容输入 schema 的升级返回 `PLUGIN_INPUT_MIGRATION_REQUIRED`。
+项目详情新增 `templateId`、`templateVersion`；创建项目传入这两个字段后，由 V24 持久绑定。导入批次也在创建时固定版本。V28 冻结成果审核来源，V29 支持同一发布组并行发布；V30 将标注员提供方版本固定到提交、AI 执行和成果快照，V31 允许同一 AI 轮次包含多个独立 Agent 执行，V32 支持人工与 AI 共用一轮。历史规范和成果只有在对应插件版本仍安装时才能由应用读取与校验；本项目已删除旧时序标注插件，因此绑定旧 `time-series` 或 `energy-station-day` 标注插件的历史数据仍在数据库中，但当前应用不提供读取、编辑或转换能力。修改规范不覆盖旧版本。不兼容输入 schema 的升级返回 `PLUGIN_INPUT_MIGRATION_REQUIRED`。
 
 开发说明、接口边界与新增插件步骤见 [24-task-plugins.md](08-task-plugins.md)。此机制只运行随平台发布的可信代码，不提供上传后执行任意代码的接口。
 

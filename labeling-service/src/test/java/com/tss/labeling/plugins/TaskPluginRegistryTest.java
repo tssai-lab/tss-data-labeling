@@ -119,20 +119,15 @@ class TaskPluginRegistryTest {
         assertThrows(IllegalStateException.class, () -> new TaskPluginRegistry(
                 List.of(mismatched), new TaskCapabilityRegistry(), categories));
     }
-    @Test void retiredTimeSeriesPluginsRemainResolvableForReadOnlyHistoryButAreNotSelectable() {
+    @Test void retiredTimeSeriesPluginsAreUnavailable() {
         var categories = new TaskCategoryRegistry(List.of(new TimeSeriesCategoryPlugin(null, null, null)));
         var current = new TimeSeriesWindowPlugin(categories, null, null, null, null);
-        var oldGeneric = new HistoricalTimeSeriesPlugin(categories, null, null);
-        var oldEnergy = new HistoricalEnergyStationDayPlugin(null);
-        var registry = new TaskPluginRegistry(List.of(current, oldGeneric, oldEnergy),
-                new TaskCapabilityRegistry(), categories);
+        var registry = new TaskPluginRegistry(List.of(current), new TaskCapabilityRegistry(), categories);
 
         assertEquals(List.of("time-series-window"), registry.templates().stream()
                 .map(item -> item.get("templateId")).toList());
-        assertSame(oldGeneric, registry.resolve("TIME_SERIES", "time-series", "1.0.0"));
-        assertSame(oldEnergy, registry.resolve("TIMESERIES_ANNOTATION", "energy-station-day", "1.0.0"));
-        assertThrows(RuntimeException.class, () -> registry.forCreation("TIME_SERIES", "time-series", "1.0.0"));
-        assertThrows(RuntimeException.class, () -> registry.writable(oldEnergy));
+        assertThrows(RuntimeException.class, () -> registry.resolve("TIME_SERIES", "time-series", "1.0.0"));
+        assertThrows(RuntimeException.class, () -> registry.resolve("TIMESERIES_ANNOTATION", "energy-station-day", "1.0.0"));
     }
     @Test void timeSeriesCategoryIsRegisteredIndependentlyAndKeepsFrozenTaskContract() {
         var categories = new TaskCategoryRegistry(List.of(new TimeSeriesCategoryPlugin(null, null, null)));

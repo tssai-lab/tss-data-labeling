@@ -26,11 +26,4 @@ public class BuiltInPlugins {
             NativeResultValidator validator, TimeSeriesWindowImport energyImport, ImportStorage storage) {
         return new TimeSeriesWindowPlugin(categories, store, validator, energyImport, storage);
     }
-    @Bean TaskPlugin historicalTimeSeriesPlugin(TaskCategoryRegistry categories, WorkflowStore store,
-            NativeResultValidator validator) {
-        return new HistoricalTimeSeriesPlugin(categories, store, validator);
-    }
-    @Bean TaskPlugin historicalEnergyStationDayPlugin(WorkflowStore store) {
-        return new HistoricalEnergyStationDayPlugin(store);
-    }
 }

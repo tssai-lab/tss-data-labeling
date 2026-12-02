@@ -39,7 +39,7 @@ public class TaskPluginRegistry {
                 new ImageCategoryPlugin(null, null), new TimeSeriesCategoryPlugin(null, null, null))));
     }
     public List<Map<String, Object>> templates() {
-        return versions.values().stream().filter(plugin -> !(plugin instanceof HistoricalReadOnlyTaskPlugin)).map(plugin -> {
+        return versions.values().stream().map(plugin -> {
             var d = plugin.descriptor();
             var view = new LinkedHashMap<>(d.binding());
             var capabilityList = capabilities.describe(d.capabilities());
@@ -52,7 +52,7 @@ public class TaskPluginRegistry {
                 view.put("categoryId", plugin.categoryId());
                 view.put("categoryVersion", plugin.categoryVersion());
             }
-            view.put("creationAvailable", d.enabled() && capabilities.ready(d.capabilities()) && categoryReady(plugin) && newProjectAvailable(plugin));
+            view.put("creationAvailable", d.enabled() && capabilities.ready(d.capabilities()) && categoryReady(plugin));
             return (Map<String, Object>) view;
         }).toList();
     }
@@ -72,20 +72,12 @@ public class TaskPluginRegistry {
         return writable(plugin);
     }
     public TaskPlugin forNewProject(String taskType, String id, String version) {
-        var plugin = forCreation(taskType, id, version);
-        if (!newProjectAvailable(plugin))
-            throw error(422, "TEMPLATE_NOT_CREATABLE", "该插件仅用于读取已有项目，请选择具体标注方式");
-        return plugin;
-    }
-    private boolean newProjectAvailable(TaskPlugin plugin) {
-        return true;
+        return forCreation(taskType, id, version);
     }
     private boolean categoryReady(TaskPlugin plugin) {
         return plugin.categoryId() == null || categories.resolve(plugin.categoryId(), plugin.categoryVersion()).descriptor().enabled();
     }
     public TaskPlugin writable(TaskPlugin plugin) {
-        if (plugin instanceof HistoricalReadOnlyTaskPlugin)
-            throw error(409, "HISTORICAL_PLUGIN_READ_ONLY", "历史插件仅支持读取，不能创建或修改标注");
         if (!plugin.descriptor().enabled() || !capabilities.ready(plugin.descriptor().capabilities()) || !categoryReady(plugin))
             throw error(422, "TEMPLATE_UNSUPPORTED", "插件尚未启用或必要能力未就绪");
         return plugin;
