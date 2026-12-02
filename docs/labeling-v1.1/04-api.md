@@ -54,7 +54,7 @@
 
 A 负责模板、规范、权限、结果校验分派、迁移与审核；B 负责导入、授权样本读取、统计及导出；D 负责编辑器结果转换和真实 Agent，C 负责界面与接入。B/D 依本节和第15节直接开发，样例数据以 [14 的输入和结果示例](07-energy-requirements.md) 为基础；A 汇总实际联调产生的不兼容并维护契约版本。业务标签需确认时先用显式标注的试标规范联调，不冒称正式验收规范。
 
-迁移：当前源码包含 V1—V23。V15—V16 增加 owner 工作流及模板/能耗输入；V17—V23 继续增加原生任务输入和完成状态、持久化导出、任务资源分离、版本化原生结果、输入字段索引、多规范成果快照及能耗结果格式约束。V1—V14 的历史脚本未因后续演进而改写。应用这些迁移前，必须核对目标环境 Flyway 历史、checksum 和数据状态，并按发布说明备份；本地迁移文件存在不代表服务器已经应用。不得使用 `repair`、`clean` 或 `CASCADE` 绕过不一致。
+迁移：当前源码包含 V1—V38、V40—V43（没有 V39）。V15—V23 增加 owner 工作流、原生输入和异步导出；V24 起绑定插件版本，后续迁移增加在线模型连接、单样本唯一确认、历史项目归档等能力。具体迁移见[数据库设计](03-database.md)。应用前必须核对目标环境 Flyway 历史、checksum 和数据状态，并按发布说明备份；本地迁移文件存在不代表服务器已经应用。不得使用 `repair`、`clean` 或 `CASCADE` 绕过不一致。
 
 ## 1. 通用协议、权限与字段
 
@@ -646,7 +646,7 @@ GET `/exports/{id}/download` 每次重新检查 owner，返回真正 `applicatio
 
 ## 12. 编辑器现有路径与新边界
 
-旧备份中的试验实现曾提供 POST /assignments/{id}/editor-sessions、/editor-sync 和 /editor-ui/{sessionId}/...，并依赖完整 LS 服务及 V6 外部映射；这些接口未合入当前 backend 分支，不是新版接入方式。
+旧版试验接口曾使用 POST `/assignments/{id}/editor-sessions`、`/editor-sync` 和 `/editor-ui/{sessionId}/...`，依赖完整 Label Studio 服务及 V6 外部映射表。V6 表仍在当前迁移历史中，但上述服务端会话接口不是新建图像/时序任务的编辑路径；新路径由前端编辑器直接调用平台草稿/提交接口。
 
 新版编辑器直接由统一前端加载裁剪组件，通过第4—5节的本人样本/规范/草稿接口读写。转换后只发送平台 resultFormat/labelId；后端独立验证。保存是草稿，提交必须另行整包操作。不得把旧editor-sync与直接保存同时启用争写同一个草稿。
 
@@ -681,9 +681,9 @@ AI链路：上传READY→选择样本（不用包）→agents→ai-executions→
 
 ## 15. 注册模板与结构化输入（首轮已实现）
 
-GET `/task-templates`：启用身份，data 为内置标注方式插件数组；字段 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。图像和时序方式额外返回 categoryId/categoryVersion；当前图像方式包括 `image-classification@1.0.0` 与 `image-multilabel@1.0.0`，时序方式为自研编辑器 `time-series-window@1.0.0`。旧 `time-series@1.0.0` 与 `energy-station-day@1.0.0` 任务插件不再注册；站点日 ZIP 仍可由时序窗口输入适配器导入。它是可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
+GET `/task-templates`：启用身份，data 为后端注册的标注方式插件数组；字段 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。图像和时序方式额外返回 categoryId/categoryVersion。后端保留 `image-classification@1.0.0` 与 `image-multilabel@1.0.0` 注册；当前前端项目创建界面只展示整图单标签分类，整图多标签插件及编辑器代码保留但不向用户提供新建选项。时序方式为自研编辑器 `time-series-window@1.0.0`。旧 `time-series@1.0.0`、`energy-station-day@1.0.0` 标注方式不出现在新建目录中，但历史只读实现仍用于读取已归档项目；站点日 ZIP 由时序窗口输入适配器导入。此接口返回可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
 
-GET `/task-categories`：启用身份，data 为独立注册的数据大类插件数组；字段 categoryId/categoryVersion/name/inputFormat/inputSchemaId/enabled。当前 `image@1.0.0` 提供共用图片解析和授权读取，`time-series@1.0.0` 提供通用时序任务解析和原生 JSON 样本授权读取；创建项目时，前端同时核对大类与具体标注方式的版本及输入契约。
+GET `/task-categories`：启用身份，data 为独立注册的数据大类插件数组；字段 categoryId/categoryVersion/name/inputFormat/inputSchemaId/enabled。当前 `image@1.0.0` 提供共用图片归档解析和按样本授权读取，`time-series@1.0.0` 提供通用时序任务解析和样本读取；创建项目时前端同时核对大类与具体标注方式的版本及输入契约。
 
 创建项目与规范可传 templateId/templateVersion；旧图片请求省略仍兼容。规范只增版本，保存模板、输入/结果 schema ID 和注册描述 schemaDigest；旧图片规范回填标识，历史摘要可为空。草稿、人工完整提交、按提交 MODIFY、通用 OWNER 修订及 AI 成功输出均调用同一规范校验器。
 
@@ -699,9 +699,9 @@ GET `/task-categories`：启用身份，data 为独立注册的数据大类插�
 | `/assignments/{assignmentId}/samples/{sampleId}/data` | 本人有效 CLAIMED/IN_PROGRESS，或本人已 SUBMITTED；包内成员；非已提交要求项目 OPEN | 公共 data/requestId |
 | `/internal/labeling/v1/executions/{executionId}/samples/{sampleId}/data?generation=N` | X-Worker-Key + 有效执行租约/generation + 固定成员 | 内部接口直接返回输入对象，与既有 Worker 协议一致 |
 
-对象为 sampleId/inputFormat/schemaId/inputHash/source/payload/context，具体字段见首节。跨项目/范围404，过期或关闭领取409，旧 generation409 EXECUTION_LEASE_LOST。禁止借 CSV 文件地址读取他人样本。图片继续授权 file；能耗 file 返回422 STRUCTURED_INPUT_REQUIRED，不返回整份 CSV。
+对象为 sampleId/inputFormat/schemaId/inputHash/source/payload/context，具体字段见首节。跨项目/范围404，过期或关闭领取409，旧 generation409 EXECUTION_LEASE_LOST。禁止借 CSV 文件地址读取他人样本。人工图像标注通过 `GET /assignments/{assignmentId}/samples/{sampleId}/data` 按领取与样本范围授权读取；图片输入返回该样本的授权 URL、媒体类型和元数据。结构化/时序输入也走同一按样本 data 边界，不允许通过通用文件接口取整份源文件；对此类输入调用旧文件读取会返回 `STRUCTURED_INPUT_REQUIRED`。
 
-样本及 assignment/Worker items 对能耗给 dataUrl、inputFormat，fileUrl=null；图片 fileUrl 不变。assignment specification 含模板/schema 标识；Worker claim 也返回绑定模板和结果格式。未保存能耗草稿返回合法空 record（schemaVersion=1.0.0、annotations=[]），只有 explicitDone=true 且一个合法主标签才可完整提交。人工自评分开保存 labelIds=[HIGH|MEDIUM|LOW|UNKNOWN]，不能当 AI confidence。
+assignment specification 含模板/schema 标识；Worker claim 也返回绑定模板和结果格式。图片任务从按样本 data 接口加载原图，不应依赖通用任务 `fileUrl`；时序任务读取类型化 payload，再由 `time-series-window` 编辑器产生窗口结果。未保存的时序草稿按窗口结果契约处理；人工自评分开保存，不能当作 AI confidence。
 
 未实现/未宣称验收：完整小时/日资产和历史上下文（当前 NOT_PROVIDED）、专家最终标签语义及额外必填规则、金标准/质检计划/统计快照接口、原图打包、第三方编辑器服务兼容、真实模型质量。质检 API 尚无确认的业务契约，本次不创建返回假统计的占位接口。
 

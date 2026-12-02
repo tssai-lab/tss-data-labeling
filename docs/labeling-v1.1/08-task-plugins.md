@@ -2,16 +2,27 @@
 
 更新：2026-12-02。
 
-插件是随平台源码构建、随服务发布的可信代码。前端和后端分别登记实现，后端目录决定哪些模板可以创建项目。此版本没有用户上传 JAR、JavaScript 或 ZIP 后直接执行的能力。
+插件是随平台源码构建、随服务发布的可信代码。后端分别注册数据大类插件和标注方式插件；前端登记对应的编辑器实现，并通过目录核对版本。此版本没有用户上传 JAR、JavaScript 或 ZIP 后直接执行的能力。
 
 ## 通用类型与业务模板
 
 当前创建项目先选数据类别，再选标注方式：**图像标注 → 整图单标签分类** 绑定 `image-classification@1.0.0`；**时序标注 → 时序窗口标注** 绑定 `time-series-window@1.0.0`。图像分类使用独立的分类编辑器和结果契约。后端另有结构化、半结构化插件，详见 [记录插件](10-record-data-plugins.md)；当前创建页面尚未提供这两类入口。
 
-整图分类是图像标注类别下的一个标注方式；标签与说明在创建项目后的“标注设置”中配置。能耗、温度、电流是时序业务内容，不再各占一个创建入口。新业务优先复用现有输入、校验和导出能力，只有通用能力无法表达的新交互或数据结构才考虑扩展插件。
-图像大类作为独立的 `image@1.0.0` 插件注册，负责共用的图片归档解析和按样本授权读取。整图单标签分类与整图多标签分类插件通过 `categoryId=image`、`categoryVersion=1.0.0` 声明归属，并分别负责结果校验和导出。启动时校验大类是否安装及输入契约是否一致；创建页通过 `/task-categories` 与 `/task-templates` 同时核对前后端版本。项目和规范仍绑定实际标注方式的插件版本，历史规范摘要不变。
+整图分类是图像大类下的标注方式；标签与说明在创建项目后的“标注设置”中配置。能耗、温度、电流是时序业务内容，不再各占一个创建入口。新业务优先复用现有输入、校验和导出能力，只有通用能力无法表达的新交互或数据结构才考虑扩展插件。
+图像大类作为独立的 `image@1.0.0` 数据大类插件注册，负责共用的图片归档解析和按样本授权读取。整图单标签分类与整图多标签分类是 `TaskPlugin` 标注方式插件，通过 `categoryId=image`、`categoryVersion=1.0.0` 声明归属，并分别负责结果校验和导出。整图多标签的后端实现、前端注册和编辑器保留；前端可信模板注册中的 `projectCreation` 设为 `false`，因此当前新建项目选择器不展示该选项。这只是产品界面隐藏，不是插件代码删除或安全权限边界。启动时校验大类是否安装及输入契约是否一致；创建页通过 `/task-categories` 与 `/task-templates` 同时核对前后端版本。项目和规范绑定实际标注方式插件版本，不把业务模板当作编辑器或插件。
 
 时序大类独立注册为 `time-series@1.0.0`，负责通用时序任务的归档解析与按样本授权读取。当前唯一可新建的时序标注方式是 `time-series-window@1.0.0`，通过 `categoryId=time-series`、`categoryVersion=1.0.0` 引用大类。它使用平台自研的曲线窗口编辑器、`time-series-window-v1` 结果格式和对应的 Java 校验器。站点日能耗 ZIP 由输入适配器转换为通用时间轴样本，不再作为独立任务插件注册。
+
+当前已注册的数据大类如下：
+
+| 大类插件 ID@版本 | 公共输入契约 | 责任 |
+|---|---|---|
+| `image@1.0.0` | `image` / `image-classification-input@1.0.0` | 图片归档解析、媒体信息和按样本授权的图片读取 |
+| `time-series@1.0.0` | `label-studio-task-v1` / `time-series-input@1.0.0` | 通用时序任务解析和按样本读取 |
+
+大类插件处理该类数据的共用输入边界；下面的标注方式插件决定具体结果契约、编辑器和导出。站点日能耗是时序业务数据及输入适配器，不是一个插件大类或一个具体标注方式。
+
+注意：`time-series@1.0.0` 在数据大类注册表和标注方式注册表中属于两个不同命名空间。当前启用的是**时序数据大类** `time-series@1.0.0`；同名的旧版**时序标注方式**仅为历史项目只读保留，不会出现在新建目录，也不能创建或修改结果。
 
 数据适配不等于新的任务插件。时序窗口方式可导入带有 `series.time`（递增 Unix 毫秒）与 `series.value` 数值列的原生任务 JSON；站点日适配器另支持 ZIP 根目录下的 `manifest.json` 与 `sample/station_day_tasks_2k.csv`，按行转换成通用时间轴样本。业务模板只预填标签和说明，保存前可修改；指南中的阈值尚需业务确认。旧插件的结果契约不再提供，新建项目和任务统一使用时序窗口结果契约。
 
@@ -23,13 +34,13 @@
 | structured-records | 1.0.0 | STRUCTURED | structured-records-editor | structured-records-result-v1 | 表格行/单元格标注 |
 | semi-structured-documents | 1.0.0 | SEMI_STRUCTURED | semi-structured-documents-editor | semi-structured-documents-result-v1 | 文档节点/实体/关系标注 |
 | image-classification | 1.0.0 | IMAGE_CLASSIFICATION | image-classification-editor | image-classification-v1 | 图像标注下的整图单标签分类；兼容已有项目 |
-| image-multilabel | 1.0.0 | IMAGE_MULTILABEL | image-multilabel-editor | image-multilabel-v1 | 图像标注下的整图多标签分类；复用图片画布，使用独立结果校验和 CSV 导出 |
+| image-multilabel | 1.0.0 | IMAGE_MULTILABEL | image-multilabel-editor | image-multilabel-v1 | 保留整图多标签实现及结果校验/CSV 导出；当前不在前端新建项目选项中展示 |
 
 时序窗口结果结构为 `{ schemaVersion: "1.0.0", windows: [{ id, startTime, endTime, labelId }] }`。窗口边界必须是该样本时间轴中的毫秒时间戳，标签必须属于冻结规范。此结果由时序窗口插件自行校验和导出。
 
-注册表已移除旧通用 `time-series@1.0.0` 任务插件和 `energy-station-day@1.0.0` 任务插件。已冻结为这两个插件的历史项目不能由新注册表解释；站点日 ZIP 输入适配器仍供 `time-series-window` 使用，不提供旧插件 ID。
+标注方式注册表中的旧通用 `time-series@1.0.0` 和 `energy-station-day@1.0.0` 不出现在新建项目目录中，但只读历史实现仍随服务注册，供旧项目按冻结版本读取。注意这不影响同名的时序数据大类插件 `time-series@1.0.0`，它仍为新建时序窗口项目提供通用输入契约。迁移 V43 将绑定旧标注方式的项目归档为只读，保留原标注结果和成果；不能用新时序窗口插件重解释旧结果。旧通用 `COMPUTER_VISION` 项目由 V42 归档并从项目列表隐藏，关联数据仍保留。站点日 ZIP 输入适配器继续供 `time-series-window` 使用。
 
-整图单标签分类使用图片导入层的 `ArchiveParser` / `ImageArchiveReader`，把图片作为样本。`ImageDataReader` 统一读取图片媒体类型、元数据和分类样本的授权文件地址。
+整图单标签分类使用图片大类的导入层把每张图片作为样本。领取后由 `/assignments/{assignmentId}/samples/{sampleId}/data` 按领取人和样本范围授权读取图片 URL、媒体类型和元数据；不能依赖旧的通用 `fileUrl` 读取任务样本。
 
 自研迁移已覆盖 `image-classification@1.0.0` 与 `time-series-window@1.0.0` 的标注、项目预览和核查查看；两者分别使用平台自研组件与独立结果校验。结构化和半结构化能力仍有 Label Studio 相关运行依赖；旧版源码导出接口也尚未迁移，不能据此宣布全平台已脱离 Label Studio。
 
@@ -149,7 +160,7 @@
 
 实际响应还包含 `schemaDigest`。`enabled` 只有在插件启用且五项必要能力全部就绪时才为真。前端同时检查本地是否安装对应版本和编辑器，不认识的版本保留为不可选项，不能拿别的编辑器回退。
 
-`creationAvailable` 表示后端当前是否允许按该插件契约创建项目。旧通用图像任务插件已从后端目录移除，V42 将原有通用图像项目归档并从项目列表隐藏。时序窗口是当前唯一注册的时序标注方式，使用自研编辑器及 `time-series-window-v1` 结果契约；旧 `time-series` 通用任务插件和 `energy-station-day` 站点日能耗任务插件均不再注册。站点日 ZIP 仍通过输入适配器转换为时序窗口样本。前端依据分类插件的 `categoryId=image` 或 `categoryId=time-series` 显示大类下可用的标注方式。`GET /label-configs/task-types` 继续返回服务支持的数据任务类型；记录插件新增 V28 成果审核来源冻结字段，不改历史 schemaDigest 或项目绑定。
+`creationAvailable` 表示后端当前是否允许按该插件契约创建项目。旧通用图像标注方式不在新建目录中；V42 将 `COMPUTER_VISION` 历史项目归档并从常规项目列表隐藏。时序窗口是当前可新建的时序标注方式，使用自研编辑器及 `time-series-window-v1` 结果契约；旧同名通用时序标注方式和 `energy-station-day` 站点日能耗标注方式只读保留。这里的旧 `time-series` 标注方式与仍启用的 `time-series` 数据大类插件是两个注册命名空间。V43 将旧时序项目归档为只读。站点日 ZIP 仍通过输入适配器转换为时序窗口样本。前端依据 `categoryId=image` 或 `categoryId=time-series` 显示大类下可用的标注方式。
 
 前端可信描述在 `src/services/labelingTemplates.mjs`，组件映射在 `TaskEditorHost.tsx`，领取工作区按可信 `editorKey` 选择。服务返回的键不作为远程 URL 或动态 import 表达式。
 
@@ -191,13 +202,13 @@
 
 前后端需要配套发布：只有后端目录存在而前端未安装对应编辑器时，该模板不可选择；只有前端描述而后端未登记时，也不能创建项目。
 
-后端迁移包含 `V24__pin_project_and_import_plugins.sql` 至 `V35__freeze_execution_policy_snapshots.sql`。V28 冻结成果审核来源，V29 支持同一发布组并行发布。发布计划冻结提供方 ID/版本/数量、当前支持的开放领取规则及工作流阶段快照；旧执行模式字段继续供旧客户端与历史计划读取。V35 同时为集成作业保存经过算法校验的参数。V34 只追加人工提交、AI 执行结果和成果下载的用量事实事件，不计算费用，也不预设未来采用按量、订阅、套餐、席位或组合计费。价格与合同权益应作为独立能力设计。按现有发布流程备份并由 Flyway 升级，保留 V1—V23 原脚本及校验和。V14 → V35 的迁移升级测试需覆盖既有答案与成果快照；本地编译不表示目标服务器已升级或完成恢复演练。已有任务依赖的插件旧版本需要随发布包保留。
+后端迁移当前包含 V1—V38、V40—V43（没有 V39）。V24 绑定项目和导入批次插件版本；V28—V35 固化成果来源、并行/混合发布、用量事实与执行计划快照；V36 扩展 TIFF/WebP/BMP MIME 约束；V37 增加在线模型连接；V38 支持输入资源删除；V40 保证每个样本最多一个已确认结果；V41 增加轮次引用结果索引；V42 归档旧通用图像项目；V43 将旧时序项目归档为只读。用量事件不计算费用，也不预设按量、订阅、套餐、席位或组合计费。价格与合同权益应作为独立能力设计。部署前按发布流程备份并由 Flyway 升级，保留既有迁移脚本及校验和；迁移测试覆盖 V14 历史数据升级到当前版本并断言旧结果保留。源码迁移存在不表示目标服务器已经升级或完成恢复演练。
 
 部署后检查模板接口、创建项目返回的版本、历史项目读取，以及图片/能耗各一条保存提交和导出流程。详细发布步骤见 [RELEASE.md](../../labeling-service/RELEASE.md)。
 
 ## 验证
 
-`TaskPluginRegistryTest` 验证重复注册、能力就绪、冻结版本及旧摘要兼容；`MigrationUpgradeTest` 验证 V14 → V24 后旧结果、草稿与成果仍保留；`ImportIntegrationTest` 包含图片与能耗的导入、授权、保存、提交、核查、导出以及在途批次版本固定。
+`TaskPluginRegistryTest` 验证重复注册、能力就绪、冻结版本及旧摘要兼容；`MigrationUpgradeTest` 验证 V14 到当前迁移的升级，并断言旧图像/时序项目被正确隐藏或归档、旧结果与成果仍保留；`ImportIntegrationTest` 包含图片与能耗的导入、授权、保存、提交、核查、导出以及在途批次版本固定。文档本次修改未重跑测试。
 
 前端包含注册表、服务器能力与本地版本联合判断、创建项目发送精确版本、历史项目流程和插件成果导出测试。
 
@@ -223,4 +234,4 @@ mvn -o -f labeling-service/pom.xml \
 
 图片分类使用 `ImageFormats` 与导入层，支持 JPG/JPEG、PNG、TIFF/TIF、静态 WebP、BMP，不按扩展名单独注册任务插件。新格式使用原文件摘要和原始 MIME 类型保存输入，通过授权文件接口提供同尺寸 PNG。TIFF 多页标识、预览元数据、导出关联及限制统一见 [接口契约](04-api.md) 第 3 节。
 
-解码依赖 `com.twelvemonkeys.imageio:imageio-webp` 和 `imageio-tiff` 3.15.0，通过 Maven 打入 Spring Boot 可执行 JAR，不需要服务器额外安装本地解码器。数据库新增 V36 扩展图片 MIME 约束；历史迁移保持不变。
+解码依赖 `com.twelvemonkeys.imageio:imageio-webp` 和 `imageio-tiff` 3.15.0，通过 Maven 打入 Spring Boot 可执行 JAR，不需要服务器额外安装本地解码器。V36 扩展图片 MIME 约束；V42 归档旧通用图像项目，不删除关联数据库记录。
