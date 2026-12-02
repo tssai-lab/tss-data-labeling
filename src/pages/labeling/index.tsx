@@ -1375,16 +1375,18 @@ export default function Labeling() {
               value={taskType}
               onChange={setTaskType}
               disabled={createBusy}
-              options={taskTemplates.map((template) => ({
-                value: template.taskType,
-                label: template.name,
-                disabled: !available.some(
-                  (t) =>
-                    t.templateId === template.id &&
-                    t.templateVersion === template.version &&
-                    t.enabled,
-                ),
-              }))}
+              options={taskTemplates
+                .filter((template) => template.projectCreation === true)
+                .map((template) => ({
+                  value: template.taskType,
+                  label: template.name,
+                  disabled: !available.some(
+                    (t) =>
+                      t.templateId === template.id &&
+                      t.templateVersion === template.version &&
+                      t.enabled,
+                  ),
+                }))}
             />
           </Form.Item>
           <Alert

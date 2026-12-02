@@ -24,7 +24,8 @@ const builtInTemplates = [
     version: "1.0.0",
     categoryId: "image",
     categoryVersion: "1.0.0",
-    projectCreation: true,
+    // 保留插件解析和既有任务编辑支持，暂不向新建项目界面展示。
+    projectCreation: false,
     name: "整图多标签分类",
     taskType: "IMAGE_MULTILABEL",
     inputFormat: "image",

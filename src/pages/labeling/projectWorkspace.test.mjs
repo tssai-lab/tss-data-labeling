@@ -94,7 +94,7 @@ test('project creation selects a category and then the installed annotation meth
   ].map((item) => ({ ...item, templateVersion: '1.0.0', enabled: true, capabilities,
     ...(item.taskType.startsWith('IMAGE_') ? { categoryId: 'image', categoryVersion: '1.0.0' }
       : item.taskType === 'TIME_SERIES' ? { categoryId: 'time-series', categoryVersion: '1.0.0' } : {}) }));
-  for (const plugin of catalogue) {
+  for (const plugin of catalogue.filter((item) => item.templateId !== 'image-multilabel')) {
   const { runtime: r, requested } = workspace('IMAGE_CLASSIFICATION', { root: true, catalogue });
   r.render(); await flushHooks(); r.render();
   const select = r.nodes('Select').find((node) => node.props['aria-label'] === '任务类别');
@@ -104,7 +104,7 @@ test('project creation selects a category and then the installed annotation meth
   r.render();
   const method = r.nodes('Select').find((node) => node.props['aria-label'] === '标注方式');
   assert.deepEqual(Array.from(method.props.options, (option) => option.label),
-    plugin.taskType.startsWith('IMAGE_') ? ['整图单标签分类', '整图多标签分类'] : ['时序窗口标注']);
+    plugin.taskType.startsWith('IMAGE_') ? ['整图单标签分类'] : ['时序窗口标注']);
   assert.equal(r.nodes('Modal')[0].props.okButtonProps.disabled, true);
   method.props.onChange(plugin.templateId);
   r.nodes('Input').find((node) => node.props['aria-label'] === '项目名称').props.onChange({ target: { value: '插件项目' } });

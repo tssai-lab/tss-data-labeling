@@ -92,16 +92,19 @@ test('new image projects use the classification plugin without the retired gener
   }));
   const categories = taskCategoryPlugins.map((item) => ({ ...item, enabled: true }));
   const types = availableProjectTypes(catalogue, categories);
-  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '整图多标签分类', '时序窗口标注']);
-  assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'image-multilabel', 'time-series-window']);
-  assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'image', 'time-series']);
+  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '时序窗口标注']);
+  assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'time-series-window']);
+  assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'time-series']);
+  assert.equal(taskTemplates.find((item) => item.id === 'image-multilabel')?.enabled, true);
+  assert.equal(taskTemplates.find((item) => item.id === 'image-multilabel')?.projectCreation, false);
+  assert.equal(resolveTaskTemplate({ templateId: 'image-multilabel', templateVersion: '1.0.0' }).resultFormat, 'image-multilabel-v1');
   assert.ok(types.every((item) => item.enabled));
   assert.equal(availableProjectTypes(catalogue.map((item) => item.templateId === 'image-classification'
     ? { ...item, categoryId: 'time-series' } : item), categories)[0].enabled, false);
   assert.equal(availableProjectTypes(catalogue, [])[0].enabled, false);
-  assert.equal(availableProjectTypes(catalogue, categories.filter((item) => item.categoryId !== 'time-series'))[2].enabled, false);
+  assert.equal(availableProjectTypes(catalogue, categories.filter((item) => item.categoryId !== 'time-series'))[1].enabled, false);
   assert.equal(availableProjectTypes(catalogue.map((item) => item.templateId === 'time-series-window'
-    ? { ...item, categoryVersion: '2.0.0' } : item), categories)[2].enabled, false);
+    ? { ...item, categoryVersion: '2.0.0' } : item), categories)[1].enabled, false);
   assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], categoryVersion: '2.0.0' }])[0].enabled, false);
   assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], enabled: false }])[0].enabled, false);
   assert.equal(resolveTaskTemplate(catalogue.find((item) => item.templateId === 'time-series-window')).editorKey, 'time-series-window-editor');
