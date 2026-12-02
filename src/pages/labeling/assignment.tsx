@@ -15,8 +15,8 @@ import {
 } from 'antd';
 import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
-  assignmentSampleBlob,
   LabelingError,
+  labelingBlob,
   labelingJson,
   operationKey,
 } from '@/services/labeling';
@@ -33,16 +33,16 @@ import type {
   WorkSample,
 } from '@/services/labelingTasks';
 import { allWorkItems, tasks } from '@/services/labelingTasks';
+import { taskInputs } from '@/services/labelingTaskInputs';
 import { assertClassificationWork, resolveTaskTemplate } from '@/services/labelingTemplates.mjs';
 import type {
   ClassificationEditorHandle,
   EditorState,
   SaveInput,
 } from './ClassificationEditorAdapter';
-import EnergyAssignment from './EnergyAssignment';
 import styles from './index.less';
 import workspace from './annotationWorkspace.less';
-import { ClassificationTaskEditor } from './TaskEditorHost';
+import { ClassificationTaskEditor, MultilabelTaskEditor } from './TaskEditorHost';
 import WorkspaceLayout from './WorkspaceLayout';
 
 function describe(error: unknown): string {
@@ -70,8 +70,17 @@ function WorkImage({
     let objectUrl = '';
     setUrl('');
     setError('');
-    assignmentSampleBlob(assignmentId, sample.sampleId, abort.signal)
-      .then((blob) => {
+    taskInputs
+      .assignment<{ url: string; mediaType: string }>(
+        assignmentId,
+        sample.sampleId,
+        abort.signal,
+      )
+      .then(async (input) => {
+        if (!input.url || !input.mediaType?.startsWith('image/'))
+          throw new Error('按样本授权的数据中没有可读取的图片');
+        const resourcePath = input.url.replace(/^\/api\/labeling\/v1/, '');
+        const blob = await labelingBlob(resourcePath, abort.signal);
         if (abort.signal.aborted) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
@@ -142,6 +151,8 @@ function ClassificationAssignment() {
   const savingLock = useRef(false);
   const submittingLock = useRef(false);
   const selected = work?.items.find((item) => item.sampleId === selectedId);
+  const multilabel = work?.specification.taskType === 'IMAGE_MULTILABEL';
+  const resultFormat = multilabel ? 'image-multilabel-v1' : 'image-classification-v1';
   const readOnly =
     work?.readOnly ||
     ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status || '') ||
@@ -157,7 +168,7 @@ function ClassificationAssignment() {
   let complete = false;
   if (work) {
     try {
-      submissionManifest(work.items, work.specification.labels);
+      submissionManifest(work.items, work.specification.labels, resultFormat);
       complete = true;
     } catch {
       /* Not all samples are saved yet. */
@@ -260,7 +271,7 @@ function ClassificationAssignment() {
       .draft(assignmentId, selectedId, abort.signal)
       .then((value) => {
         if (abort.signal.aborted) return;
-        const next = confirmedDraft(value, assignmentId, selectedId);
+        const next = confirmedDraft(value, assignmentId, selectedId, resultFormat);
         setDraft(next);
         setWork((previous) =>
           previous
@@ -320,27 +331,30 @@ function ClassificationAssignment() {
     setDraftError('');
     try {
       const response = confirmedDraft(
-        await tasks.save(
+        await tasks.saveResult(
           assignmentId,
           sampleId,
           input.baseRevision,
-          input.result.labelId || '',
+          input.resultFormat,
+          input.result,
           input.explicitDone,
         ),
         assignmentId,
         sampleId,
+        resultFormat,
       );
       const value = confirmedDraft(
         await tasks.draft(assignmentId, sampleId),
         assignmentId,
         sampleId,
+        resultFormat,
       );
       if (current !== requestVersion.current)
         throw new Error('视图已变化，忽略旧保存响应');
       if (
         value.revision !== response.revision ||
         value.revision <= input.baseRevision ||
-        value.result.labelId !== input.result.labelId ||
+        JSON.stringify(value.result) !== JSON.stringify(input.result) ||
         value.explicitDone !== input.explicitDone
       )
         throw new Error('保存与持久化回读不一致，请重新读取核对');
@@ -483,7 +497,7 @@ function ClassificationAssignment() {
         actorId: identity.actorId,
         assignmentId,
         key: operationKey(),
-        items: submissionManifest(fresh.items, fresh.specification.labels),
+        items: submissionManifest(fresh.items, fresh.specification.labels, resultFormat),
       };
       modal.confirm({
         title: pending ? '确认上一次整包提交结果' : '提交当前领取包？',
@@ -591,7 +605,7 @@ function ClassificationAssignment() {
             assignmentId={assignmentId}
             sample={selected}
             render={(url) => (
-              <ClassificationTaskEditor
+              (multilabel ? <MultilabelTaskEditor
                 binding={work.specification}
                 key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}`}
                 ref={editorRef}
@@ -609,7 +623,25 @@ function ClassificationAssignment() {
                 onSave={save}
                 footerActions={!pending ? submissionAction : undefined}
                 onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
-              />
+              /> : <ClassificationTaskEditor
+                binding={work.specification}
+                key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}`}
+                ref={editorRef}
+                assignmentId={assignmentId}
+                sampleId={selected.sampleId}
+                specVersionId={work.specification.specVersionId}
+                imageUrl={url}
+                labels={work.specification.labels}
+                instructions={work.specification.instructions}
+                draft={draft}
+                reference={selected.referenceResult ? { result: selected.referenceResult.result, sourceKind: selected.referenceResult.sourceKind } : null}
+                readOnly={Boolean(readOnly)}
+                disabled={editingDisabled}
+                onStateChange={setEditorState}
+                onSave={save}
+                footerActions={!pending ? submissionAction : undefined}
+                onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
+              />)
             )}
           />
         )}
@@ -660,7 +692,7 @@ export default function AssignmentEntry() {
     );
   const registeredWorkspaces: Record<string, ComponentType> = {
     'image-classification-editor': ClassificationAssignment,
-    'energy-station-day-editor': EnergyAssignment,
+    'image-multilabel-editor': ClassificationAssignment,
   };
   const Workspace = registeredWorkspaces[kind];
   if (Workspace) return <Workspace key={assignmentId} />;

@@ -38,6 +38,16 @@ test('incomplete, duplicate, stale format or unknown labels cannot become a subm
   }
 });
 
+test('multilabel submission accepts distinct frozen label IDs and rejects duplicate or unknown IDs', () => {
+  const format = 'image-multilabel-v1';
+  const item = { ...sample('a'), resultFormat: format, result: { labelIds: ['stable-label', 'second-id'] } };
+  const allowed = [...labels, { id: 'second-id', name: '第二标签' }];
+  assert.deepEqual(submissionManifest([item], allowed, format), [{ sampleId: 'a', revision: 1 }]);
+  for (const labelIds of [[], ['stable-label', 'stable-label'], ['missing']]) {
+    assert.throws(() => submissionManifest([{ ...item, result: { labelIds } }], allowed, format));
+  }
+});
+
 test('a late or malformed draft response cannot authorize another sample', () => {
   const draft = {
     assignmentId: 'mine',

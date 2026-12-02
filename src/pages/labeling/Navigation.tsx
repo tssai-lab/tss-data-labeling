@@ -25,25 +25,53 @@ export default function Navigation({
   project?: { projectId: string; name?: string };
 }) {
   const { pathname } = useLocation();
+  const { initialState } = useModel('@@initialState');
+  const user = initialState?.currentUser;
+  const adminCacheKey = user?.username || user?.name
+    ? `labeling:admin-menu:${user.username || user.name}`
+    : undefined;
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [admin, setAdmin] = useState(false);
+  const [admin, setAdmin] = useState<boolean | undefined>(() => {
+    if (!adminCacheKey || typeof window === 'undefined') return undefined;
+    try {
+      const cached = window.sessionStorage.getItem(adminCacheKey);
+      return cached === 'true' ? true : cached === 'false' ? false : undefined;
+    } catch {
+      return undefined;
+    }
+  });
   useEffect(() => {
     const abort = new AbortController();
-    setAdmin(false);
+    let cached: string | null = null;
+    try {
+      cached = adminCacheKey
+        ? window.sessionStorage.getItem(adminCacheKey)
+        : null;
+    } catch {
+      cached = null;
+    }
+    setAdmin(cached === 'true' ? true : cached === 'false' ? false : undefined);
     void tasks
       .me(abort.signal)
       .then((me) => {
         if (!abort.signal.aborted) {
           setAdmin(me.labelingAdmin);
+          try {
+            if (adminCacheKey)
+              window.sessionStorage.setItem(
+                adminCacheKey,
+                String(me.labelingAdmin),
+              );
+          } catch {
+            // 缓存不可用时仍以本次身份查询结果为准。
+          }
         }
       })
       .catch(() => {
         if (!abort.signal.aborted) setAdmin(false);
       });
     return () => abort.abort();
-  }, []);
-  const { initialState } = useModel('@@initialState');
-  const user = initialState?.currentUser;
+  }, [adminCacheKey]);
   const active =
     pathname.startsWith('/labeling/admin/operations')
       ? 'operationLogs'
@@ -164,6 +192,12 @@ export default function Navigation({
               ))}
             </div>
           ))}
+          {admin === undefined && (
+            <div className={styles.adminNavPlaceholders} aria-hidden="true">
+              <span />
+              <span />
+            </div>
+          )}
           <div className={styles.navFooter}>
             {user && (
               <AvatarDropdown

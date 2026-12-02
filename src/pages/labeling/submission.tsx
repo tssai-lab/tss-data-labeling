@@ -254,12 +254,16 @@ export default function SubmissionView() {
                     ?.sourcePath || item.sampleId,
               },
               {
-                title: '主标签',
-                render: (_, item) =>
-                  spec?.labels.find((l) => l.id === resultLabel(item.result))
-                    ?.name ||
-                  resultLabel(item.result) ||
-                  '—',
+                title: '标签',
+                render: (_, item) => {
+                  const single = resultLabel(item.result);
+                  const ids: string[] = Array.isArray(item.result?.labelIds)
+                    ? item.result.labelIds
+                    : single ? [single] : [];
+                  return ids.map((id: string) =>
+                    spec?.labels.find((label) => label.id === id)?.name || id,
+                  ).join('、') || '—';
+                },
               },
               { title: '已提交草稿版本', dataIndex: 'revision' },
               {

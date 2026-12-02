@@ -32,6 +32,7 @@ import { type LiveExecution, ownerApi } from '@/services/labelingOwner';
 import {
   availableProjectTypes,
   type ProjectTaskType,
+  type RegisteredTaskCategory,
   type RegisteredTaskPlugin,
   taskTypeFilterKey,
 } from '@/services/labelingTemplates.mjs';
@@ -98,8 +99,8 @@ const statusName: Record<string, string> = {
 const taskName: Record<string, string> = {
   TIME_SERIES: '时序标注',
   TIMESERIES_ANNOTATION: '时序标注',
-  COMPUTER_VISION: '图像标注',
   IMAGE_CLASSIFICATION: '图像标注',
+  IMAGE_MULTILABEL: '图像标注',
 };
 export default function ServerWorkspace() {
   const { projectId } = useParams<{ projectId?: string }>(),
@@ -144,6 +145,7 @@ export default function ServerWorkspace() {
     [name, setName] = useState(''),
     [description, setDescription] = useState(''),
     [type, setType] = useState(''),
+    [method, setMethod] = useState(''),
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
     [suggestion, setSuggestion] = useState(''),
@@ -189,15 +191,18 @@ export default function ServerWorkspace() {
     setLoading(true);
     void (async () => {
       if (!projectId) {
-        const [values, types] = await Promise.all([
+        const [values, types, categories] = await Promise.all([
           collectPages<Project>('/projects?scope=owned', abort.signal),
           labelingJson<RegisteredTaskPlugin[]>('/task-templates', {
+            signal: abort.signal,
+          }),
+          labelingJson<RegisteredTaskCategory[]>('/task-categories', {
             signal: abort.signal,
           }),
         ]);
         if (!abort.signal.aborted) {
           setProjects(values);
-          setTaskTypes(availableProjectTypes(types));
+          setTaskTypes(availableProjectTypes(types, categories));
           setProject(undefined);
         }
         return;
@@ -386,10 +391,11 @@ export default function ServerWorkspace() {
                     : '待核查'
                 : '执行失败',
               reviewable: output.reviewable,
-              reason:
-                savedReviews.get(output.sampleId)?.reason ||
-                output.errorMessage ||
-                output.errorCode,
+              reason: succeeded
+                ? savedReviews.get(output.sampleId)?.reason
+                : [output.errorMessage, output.errorCode]
+                    .filter(Boolean)
+                    .join(' · '),
             },
           ];
         });
@@ -467,6 +473,7 @@ export default function ServerWorkspace() {
                 setName('');
                 setDescription('');
                 setType('');
+                setMethod('');
                 setCreating(true);
               }}
             >
@@ -538,7 +545,7 @@ export default function ServerWorkspace() {
                     ).map((value) => ({
                       value,
                       label:
-                        value === 'COMPUTER_VISION'
+                        value === 'IMAGE'
                           ? '图像标注'
                           : value === 'TIME_SERIES'
                             ? '时序标注'
@@ -702,17 +709,21 @@ export default function ServerWorkspace() {
                 disabled:
                   !name.trim() ||
                   !taskTypes.some(
-                    (plugin) => plugin.taskType === type && plugin.enabled,
+                    (plugin) =>
+                      plugin.categoryTemplateId === type &&
+                      plugin.templateId === method && plugin.enabled,
                   ),
               }}
               onOk={() =>
                 void run(async () => {
                   if (!name.trim()) throw Error('请输入项目名称');
                   const selectedPlugin = taskTypes.find(
-                    (plugin) => plugin.taskType === type && plugin.enabled,
+                    (plugin) =>
+                      plugin.categoryTemplateId === type &&
+                      plugin.templateId === method && plugin.enabled,
                   );
                   if (!selectedPlugin)
-                    throw Error('请选择可用的图像标注或时序标注');
+                    throw Error('请选择可用的任务类型和标注方式');
                   const created = await post<NativeProject>(
                     '/projects',
                     {
@@ -782,24 +793,43 @@ export default function ServerWorkspace() {
                 <Form.Item
                   label="任务类型"
                   required
-                  extra={
-                    taskTypes.find((value) => value.taskType === type)
-                      ?.description ||
-                    '只需选择数据类型，具体标注方式在创建后的“标注设置”中配置。'
-                  }
                 >
                   <Select
                     aria-label="任务类别"
                     style={{ width: '100%' }}
                     value={type || undefined}
                     placeholder="请选择任务类型"
-                    onChange={setType}
-                    options={taskTypes.map((value) => ({
-                      value: value.taskType,
-                      label: `${value.name}${value.enabled ? '' : '（暂不可用）'}`,
-                      disabled: !value.enabled,
-                      title: value.unavailableReason,
+                    onChange={(value) => {
+                      setType(value);
+                      setMethod('');
+                    }}
+                    options={[...new Set(taskTypes.map((plugin) => plugin.categoryTemplateId))].map((category) => ({
+                      value: category,
+                      label: `${({ image: '图像标注', 'time-series': '时序标注' } as Record<string, string>)[category] || category}${taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled) ? '' : '（暂不可用）'}`,
+                      disabled: !taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled),
                     }))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="标注方式"
+                  required
+                  extra={taskTypes.find((plugin) => plugin.templateId === method)?.description}
+                >
+                  <Select
+                    aria-label="标注方式"
+                    style={{ width: '100%' }}
+                    value={method || undefined}
+                    placeholder={type ? '请选择标注方式' : '请先选择任务类型'}
+                    disabled={!type}
+                    onChange={setMethod}
+                    options={taskTypes
+                      .filter((plugin) => plugin.categoryTemplateId === type)
+                      .map((plugin) => ({
+                        value: plugin.templateId,
+                        label: `${plugin.name}${plugin.enabled ? '' : '（暂不可用）'}`,
+                        disabled: !plugin.enabled,
+                        title: plugin.unavailableReason,
+                      }))}
                   />
                 </Form.Item>
               </Form>
@@ -881,7 +911,13 @@ export default function ServerWorkspace() {
                 onPublish={(ids) => {
                   setPublishSelection(ids);
                   setRework(undefined);
-                  navigate(`/labeling/projects/${projectId}?panel=settings`);
+                  const hasSavedSpec = (current?.specVersions.length || 0) > 0;
+                  if (hasSavedSpec && !version && current?.specVersions[0]) {
+                    setSpecId(current.specVersions[0].specVersionId);
+                  }
+                  navigate(
+                    `/labeling/projects/${projectId}?panel=${hasSavedSpec ? 'publish' : 'settings'}`,
+                  );
                 }}
                 onGuard={(fn) => {
                   guard.current = fn;

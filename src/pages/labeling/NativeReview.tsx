@@ -264,9 +264,7 @@ export default function NativeReview({
           />
           <AiDemoReview
             projectId={project.projectId}
-            showImages={['COMPUTER_VISION', 'IMAGE_CLASSIFICATION'].includes(
-              project.taskType,
-            )}
+            showImages={['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType)}
             results={aiResults}
             onChange={onAiResultsChange}
             readOnly={locked}

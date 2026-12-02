@@ -6,7 +6,7 @@ import useOwnerAction from './useOwnerAction';
 export default function AgentRegistration() {
   const action = useOwnerAction();
   const [taskType, setTaskType] = useState<
-    'IMAGE_CLASSIFICATION' | 'TIMESERIES_ANNOTATION'
+    'IMAGE_CLASSIFICATION' | 'TIME_SERIES'
   >('IMAGE_CLASSIFICATION');
   const [name, setName] = useState(''),
     [model, setModel] = useState(''),
@@ -50,7 +50,7 @@ export default function AgentRegistration() {
           disabled={action.busy}
           options={[
             { value: 'IMAGE_CLASSIFICATION', label: '图片分类' },
-            { value: 'TIMESERIES_ANNOTATION', label: '站点日能耗' },
+            { value: 'TIME_SERIES', label: '时序标注' },
           ]}
         />
         <Input

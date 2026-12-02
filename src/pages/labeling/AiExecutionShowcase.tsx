@@ -524,10 +524,17 @@ export default function AiExecutionShowcase({
               },
               {
                 title: '执行状态',
-                width: 150,
+                width: 270,
                 render: (_, row) =>
                   row.status === '执行失败' ? (
-                    <Tag color="error">执行失败</Tag>
+                    <div>
+                      <Tag color="error">执行失败</Tag>
+                      {row.reason && (
+                        <div style={{ overflowWrap: 'anywhere' }}>
+                          {row.reason}
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <span className={ui.candidateStatus}>
                       <i />

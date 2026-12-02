@@ -166,9 +166,10 @@ export default function ParallelPublish({
     const controller = new AbortController();
     Promise.all([
       ownerApi.agents(controller.signal, project.taskType),
-      labelingJson<
-        { connectionId: string; displayName: string; modelVersion: string }[]
-      >('/model-connections', { signal: controller.signal }),
+      labelingJson<{ connectionId: string; modelVersion: string }[]>(
+        '/model-connections',
+        { signal: controller.signal },
+      ),
     ])
       .then(([existing, connections]) => {
         if (controller.signal.aborted) return;
@@ -177,6 +178,7 @@ export default function ParallelPublish({
           ...connections.map((connection) => ({
             ...connection,
             agentId: connection.connectionId,
+            displayName: connection.modelVersion,
             enabled: true,
           })),
         ];
@@ -601,7 +603,7 @@ export default function ParallelPublish({
                     />
                   </label>
                   <label htmlFor="publish-annotator-count">
-                    每个样本标注人数{' '}
+                    每包标注人数{' '}
                     <InputNumber
                       id="publish-annotator-count"
                       min={1}
@@ -632,7 +634,11 @@ export default function ParallelPublish({
                   }}
                   columns={[
                     { title: '模型', dataIndex: 'displayName' },
-                    { title: '版本', dataIndex: 'modelVersion' },
+                    {
+                      title: '版本',
+                      render: (_, row) =>
+                        row.connectionId ? null : row.modelVersion,
+                    },
                     {
                       title: '状态',
                       render: () => <Tag color="green">可选</Tag>,
@@ -797,7 +803,8 @@ export default function ParallelPublish({
                 <div key={execution.executionId}>
                   <Space wrap>
                     <strong>
-                      {names.get(execution.agentConfigId) ||
+                      {execution.agentDisplayName ||
+                        names.get(execution.agentConfigId) ||
                         execution.modelVersion}
                     </strong>
                     <Tag>
@@ -823,7 +830,8 @@ export default function ParallelPublish({
                           execution,
                           selectedSamples,
                           version,
-                          names.get(execution.agentConfigId) ||
+                          execution.agentDisplayName ||
+                            names.get(execution.agentConfigId) ||
                             execution.modelVersion,
                         )
                       }

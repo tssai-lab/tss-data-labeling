@@ -111,6 +111,4 @@ export async function collectPages<T>(
 export const nativeDefaults = {
   TIME_SERIES:
     '<View><TimeSeries name="series_view" value="$series" valueType="json" timeColumn="time"><Channel column="value"/></TimeSeries><Choices name="classification" toName="series_view" required="true"></Choices><TimeSeriesLabels name="events" toName="series_view"></TimeSeriesLabels></View>',
-  COMPUTER_VISION:
-    '<View><Image name="image" value="$image"/><Choices name="classification" toName="image" required="true"></Choices></View>',
 };

@@ -62,7 +62,7 @@ test('drafts bind scope and backend-issued template version without a frontend c
       getItem: (k) => map.get(k) || null,
     };
   const draft = {
-    templateId: 'ls:computer-vision/image-classification',
+    templateId: 'ls:time-series/time-series-classification',
     templateVersion: '1.23.2:0123456789abcdef',
     config: '<View><Text name="text" value="$text"/></View>',
     instructions: '说明',

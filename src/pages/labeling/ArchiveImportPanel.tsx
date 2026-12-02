@@ -28,6 +28,7 @@ export default function ArchiveImportPanel({
   adapter,
   locked = false,
   onReady,
+  onTogglePreview,
   previewExpanded,
   nativeTasks = false,
 }: {
@@ -37,6 +38,7 @@ export default function ArchiveImportPanel({
   adapter?: ImportAdapter;
   locked?: boolean;
   onReady?: (batch: Batch) => void;
+  onTogglePreview?: () => void;
   previewExpanded?: boolean;
 }) {
   const engine = useRef<ArchiveImportSession | null>(null),
@@ -76,6 +78,17 @@ export default function ArchiveImportPanel({
   }, [state.batch?.status, adapter]);
   const working = ['HASHING', 'UPLOADING', 'VERIFYING'].includes(state.stage),
     batch = state.batch;
+  const notifiedReadyBatch = useRef('');
+  useEffect(() => {
+    if (!batch || batch.status !== 'READY') {
+      notifiedReadyBatch.current = '';
+      return;
+    }
+    if (onReady && notifiedReadyBatch.current !== batch.batchId) {
+      notifiedReadyBatch.current = batch.batchId;
+      onReady(batch);
+    }
+  }, [batch, onReady]);
   useEffect(() => {
     const block = (e: BeforeUnloadEvent) => {
       if (working) {
@@ -230,9 +243,12 @@ export default function ArchiveImportPanel({
       {batch && (
         <>
           <div className={styles.archiveBatchInfo}>
-            已接收 {(batch.receivedBytes / 1024 / 1024).toFixed(2)} /{' '}
-            {(batch.sizeBytes / 1024 / 1024).toFixed(2)} MiB · 已解析有效样本{' '}
-            {batch.validSampleCount || 0} · 已记录错误 {batch.errorCount || 0}
+          已接收 {(batch.receivedBytes / 1024 / 1024).toFixed(2)} /{' '}
+          {(batch.sizeBytes / 1024 / 1024).toFixed(2)} MiB ·{' '}
+          {nativeTasks
+            ? `已解析文件 ${batch.resourceCount || 0} · 已生成样本 ${batch.validSampleCount || 0}`
+            : `已解析有效样本 ${batch.validSampleCount || 0}`} · 已记录错误{' '}
+          {batch.errorCount || 0}
           </div>
           {batch.status === 'PROCESSING' && (
             <Alert message="文件已上传，正在解析。解析完成前不能用于发布。" />
@@ -248,7 +264,7 @@ export default function ArchiveImportPanel({
                     ? undefined
                     : 'parsed-files-preview'
                 }
-                onClick={() => onReady?.(batch)}
+                onClick={() => onTogglePreview?.()}
               >
                 {previewExpanded ? '收起解析样本' : '查看解析样本'}
               </Button>

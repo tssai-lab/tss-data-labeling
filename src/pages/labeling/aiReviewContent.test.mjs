@@ -68,6 +68,10 @@ test('AI execution displays server status and does not present failed or queued 
   assert.match(text(r.nodes('section')[0]), /执行失败/);
   assert.equal(r.nodes('button').at(-1).props.disabled, true);
   assert.equal(r.nodes('Table')[0].props.locale.emptyText, '本轮暂无候选结果。');
+  const statusColumn = r.nodes('Table')[0].props.columns.find((column) => column.title === '执行状态');
+  assert.match(text(statusColumn.render(null, {
+    status: '执行失败', reason: '在线模型服务欠费，请检查账户余额。 HTTP 400 · Arrearage',
+  })), /HTTP 400 · Arrearage/);
   props.running = true;
   props.executionStatus = 'QUEUED';
   r.render();

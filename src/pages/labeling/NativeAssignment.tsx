@@ -29,6 +29,7 @@ import styles from './annotationWorkspace.less';
 import LegacyAssignment from './assignment';
 import NativeEditor from './NativeEditor';
 import WorkspaceLayout from './WorkspaceLayout';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 
 export default function NativeAssignment() {
   const { assignmentId = '' } = useParams<{ assignmentId: string }>();
@@ -45,7 +46,9 @@ export default function NativeAssignment() {
     saving = useRef(false),
     intentional = useRef(false),
     releaseText = useRef('');
-  const native = work?.specification?.schemaVersion === 'label-studio-v1';
+  const native =
+    work?.specification?.schemaVersion === 'label-studio-v1' ||
+    work?.specification?.editorKey === 'time-series-window-editor';
   useEffect(() => {
     const abort = new AbortController();
     setWork(undefined);
@@ -339,7 +342,16 @@ export default function NativeAssignment() {
               </Space>
             )}
             {row &&
-              (showReference ? (
+              (showReference ? work.specification.editorKey === 'time-series-window-editor' ? (
+                <TimeSeriesWindowEditor
+                  key="reference-window"
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/reference-task`}
+                  result={row.referenceResult?.result?.result}
+                  labels={work.specification.labels || []}
+                  readOnly
+                  instructions="上一轮结果（只读参考）"
+                />
+              ) : (
                 <NativeEditor
                   key="reference"
                   compact
@@ -348,6 +360,59 @@ export default function NativeAssignment() {
                   sampleId={sampleId}
                   category={category}
                   result={row.referenceResult?.result?.result || []}
+                />
+              ) : work.specification.editorKey === 'time-series-window-editor' ? (
+                <TimeSeriesWindowEditor
+                  key={`${sampleId}:${reload}`}
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/task`}
+                  result={envelope?.result}
+                  labels={work.specification.labels || []}
+                  readOnly={readOnly}
+                  navigation={sampleNavigation}
+                  footerActions={
+                    !readOnly && (
+                      <Button
+                        disabled={busy || !work.items.length || completed !== work.items.length}
+                        loading={busy}
+                        onClick={submit}
+                      >
+                        提交整个任务包
+                      </Button>
+                    )
+                  }
+                  instructions={[
+                    work.specification.instructions,
+                    work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
+                  ].filter(Boolean).join('\n\n')}
+                  onGuard={(fn) => { guard.current = fn; }}
+                  onSave={async (value, done) => {
+                    const receipt = await labelingJson<any>(
+                      `/assignments/${assignmentId}/drafts/${sampleId}`,
+                      {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          baseRevision: row.draftRevision || 0,
+                          explicitDone: done,
+                          resultFormat: 'time-series-window-v1',
+                          result: { result: value },
+                        }),
+                      },
+                    );
+                    setWork((current: any) => ({
+                      ...current,
+                      status: 'IN_PROGRESS',
+                      revision: receipt.assignmentRevision,
+                      items: current.items.map((item: any) => item.sampleId === sampleId
+                        ? { ...item, draftRevision: receipt.revision, savedAt: receipt.savedAt,
+                            explicitDone: receipt.explicitDone, result: receipt.result,
+                            resultFormat: receipt.resultFormat }
+                        : item),
+                    }));
+                    const next = done && receipt.explicitDone && work.items[index + 1];
+                    if (next) { setSampleId(next.sampleId); setShowReference(false); }
+                    setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
+                  }}
                 />
               ) : (
                 <NativeEditor

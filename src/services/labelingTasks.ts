@@ -68,6 +68,7 @@ export type AnnotatorSelection = {
 };
 export type ClassificationResult = {
   labelId?: string;
+  labelIds?: string[];
   schemaVersion?: string;
   annotations?: import('./labelingEnergy.mjs').EnergyAnnotation[];
 };
@@ -111,7 +112,7 @@ export type Draft = {
   revision: number;
   savedAt: string | null;
   explicitDone: boolean;
-  resultFormat: 'image-classification-v1';
+  resultFormat: 'image-classification-v1' | 'image-multilabel-v1';
   result: ClassificationResult;
 };
 export type RevisionItem = { sampleId: string; revision: number };
@@ -218,6 +219,21 @@ export const tasks = {
         }),
       },
     ),
+  saveResult: (
+    assignmentId: string,
+    sampleId: string,
+    baseRevision: number,
+    resultFormat: 'image-classification-v1' | 'image-multilabel-v1',
+    result: ClassificationResult,
+    explicitDone: boolean,
+  ) => labelingJson<Draft>(
+    `/assignments/${encodeURIComponent(assignmentId)}/drafts/${encodeURIComponent(sampleId)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ baseRevision, explicitDone, resultFormat, result }),
+    },
+  ),
   submit: (assignmentId: string, items: RevisionItem[], key: string) =>
     post<SubmissionReceipt>(
       `/assignments/${encodeURIComponent(assignmentId)}/submissions`,

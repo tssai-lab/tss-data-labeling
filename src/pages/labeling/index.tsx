@@ -729,7 +729,7 @@ export default function Labeling() {
                   ).map((value) => ({
                     value,
                     label:
-                      value === 'COMPUTER_VISION'
+                      value === 'IMAGE'
                         ? '图像标注'
                         : value === 'TIME_SERIES'
                           ? '时序标注'

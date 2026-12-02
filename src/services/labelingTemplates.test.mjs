@@ -13,17 +13,16 @@ test('legacy classification remains compatible; unknown versions and bindings ne
   );
   for (const binding of [
     { taskType: 'TIMESERIES_ANNOTATION' },
+    { templateId: 'energy-station-day', templateVersion: '1.0.0' },
     { templateId: 'image-classification', templateVersion: '9.0.0' },
     { editorKey: 'https://evil.invalid/plugin.js' },
     { resultFormat: 'annotation-record-v1' },
   ])
     assert.throws(() => resolveTaskTemplate(binding));
-  const energy = resolveTaskTemplate({
-    templateId: 'energy-station-day',
-    templateVersion: '1.0.0',
-  });
-  assert.equal(energy.enabled, true);
-  assert.equal(energy.editorKey, 'energy-station-day-editor');
+  const window = resolveTaskTemplate({ templateId: 'time-series-window', templateVersion: '1.0.0' });
+  assert.equal(window.editorKey, 'time-series-window-editor');
+  assert.equal(window.resultFormat, 'time-series-window-v1');
+  assert.equal(window.resultSchemaId, 'time-series-window-result@1.0.0');
   assert.equal(
     resolveTaskTemplate({
       inputSchemaId: 'image-classification-input@1.0.0',
@@ -74,7 +73,7 @@ test('plugin registration rejects duplicate IDs and keeps versions isolated', as
 test('server availability and installed frontend versions jointly control selectable plugins', async () => {
   const { availableTaskPlugins } = await import('./labelingTemplates.mjs');
   const capabilities = { importer: true, inputReader: true, resultValidator: true, completion: true, exporter: true };
-  const registered = { templateId: 'energy-station-day', templateVersion: '1.0.0', taskType: 'TIMESERIES_ANNOTATION', editorKey: 'energy-station-day-editor', enabled: true, capabilities };
+  const registered = { templateId: 'time-series-window', templateVersion: '1.0.0', taskType: 'TIME_SERIES', editorKey: 'time-series-window-editor', enabled: true, capabilities };
   assert.equal(availableTaskPlugins([registered])[0].enabled, true);
   assert.equal(availableTaskPlugins([{ ...registered, capabilities: { ...capabilities, importer: false } }])[0].enabled, false);
   assert.equal(availableTaskPlugins([{ ...registered, enabled: false }])[0].enabled, false);
@@ -85,18 +84,28 @@ test('server availability and installed frontend versions jointly control select
   assert.match(legacy.unavailableReason, /后端插件目录缺少能力信息/);
 });
 
-test('business formats remain readable but new projects only use the two generic families', async () => {
-  const { availableProjectTypes } = await import('./labelingTemplates.mjs');
+test('new image projects use the classification plugin without the retired generic image plugin', async () => {
+  const { availableProjectTypes, taskCategoryPlugins } = await import('./labelingTemplates.mjs');
   const capabilities = { importer: true, inputReader: true, resultValidator: true, completion: true, exporter: true };
   const catalogue = taskTemplates.map(({ id, version, ...template }) => ({
     ...template, templateId: id, templateVersion: version, capabilities,
   }));
-  const types = availableProjectTypes(catalogue);
-  assert.deepEqual(types.map((item) => item.name), ['图像标注', '时序标注']);
-  assert.deepEqual(types.map((item) => item.templateId), ['computer-vision', 'time-series']);
+  const categories = taskCategoryPlugins.map((item) => ({ ...item, enabled: true }));
+  const types = availableProjectTypes(catalogue, categories);
+  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '整图多标签分类', '时序窗口标注']);
+  assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'image-multilabel', 'time-series-window']);
+  assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'image', 'time-series']);
   assert.ok(types.every((item) => item.enabled));
-  assert.equal(resolveTaskTemplate(catalogue.find((item) => item.templateId === 'energy-station-day')).editorKey, 'energy-station-day-editor');
-  assert.ok(availableProjectTypes(catalogue.filter((item) => item.taskType !== 'COMPUTER_VISION' && item.taskType !== 'TIME_SERIES')).every((item) => !item.enabled));
-  assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, creationAvailable: false }))).every((item) => !item.enabled));
-  assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, templateVersion: '9.0.0' }))).every((item) => !item.enabled));
+  assert.equal(availableProjectTypes(catalogue.map((item) => item.templateId === 'image-classification'
+    ? { ...item, categoryId: 'time-series' } : item), categories)[0].enabled, false);
+  assert.equal(availableProjectTypes(catalogue, [])[0].enabled, false);
+  assert.equal(availableProjectTypes(catalogue, categories.filter((item) => item.categoryId !== 'time-series'))[2].enabled, false);
+  assert.equal(availableProjectTypes(catalogue.map((item) => item.templateId === 'time-series-window'
+    ? { ...item, categoryVersion: '2.0.0' } : item), categories)[2].enabled, false);
+  assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], categoryVersion: '2.0.0' }])[0].enabled, false);
+  assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], enabled: false }])[0].enabled, false);
+  assert.equal(resolveTaskTemplate(catalogue.find((item) => item.templateId === 'time-series-window')).editorKey, 'time-series-window-editor');
+  assert.ok(availableProjectTypes(catalogue.filter((item) => !['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES'].includes(item.taskType)), categories).every((item) => !item.enabled));
+  assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, creationAvailable: false })), categories).every((item) => !item.enabled));
+  assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, templateVersion: '9.0.0' })), categories).every((item) => !item.enabled));
 });

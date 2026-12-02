@@ -17,6 +17,7 @@ import { sampleName } from './resultDisplay';
 import SubmissionIdentity from './SubmissionIdentity';
 import LegacySubmission from './submission';
 import WorkspaceLayout from './WorkspaceLayout';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 
 export default function NativeSubmission() {
   const { submissionId = '' } = useParams<{ submissionId: string }>();
@@ -52,7 +53,7 @@ export default function NativeSubmission() {
       });
     return () => abort.abort();
   }, [submissionId]);
-  if (submission && submission.items[0]?.resultFormat !== 'label-studio-v1')
+  if (submission && !['label-studio-v1', 'time-series-window-v1'].includes(submission.items[0]?.resultFormat))
     return <LegacySubmission />;
   const item = submission?.items.find((row: any) => row.sampleId === sampleId);
   const reviewed = review?.items.find((row: any) => row.sampleId === sampleId);
@@ -170,7 +171,14 @@ export default function NativeSubmission() {
                 ]}
               />
             )}
-            {item && path && (
+            {item && path && item.resultFormat === 'time-series-window-v1' ? (
+              <TimeSeriesWindowEditor
+                key={`${sampleId}:${corrected}`}
+                path={path}
+                result={envelope?.result}
+                readOnly
+              />
+            ) : item && path && (
               <NativeEditor
                 compact
                 key={`${sampleId}:${corrected}`}

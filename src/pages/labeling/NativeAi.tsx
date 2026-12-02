@@ -31,9 +31,8 @@ export type DemoResult = {
 
 const taskTypeNames: Record<string, string> = {
   IMAGE_CLASSIFICATION: '图片分类',
-  COMPUTER_VISION: '计算机视觉',
-  TIME_SERIES: '时序分析',
-  TIMESERIES_ANNOTATION: '时序标注',
+  TIME_SERIES: '时序窗口标注',
+  TIMESERIES_ANNOTATION: '时序窗口标注',
 };
 
 export default function NativeAi({

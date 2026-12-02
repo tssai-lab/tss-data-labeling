@@ -172,7 +172,7 @@ export default function NativePublish({
             type="success"
             showIcon
             message={`已发布${publishedPlan.executionMode === 'AI_AGENT' ? '纯 AI' : publishedPlan.executionMode === 'MIXED' ? '人工 + AI' : '纯人工'}任务：${publishedPlan.packages.length} 个轮次，共 ${publishedPlan.sampleCount} 个样本`}
-            description={`${publishedPlan.executionMode !== 'AI_AGENT' ? `每样本 ${publishedPlan.annotatorsPerSample ?? 1} 名人工作业；` : ''}${publishedPlan.aiExecutions?.length ? `已创建 ${publishedPlan.aiExecutions.length} 个 AI 执行单元；` : ''}${publishedPlan.packages
+            description={`${publishedPlan.executionMode !== 'AI_AGENT' ? `每包 ${publishedPlan.annotatorsPerSample ?? 1} 名人工作业；` : ''}${publishedPlan.aiExecutions?.length ? `已创建 ${publishedPlan.aiExecutions.length} 个 AI 执行单元；` : ''}${publishedPlan.packages
               .map(
                 (pkg: { sequenceNo: number; sampleCount: number }) =>
                   `第 ${pkg.sequenceNo} 轮：${pkg.sampleCount} 个样本`,
@@ -323,10 +323,10 @@ export default function NativePublish({
               />
             </label>
             {(mode === 'HUMAN' || mode === 'MIXED') && <label htmlFor={peopleId}>
-              每个样本标注人数{' '}
+              每包标注人数{' '}
               <InputNumber
                 id={peopleId}
-                aria-label="每个样本标注人数"
+                aria-label="每包标注人数"
                 min={1}
                 max={10}
                 value={people}
