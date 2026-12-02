@@ -25,7 +25,7 @@ public class LabelConfigWorkspaceController {
     private final NativeTaskService inputs; private final TaskRegistry registry;
     private final LsSourceAdapter source; private final ObjectMapper json; private final TemplateCatalog catalog;
     private final ProjectSummaryService summaries;
-    private static final Set<String> GROUPS=Set.of("Computer Vision","Time Series Analysis");
+    private static final Set<String> GROUPS=Set.of("Time Series Analysis");
     public LabelConfigWorkspaceController(IdentityClient identity,ActorService actors,NativeTaskService inputs,
             TaskRegistry registry,LsSourceAdapter source,ObjectMapper json,TemplateCatalog catalog,ProjectSummaryService summaries) {
         this.identity=identity;this.actors=actors;this.inputs=inputs;this.registry=registry;this.source=source;this.json=json;

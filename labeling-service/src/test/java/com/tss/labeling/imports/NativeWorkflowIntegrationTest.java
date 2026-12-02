@@ -128,25 +128,6 @@ class NativeWorkflowIntegrationTest {
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
 
     @Test void fixedModelWorkerCanReadNativeInputsAndPersistCandidates() throws Exception {
-        byte[] picture = ImportIntegrationTest.image("png");
-        verifyPrelabel("COMPUTER_VISION", "yolo-pcb", "yoloPcbAgentId",
-                """
-                <View><Image name="image" value="$image"/>
-                <RectangleLabels name="defect" toName="image"><Label value="Scratch"/></RectangleLabels></View>
-                """,
-                Map.of("image", "pcb.png"), Map.of("pcb.png", picture),
-                Map.of("id", "defect1", "from_name", "defect", "to_name", "image", "type", "rectanglelabels",
-                        "original_width", 8, "original_height", 6,
-                        "value", Map.of("x", 10, "y", 10, "width", 20, "height", 20, "rotation", 0,
-                                "rectanglelabels", List.of("Scratch"))), picture);
-        verifyPrelabel("COMPUTER_VISION", "qwen-image", "qwenImageAgentId",
-                """
-                <View><Image name="image" value="$image"/>
-                <Choices name="quality" toName="image"><Choice value="Anomaly"/></Choices></View>
-                """,
-                Map.of("image", "pcb.png"), Map.of("pcb.png", picture),
-                Map.of("id", "quality1", "from_name", "quality", "to_name", "image", "type", "choices",
-                        "value", Map.of("choices", List.of("Anomaly"))), picture);
         verifyPrelabel("TIME_SERIES", "qwen-timeseries", "qwenTimeseriesAgentId",
                 """
                 <View><TimeSeries name="curve" value="$series" valueType="json" timeColumn="hour">
@@ -287,7 +268,7 @@ class NativeWorkflowIntegrationTest {
     @Test void configurationWorkspaceUsesAuthenticatedHttpForCatalogValidationAndPreview() throws Exception {
         mvc.perform(get(API+"/label-configs/templates")).andExpect(status().isUnauthorized());
         JsonNode templates=getApi("owner","/label-configs/templates");
-        assertEquals(17,templates.path("templates").size());assertEquals(2,templates.path("groups").size());
+        assertEquals(5,templates.path("templates").size());assertEquals(1,templates.path("groups").size());
         for(JsonNode template:templates.path("templates"))assertEquals("community",template.path("type").asText());
         String filtered=mvc.perform(get(API+"/label-configs/templates").queryParam("category","Time Series Analysis").header("Authorization","Bearer owner"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -413,71 +394,6 @@ class NativeWorkflowIntegrationTest {
         }
         long revision=getApi("owner","/projects/"+project).path("revision").asLong();
         postApi("owner","/projects/"+project+"/complete",Map.of("baseRevision",revision,"finalSnapshotId",snapshotId),200);
-    }
-
-    @Test void nativeImageArraysRelativeResourcesAndDetectionExportsUseActualInputDimensions() throws Exception {
-        String project=postApi("owner","/projects",Map.of("name","通用检测","taskType","COMPUTER_VISION"),201).path("projectId").asText();
-        var image=new java.awt.image.BufferedImage(4,4,java.awt.image.BufferedImage.TYPE_INT_RGB);var png=new ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",png);
-        upload(project,Map.of("images/a.png",png.toByteArray(),"tasks/task.json",json.writeValueAsBytes(Map.of("data",Map.of("pictures",List.of(Map.of("url","../images/a.png")))))));
-        String xml="<View><Image name=\"image\" value=\"$pictures[0].url\" zoom=\"true\"/><RectangleLabels name=\"boxes\" toName=\"image\"><Label value=\"设备\" alias=\"machine\"/></RectangleLabels></View>";
-        String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","COMPUTER_VISION","schemaVersion","label-studio-v1","labels",List.of(),"editorConfig",Map.of("labelConfig",xml,"templateId","ls:computer-vision/object-detection-with-bounding-boxes")),201).path("specVersionId").asText();
-        String sample=getApi("owner","/projects/"+project+"/input-samples").at("/items/0/sampleId").asText();
-        JsonNode plan=postApi("owner","/projects/"+project+"/package-plans",Map.of("specVersionId",spec,"samples",List.of(Map.of("sampleId",sample))),201);
-        JsonNode published=postApi("owner","/package-plans/"+plan.path("planId").asText()+"/publish",Map.of("selectionHash",plan.path("selectionHash").asText()),200);
-        String assignment=postApi("owner","/packages/"+published.at("/packages/0/packageId").asText()+"/claims",Map.of(),201).path("assignmentId").asText();
-        JsonNode context=getApi("owner","/assignments/"+assignment+"/samples/"+sample+"/task");
-        String resourceUrl=context.at("/resources/0/url").asText();
-        mvc.perform(get(resourceUrl).header("Authorization","Bearer owner")).andExpect(status().isOk()).andExpect(content().contentType("image/png"));
-        mvc.perform(get(resourceUrl).header("Authorization","Bearer other")).andExpect(status().isNotFound());
-        ObjectNode region=json.createObjectNode().put("id","box").put("from_name","boxes").put("to_name","image").put("type","rectanglelabels").put("original_width",4).put("original_height",4);
-        region.putObject("value").put("x",10).put("y",10).put("width",50).put("height",50).put("rotation",0).putArray("rectanglelabels").add("machine");
-        for(String invalid:List.of("size","bounds","labels")){
-            ObjectNode broken=region.deepCopy();if(invalid.equals("size"))broken.put("original_width",5);
-            else if(invalid.equals("bounds"))((ObjectNode)broken.path("value")).put("x",80);
-            else ((ObjectNode)broken.path("value")).putArray("rectanglelabels").add("unknown");
-            mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+sample).header("Authorization","Bearer owner").contentType("application/json")
-                    .content(json.writeValueAsString(Map.of("baseRevision",0,"explicitDone",true,"resultFormat","label-studio-v1","result",Map.of("result",List.of(broken)))))).andExpect(status().isUnprocessableEntity());
-        }
-        mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+sample).header("Authorization","Bearer owner").contentType("application/json")
-                .content(json.writeValueAsString(Map.of("baseRevision",0,"explicitDone",true,"resultFormat","label-studio-v1","result",Map.of("result",List.of(region)))))).andExpect(status().isOk());
-        String submission=postApi("owner","/assignments/"+assignment+"/submissions",Map.of("items",List.of(Map.of("sampleId",sample,"revision",1))),201).path("submissionId").asText();
-        postApi("owner","/submissions/"+submission+"/review/decide",Map.of("action","ACCEPT"),200);
-        String snapshot=postApi("owner","/projects/"+project+"/final-snapshots",Map.of("name","检测成果","specVersionId",spec,"sampleIds",List.of(sample)),201).path("finalSnapshotId").asText();
-        for(String format:List.of("JSON","JSON_MIN","CSV","TSV","COCO","YOLO")){
-            String export=postApi("owner","/final-snapshots/"+snapshot+"/exports",Map.of("format",format),202).path("exportId").asText();exports.runOnce();
-            assertEquals("READY",getApi("owner","/source-exports/"+export).path("status").asText(),format);
-            byte[] archive=mvc.perform(get(API+"/source-exports/"+export+"/file").header("Authorization","Bearer owner")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
-            Map<String,byte[]> files=new HashMap<>();try(var zip=new ZipInputStream(new ByteArrayInputStream(archive),StandardCharsets.UTF_8)){for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry())files.put(entry.getName(),zip.readAllBytes());}
-            assertTrue(files.containsKey("manifest.json"));assertTrue(files.keySet().stream().anyMatch(name->name.endsWith(".png")));
-            if(format.equals("COCO"))assertEquals(4,json.readTree(files.get("result.json")).at("/annotations/0/bbox").size());
-            if(format.equals("YOLO"))assertTrue(files.keySet().stream().anyMatch(name->name.equals("labels/"+sample+".txt")));
-        }
-    }
-    @Test void imageValueListBindsEveryResourceAndPreservesTheArray() throws Exception {
-        String project=postApi("owner","/projects",Map.of("name","多图输入","taskType","COMPUTER_VISION"),201).path("projectId").asText();
-        var image=new java.awt.image.BufferedImage(4,4,java.awt.image.BufferedImage.TYPE_INT_RGB);var png=new ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",png);
-        upload(project,Map.of("a.png",png.toByteArray(),"tasks.json",json.writeValueAsBytes(Map.of("data",Map.of("pictures",List.of("a.png","a.png"))))));
-        String xml="<View><Image name=\"image\" valueList=\"$pictures\"/><Choices name=\"c\" toName=\"image\"><Choice value=\"甲\"/></Choices></View>";
-        String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","COMPUTER_VISION","schemaVersion","label-studio-v1","labels",List.of(),"editorConfig",Map.of("labelConfig",xml)),201).path("specVersionId").asText();
-        String sample=getApi("owner","/projects/"+project+"/input-samples").at("/items/0/sampleId").asText();
-        JsonNode task=getApi("owner","/projects/"+project+"/samples/"+sample+"/task?specVersionId="+spec);
-        assertEquals(2,task.path("resources").size());assertEquals(2,task.at("/task/data/pictures").size());
-        assertEquals("pictures.0",task.at("/resources/0/field").asText());assertEquals("pictures.1",task.at("/resources/1/field").asText());
-    }
-
-    @Test void csvRowsGenerateNativeTasksWithRelativeResourcesArraysAndStableReimport() throws Exception {
-        String project=postApi("owner","/projects",Map.of("name","CSV 图片任务","taskType","COMPUTER_VISION"),201).path("projectId").asText();
-        var image=new java.awt.image.BufferedImage(4,4,java.awt.image.BufferedImage.TYPE_INT_RGB);var png=new ByteArrayOutputStream();javax.imageio.ImageIO.write(image,"png",png);
-        upload(project,Map.of("images/a.png",png.toByteArray(),"rows/inputs.csv","photo;caption;options\n../images/a.png;设备;[1]\n".getBytes(StandardCharsets.UTF_8)));
-        JsonNode resources=getApi("owner","/projects/"+project+"/input-resources").path("items");String csv="";
-        for(var resource:resources)if(resource.path("mediaType").asText().equals("text/csv"))csv=resource.path("resourceId").asText();
-        var mapping=Map.of("mode","rows","columnMapping",Map.of("image","photo","text","caption","options","options"),"resourceFields",List.of("image"),"jsonFields",List.of("options"),"delimiter",";");
-        assertEquals(1,postApi("owner","/projects/"+project+"/input-resources/"+csv+"/task-mapping",mapping,200).path("createdTaskCount").asInt());
-        assertEquals(0,postApi("owner","/projects/"+project+"/input-resources/"+csv+"/task-mapping",mapping,200).path("createdTaskCount").asInt());
-        JsonNode samples=getApi("owner","/projects/"+project+"/input-samples").path("items");assertEquals(1,samples.size());
-        String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","COMPUTER_VISION","schemaVersion","label-studio-v1","labels",List.of(),"editorConfig",Map.of("labelConfig","<View><Image name=\"image\" value=\"$image\"/><Choices name=\"c\" toName=\"image\"><Choice value=\"甲\"/></Choices></View>")),201).path("specVersionId").asText();
-        JsonNode task=getApi("owner","/projects/"+project+"/samples/"+samples.get(0).path("sampleId").asText()+"/task?specVersionId="+spec);
-        assertEquals("设备",task.at("/task/data/text").asText());assertEquals(1,task.at("/task/data/options/0").asInt());
     }
 
 }

@@ -29,29 +29,21 @@ public final class TaskTemplates {
                 resultSchema = "image-classification-result@1.0.0";
                 editor = "image-classification-editor";
             }
-            case "COMPUTER_VISION" -> {
-                id = "computer-vision";
-                input = "label-studio-task-v1";
-                result = "label-studio-v1";
-                inputSchema = "computer-vision-input@1.0.0";
-                resultSchema = "label-studio-result@1.0.0";
-                editor = "label-studio-editor";
+            case "IMAGE_MULTILABEL" -> {
+                id = "image-multilabel";
+                input = "image";
+                result = "image-multilabel-v1";
+                inputSchema = "image-classification-input@1.0.0";
+                resultSchema = "image-multilabel-result@1.0.0";
+                editor = "image-multilabel-editor";
             }
             case "TIME_SERIES" -> {
-                id = "time-series";
+                id = "time-series-window";
                 input = "label-studio-task-v1";
-                result = "label-studio-v1";
+                result = "time-series-window-v1";
                 inputSchema = "time-series-input@1.0.0";
-                resultSchema = "label-studio-result@1.0.0";
-                editor = "label-studio-editor";
-            }
-            case "TIMESERIES_ANNOTATION" -> {
-                id = "energy-station-day";
-                input = "energy-station-day-input-v1";
-                result = "annotation-record-v1";
-                inputSchema = "energy-station-day-input@1.0.0";
-                resultSchema = "energy-station-day-result@1.0.0";
-                editor = "energy-station-day-editor";
+                resultSchema = "time-series-window-result@1.0.0";
+                editor = "time-series-window-editor";
             }
             default -> throw error(422, "TEMPLATE_UNSUPPORTED", "未注册该任务类型的模板");
         }

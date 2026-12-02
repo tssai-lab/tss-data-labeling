@@ -29,7 +29,6 @@ class OnlineModelConnectionsTest {
         when(db.queryForList(anyString(), eq(connection)))
                 .thenReturn(List.of(Map.of("configuration", "{\"model\":\"fixture\"}")));
 
-        assertEquals(image, manager.select(connection, "COMPUTER_VISION").workerId());
         assertEquals(series, manager.select(connection, "TIME_SERIES").workerId());
         assertEquals(image, manager.select(connection, "IMAGE_CLASSIFICATION").workerId());
         assertEquals(series, manager.select(connection, "TIMESERIES_ANNOTATION").workerId());

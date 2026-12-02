@@ -82,12 +82,12 @@ public class ArchiveParser {
                         var result = ImageArchiveReader.read(temp, path, batch, imageFormat, settings, storage,
                                 settings.maxEntries() - samples.size() - resources.size(), settings.maxExpandedBytes() - expanded);
                         expanded += result.extraBytes();
-                        (!"IMAGE_CLASSIFICATION".equals(taskType) ? resources : samples).addAll(result.samples());
+                        (!Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(taskType) ? resources : samples).addAll(result.samples());
                         continue;
                     }
                     boolean png = lower.endsWith(".png");
                     boolean jpeg = lower.endsWith(".jpg") || lower.endsWith(".jpeg");
-                    boolean nativeTask = !"IMAGE_CLASSIFICATION".equals(taskType);
+                    boolean nativeTask = !Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(taskType);
                     boolean jsonResource=false;
                     if (nativeTask && lower.endsWith(".json")) {
                         try {

@@ -83,7 +83,8 @@ public class AiWorkerController {
     public JsonNode output(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
             @PathVariable UUID executionId, @PathVariable UUID sampleId, @RequestBody OutputRequest body) {
         return ai.output(workerKey, executionId, sampleId, body.generation(),
-                new AiService.OutputInput(body.status(), body.result(), body.confidence(), body.errorCode(), body.errorMessage()));
+                new AiService.OutputInput(body.status(), body.result(), body.confidence(), body.errorCode(),
+                        body.errorMessage(), body.providerError()));
     }
 
     @PostMapping("/executions/{executionId}/finish")
@@ -101,5 +102,6 @@ public class AiWorkerController {
     public record HeartbeatRequest(long generation) {}
     public record FinishRequest(long generation) {}
     public record FailRequest(long generation, String errorCode, String errorMessage) {}
-    public record OutputRequest(long generation, String status, JsonNode result, Double confidence, String errorCode, String errorMessage) {}
+    public record OutputRequest(long generation, String status, JsonNode result, Double confidence,
+                                String errorCode, String errorMessage, AiService.ProviderError providerError) {}
 }

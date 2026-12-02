@@ -44,8 +44,7 @@ public class OnlineModelConnections {
         var operation = "POST:/admin/model-connections";
         JsonNode previous = store.replay(actor, operation, key, input);
         if (previous != null) return previous;
-        if (input == null || input.displayName() == null || input.displayName().isBlank()
-                || input.displayName().length() > 200 || input.model() == null || input.model().isBlank()
+        if (input == null || input.model() == null || input.model().isBlank()
                 || input.model().length() > 120 || input.protocol() == null
                 || !List.of("openai-chat", "prediction-v1").contains(input.protocol())
                 || (input.apiKeyEnv() != null && input.apiKey() != null)
@@ -61,8 +60,8 @@ public class OnlineModelConnections {
                 || endpoint.getUserInfo() != null || endpoint.getQuery() != null || endpoint.getFragment() != null)
             throw error(422, "INVALID_MODEL_ENDPOINT", "模型接口需要有效的 HTTPS 地址");
         UUID id = UUID.randomUUID();
-        ObjectNode config = store.json.createObjectNode().put("displayName", input.displayName())
-                .put("protocol", input.protocol()).put("endpoint", input.endpoint()).put("model", input.model())
+        ObjectNode config = store.json.createObjectNode().put("protocol", input.protocol())
+                .put("endpoint", input.endpoint()).put("model", input.model())
                 .put("apiKeyEnv", input.apiKeyEnv()).put("enableThinking", input.enableThinking());
         config.put("connectionId", id.toString());
         if (input.apiKey() != null) saveCredential(id, config, input.apiKey());
@@ -108,7 +107,7 @@ public class OnlineModelConnections {
 
     public Selection select(UUID id, String taskType) {
         String worker = switch (taskType) {
-            case "IMAGE_CLASSIFICATION", "COMPUTER_VISION" -> imageWorker;
+            case "IMAGE_CLASSIFICATION" -> imageWorker;
             case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
             default -> "";
         };
@@ -120,14 +119,14 @@ public class OnlineModelConnections {
         return new Selection(UUID.fromString(worker), store.read((String) rows.get(0).get("configuration")));
     }
 
-    private void admin(ActorContext actor) {
+    void admin(ActorContext actor) {
         store.enabled(actor);
         if (!actor.labelingAdmin()) throw error(403, "FORBIDDEN", "仅标注管理员可管理模型连接");
     }
 
     private JsonNode summary(JsonNode config) {
         return store.json.createObjectNode().put("connectionId", config.path("connectionId").asText())
-                .put("displayName", config.path("displayName").asText())
+                .put("displayName", config.path("model").asText())
                 .put("modelVersion", config.path("model").asText())
                 .put("credentialSource", config.hasNonNull("encryptedApiKey") ? "MANAGED"
                         : config.hasNonNull("apiKeyEnv") ? "WORKER_ENV" : "NONE");

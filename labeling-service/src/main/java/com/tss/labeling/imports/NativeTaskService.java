@@ -21,9 +21,10 @@ public class NativeTaskService {
     private final ImportService imports;
     private final ImportStorage storage;
     private final NativeInputParser parser;
-    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,NativeInputParser parser) {
+    private final ImageDataReader images;
+    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,NativeInputParser parser,ImageDataReader images) {
         this.db=db;this.json=json;this.imports=imports;this.storage=storage;
-        this.parser=parser;
+        this.parser=parser;this.images=images;
     }
 
     @Transactional
@@ -84,6 +85,33 @@ public class NativeTaskService {
                 """,assignment);
         return context((UUID)version.get("project_id"),sample,read((String)version.get("config")),
                 "/assignments/"+assignment+"/samples/"+sample);
+    }
+
+    /** 图片分类工作台通过 data 接口读取原始图片或 JSON 任务引用的图片。 */
+    @Transactional
+    public JsonNode assignmentImageInput(ActorContext actor,UUID assignment,UUID sample,String schemaId) {
+        assignmentDataAccess(actor,assignment,sample);
+        var row=one("SELECT project_id,media_type FROM sample WHERE id=?",sample);
+        UUID project=(UUID)row.get("project_id");
+        String route="/assignments/"+assignment+"/samples/"+sample;
+        if(!"application/json".equals(row.get("media_type")))
+            return images.sampleInput(project,sample,route,schemaId);
+
+        JsonNode context=assignmentTask(actor,assignment,sample);
+        List<JsonNode> imageResources=new ArrayList<>();
+        for(JsonNode resource:context.path("resources"))
+            if(resource.path("mediaType").asText("").startsWith("image/")) imageResources.add(resource);
+        if(imageResources.size()!=1)
+            throw error(422,"INPUT_SHAPE_INVALID","图片分类样本必须且只能引用一张图片");
+        JsonNode resource=imageResources.get(0);
+        UUID resourceId;
+        try { resourceId=UUID.fromString(resource.path("resourceId").asText()); }
+        catch(IllegalArgumentException exception) { throw error(422,"INPUT_SHAPE_INVALID","图片资源引用无效"); }
+        var input=json.createObjectNode().put("sampleId",sample.toString()).put("inputFormat","image")
+                .put("schemaId",schemaId).put("url",resource.path("url").asText())
+                .put("mediaType",resource.path("mediaType").asText());
+        input.set("metadata",images.resourceMetadata(resourceId));
+        return input;
     }
 
     @Transactional
@@ -210,11 +238,24 @@ public class NativeTaskService {
     private JsonNode context(UUID project,UUID sample,JsonNode config,String route) {
         var row=one("SELECT * FROM sample WHERE id=? AND project_id=?",sample,project);
         JsonNode parsed=config.path("parsedConfig");
-        if(parsed.isEmpty()) throw error(422,"NATIVE_CONFIG_REQUIRED","此规范未包含原生 LS 配置");
         ObjectNode task=(ObjectNode)rawTask(sample).deepCopy();task.put("id",sample.toString());
         ObjectNode data=(ObjectNode)task.path("data");
         String name = displayName(row, task, sample);
         var resources=json.createArrayNode();
+        if(parsed.isEmpty()) {
+            if(!route.startsWith("/assignments/"))
+                throw error(422,"NATIVE_CONFIG_REQUIRED","此规范未包含原生 LS 配置");
+            collectResources(data,"",(UUID)row.get("batch_id"),(String)row.get("source_path"),project,resources);
+            for(JsonNode item:resources) {
+                ObjectNode resource=(ObjectNode)item;
+                String url="/api/labeling/v1"+route+"/native-resources/"+resource.path("resourceId").asText();
+                resource.put("url",url);
+                set(data,resource.path("field").asText(),json.getNodeFactory().textNode(url));
+            }
+            var out=json.createObjectNode();out.set("task",task);out.set("resources",resources);
+            out.put("sourcePath",(String)row.get("source_path"));out.put("displayName",name);
+            return out;
+        }
         Set<String> visited=new HashSet<>();
         for(JsonNode control:parsed) for(JsonNode input:control.path("inputs")) {
             String type=input.path("type").asText(), field=input.path("value").asText();
@@ -335,8 +376,7 @@ public class NativeTaskService {
     private JsonNode imageMetadata(Map<String,Object> row,JsonNode value){
         if(!value.isTextual())throw error(422,"INPUT_TYPE_MISMATCH","图片输入必须引用已上传资源");
         UUID resource=reference((UUID)row.get("batch_id"),(String)row.get("source_path"),value.asText());
-        var stored=media(resource);if(!stored.get("media_type").toString().startsWith("image/"))throw error(422,"INPUT_TYPE_MISMATCH","图片引用资源类型不正确");
-        return read((String)stored.get("metadata"));
+        return images.resourceMetadata(resource);
     }
 
     public UUID reference(UUID batch,String source,String value) {

@@ -106,13 +106,15 @@ PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆
 
 1. Java 标注服务用 `LABELING_ONLINE_IMAGE_AGENT_ID` 和 `LABELING_ONLINE_TIMESERIES_AGENT_ID` 指向各任务类型的执行身份。对应 Worker 使用该执行身份的 `LABELING_MODEL_WORKER_KEY`，模式分别为 `image` 和 `timeseries`。
 2. 给 Java 和对应 Worker 设置 `LABELING_ONLINE_MODEL_HOSTS`，内容为逗号分隔的已批准上游主机名。带网页凭据的连接使用 HTTPS 默认端口，探测和推理均禁用重定向。Java 另需通过服务环境设置 `LABELING_ONLINE_MODEL_ENCRYPTION_KEY`，值为 32 个随机字节的 Base64 编码，例如由 `openssl rand -base64 32` 在受控终端生成。各 Java 实例使用相同的密钥并安全保留，重启时继续使用该值。
-3. 网页通过 HTTPS 开放。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
+3. 网页默认通过 HTTPS 录入凭据。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。若需在指定的 HTTP 标注入口录入凭据，可在 Java 设置 `LABELING_MODEL_CREDENTIAL_HTTP_ORIGIN` 为该入口的完整来源，例如 `http://47.111.225.144:8001`，代理需保留原始 Host 和端口。凭据经该 HTTP 入口传输时为明文，存入数据库时照常加密。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
 4. 千问连接选择 `openai-chat`，填写供应商提供的完整 Chat Completions 地址、模型 ID（例如 `qwen3.6-plus`）和 API Key，关闭思考模式后测试保存。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
 5. 用户自建服务可选 `prediction-v1`，需要 Bearer 鉴权时填写 API Key。Worker 发出包含 `model`、`input` 和 `outputSchema` 的 JSON，图像任务另有 `image` 字段，值为 JPEG 或 PNG 的 Base64 数据 URL。预测服务直接返回与 `outputSchema` 匹配的 JSON。无凭据的自建连接可直接保存，之后使用小样本验证。以前通过环境变量保存的连接仍可执行，也可以在网页更换为托管凭据。
 
 在千问 AI 平台创建的按量付费 Key 使用 `https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions`，Java 和 Worker 的主机配置对应 `maas.qianwenaiapi.com`。[千问 AI 平台按量付费接口](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
 
 切换地址或模型时，新增连接并停用旧连接。同一连接可通过「更换 API Key」测试并保存新凭据。每个批次保存提交时的连接配置，重试沿用该配置。轮换后，新提交的批次使用新凭据，旧批次继续使用原凭据，撤销原凭据前需等待旧批次结束。文本连接测试通过后，可用单样本验证实际图像或时序预测。
+
+退役本地推理时，可在 Java 设置 `LABELING_ONLINE_ONLY_AGENT_IDS` 为逗号分隔的执行身份 UUID。发布列表会隐藏这些身份的本地模型，后台拒绝对应本地任务的新发布和重试。它们仍可领取绑定了在线模型连接的任务。已入队的本地任务可以运行完毕，再停止本地推理服务。
 
 OpenAI 兼容模型的预测 JSON 同时返回整条样本的 `confidence`，取值为 0–1。它是模型对本条结果的自评，可以返回 `null` 表示未知。自定义预测服务可在原有结果中添加相同字段。Worker 将分数作为独立字段回写，结果列表和核查页继续按百分比展示。
 

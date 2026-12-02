@@ -29,6 +29,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
@@ -480,25 +481,40 @@ class ImportIntegrationTest {
         String credential = UUID.randomUUID().toString();
         String workerId = agent("IMAGE_CLASSIFICATION", credential);
         var service = context.getBean(com.tss.labeling.ai.OnlineModelConnections.class);
+        var ai = context.getBean(com.tss.labeling.ai.AiService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", workerId);
         try {
-            var connectionBody = Map.of("displayName", "在线测试模型", "protocol", "openai-chat", "model", "fixture-model",
+            var connectionBody = Map.of("protocol", "openai-chat", "model", "fixture-model",
                     "endpoint", "https://models.example.test/v1/chat/completions", "apiKeyEnv", "LABELING_MODEL_API_KEY_TEST");
             taskPost("/admin/model-connections", "owner", UUID.randomUUID().toString(), connectionBody, 403);
             var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(), connectionBody, 201);
             String connectionId = connection.path("connectionId").asText();
             assertFalse(connection.has("apiKeyEnv"));
+            assertEquals("fixture-model", connection.path("displayName").asText());
             var items = new java.util.ArrayList<Map<String,Object>>();
             for (JsonNode row : resultGet(base + "/results?specVersionId=" + spec, "owner", 200).path("items"))
                 items.add(Map.of("sampleId", row.path("sampleId").asText(), "reviewRevision", row.path("reviewRevision").asLong()));
             var selection = taskPost(base + "/result-selections", "owner", UUID.randomUUID().toString(),
                     Map.of("purpose", "PUBLISH", "specVersionId", spec, "items", items), 201);
+            assertTrue(resultGet("/agents?taskType=IMAGE_CLASSIFICATION", "owner", 200)
+                    .findValuesAsText("agentId").contains(workerId));
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", workerId);
+            assertFalse(resultGet("/agents?taskType=IMAGE_CLASSIFICATION", "owner", 200)
+                    .findValuesAsText("agentId").contains(workerId));
+            mvc.perform(post(API + base + "/ai-executions").header("Authorization", "Bearer owner")
+                            .header("Idempotency-Key", UUID.randomUUID().toString())
+                            .contentType("application/json")
+                            .content(json.writeValueAsString(Map.of("specVersionId", spec, "agentId", workerId,
+                                    "selectionId", selection.path("selectionId").asText()))))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.error.code").value("LOCAL_MODEL_DISABLED"));
             var receipt = taskPost(base + "/publication-groups", "owner", UUID.randomUUID().toString(),
                     Map.of("specVersionId", spec, "selectionId", selection.path("selectionId").asText(),
                             "human", false, "connectionIds", java.util.List.of(connectionId), "reopenAccepted", false), 201);
             var execution = receipt.path("executions").get(0);
             assertEquals(connectionId, execution.path("connectionId").asText());
             assertEquals("fixture-model", execution.path("modelVersion").asText());
+            assertEquals("fixture-model", execution.path("agentDisplayName").asText());
             assertFalse(execution.has("onlineModel"));
             mvc.perform(delete(API + "/admin/model-connections/" + connectionId).header("Authorization", "Bearer admin-test"))
                     .andExpect(status().isOk());
@@ -509,11 +525,21 @@ class ImportIntegrationTest {
             assertEquals(spec, claim.path("specVersionId").asText());
             String executionId = claim.path("executionId").asText();
             long generation = claim.path("generation").asLong();
+            String providerRequestId = UUID.randomUUID().toString();
             for (var item : items) {
                 worker("PUT", "/executions/" + executionId + "/outputs/" + item.get("sampleId"), credential,
-                        Map.of("generation", generation, "status", "FAILED", "errorCode", "MODEL_RATE_LIMITED"), 200);
+                        Map.of("generation", generation, "status", "FAILED", "errorCode", "MODEL_REQUEST_REJECTED",
+                                "errorMessage", "provider raw secret must not appear",
+                                "providerError", Map.of("httpStatus", 400, "code", "Arrearage", "requestId", providerRequestId)), 200);
             }
+            var liveError = resultGet("/ai-executions/" + executionId + "/results", "owner", 200).path("items").get(0);
+            assertEquals("Arrearage", liveError.path("providerError").path("code").asText());
             worker("POST", "/executions/" + executionId + "/finish", credential, Map.of("generation", generation), 200);
+            var frozenError = resultGet("/ai-executions/" + executionId + "/results", "owner", 200).path("items").get(0);
+            assertEquals(liveError.path("providerError"), frozenError.path("providerError"));
+            assertTrue(frozenError.path("errorMessage").asText().contains("欠费"));
+            assertTrue(frozenError.path("errorMessage").asText().contains(providerRequestId));
+            assertFalse(frozenError.toString().contains("provider raw secret"));
             var finished = resultGet("/ai-executions/" + executionId, "owner", 200);
             var retried = taskPost("/ai-executions/" + executionId + "/retries", "owner", UUID.randomUUID().toString(),
                     Map.of("baseRevision", finished.path("revision").asLong()), 201);
@@ -521,6 +547,7 @@ class ImportIntegrationTest {
             assertEquals(claim.path("onlineModel"), worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
                     .path("onlineModel"));
         } finally {
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", "");
             org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", "");
         }
     }
@@ -1711,22 +1738,125 @@ class ImportIntegrationTest {
     }
 
     String energyProject() throws Exception {
-        return taskPost(
-                        "/projects",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "name",
-                                "能耗",
-                                "taskType",
-                                "TIMESERIES_ANNOTATION",
-                                "templateId",
-                                "energy-station-day",
-                                "templateVersion",
-                                "1.0.0"),
-                        201)
-                .path("projectId")
-                .asText();
+        String project = project();
+        // 旧能耗插件只读取历史项目，测试中直接构造已有项目绑定。
+        db.update("UPDATE labeling.project SET task_type='TIMESERIES_ANNOTATION',template_id='energy-station-day' WHERE id=?",
+                UUID.fromString(project));
+        return project;
+    }
+
+    @Test
+    void timeSeriesWindowProjectImportsEnergyRowsAsNativeTasks() throws Exception {
+        String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "时序窗口测试", "taskType", "TIME_SERIES",
+                        "templateId", "time-series-window", "templateVersion", "1.0.0"), 201)
+                .path("projectId").asText();
+        String batch = uploaded(project, energyArchive("window-v1",
+                energyRow("t1", "s1", "0", ""), energyRow("t2", "s2", "2", "")));
+        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        assertEquals("READY", statusOf(batch).path("status").asText());
+        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
+        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
+                .path("items").get(0).path("sampleId").asText();
+        var input = resultGet("/projects/" + project + "/samples/" + sample + "/native-input",
+                "owner", 200);
+        assertEquals(24, input.path("task").path("data").path("series").path("time").size());
+        assertEquals(24, input.path("task").path("data").path("series").path("value").size());
+        assertTrue(input.path("task").path("data").path("series").path("value").get(1).isNull());
+    }
+
+    @Test
+    void timeSeriesWindowCompletesPublishHumanReviewAndPluginExport() throws Exception {
+        String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "时序窗口全流程验收", "taskType", "TIME_SERIES",
+                        "templateId", "time-series-window", "templateVersion", "1.0.0"), 201)
+                .path("projectId").asText();
+        String datasetDirectory = System.getProperty("labeling.energy.dataset");
+        byte[] archive;
+        int expectedSamples;
+        if (datasetDirectory == null || datasetDirectory.isBlank()) {
+            archive = energyArchive("window-e2e-v1", energyRow("e2e-1", "station-e2e", "0", ""));
+            expectedSamples = 1;
+        } else {
+            Path dataset = Path.of(datasetDirectory);
+            byte[] csv = Files.readAllBytes(dataset.resolve("sample/station_day_tasks_2k.csv"));
+            archive = zip(Map.of("manifest.json", Files.readAllBytes(dataset.resolve("manifest.json")),
+                    "sample/station_day_tasks_2k.csv", csv));
+            expectedSamples = (int) Files.readAllLines(dataset.resolve("sample/station_day_tasks_2k.csv"),
+                    StandardCharsets.UTF_8).stream().filter(line -> !line.isBlank()).count() - 1;
+        }
+        String batch = uploaded(project, archive);
+        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        assertEquals("READY", statusOf(batch).path("status").asText());
+        assertEquals(expectedSamples, statusOf(batch).path("validSampleCount").asInt());
+
+        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
+                .path("items").get(0).path("sampleId").asText();
+        JsonNode input = resultGet("/projects/" + project + "/samples/" + sample + "/data", "owner", 200);
+        assertEquals("label-studio-task-v1", input.path("inputFormat").asText());
+        JsonNode timeAxis = input.at("/task/data/series/time");
+        assertEquals(24, timeAxis.size());
+        long start = timeAxis.get(0).asLong();
+        long end = timeAxis.get(1).asLong();
+
+        String spec = taskPost("/projects/" + project + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "TIME_SERIES", "schemaVersion", "time-series-window-v1",
+                        "labels", List.of(Map.of("id", "spike", "name", "异常波动")),
+                        "instructions", "标记需要关注的时序区间"), 201).path("specVersionId").asText();
+        JsonNode plan = taskPost("/projects/" + project + "/package-plans", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "samples", List.of(Map.of("sampleId", sample)),
+                        "packageSize", 1), 201);
+        JsonNode published = publishTask(plan);
+        assertEquals("PUBLISHED", published.path("status").asText());
+        String assignment = taskPost("/packages/" + published.at("/packages/0/packageId").asText() + "/claims",
+                "annotator-e2e", UUID.randomUUID().toString(), Map.of(), 201)
+                .path("assignmentId").asText();
+        JsonNode authorizedInput = resultGet("/assignments/" + assignment + "/samples/" + sample + "/data",
+                "annotator-e2e", 200);
+        assertEquals(input, authorizedInput);
+
+        Map<String, Object> result = Map.of("schemaVersion", "1.0.0", "windows", List.of(
+                Map.of("id", "window-1", "startTime", start, "endTime", end, "labelId", "spike")));
+        mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sample)
+                        .header("Authorization", "Bearer annotator-e2e").contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("baseRevision", 0, "explicitDone", true,
+                                "resultFormat", "time-series-window-v1", "result", result))))
+                .andExpect(status().isOk());
+        String submission = taskPost("/assignments/" + assignment + "/submissions", "annotator-e2e",
+                UUID.randomUUID().toString(), Map.of("items", List.of(Map.of("sampleId", sample, "revision", 1))), 201)
+                .path("submissionId").asText();
+        JsonNode submitted = resultGet("/submissions/" + submission, "owner", 200);
+        assertEquals("spike", submitted.at("/items/0/result/windows/0/labelId").asText());
+        taskPost("/submissions/" + submission + "/review/decide", "owner", UUID.randomUUID().toString(),
+                Map.of("action", "ACCEPT"), 200);
+
+        String snapshot = taskPost("/projects/" + project + "/final-snapshots", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "窗口结果验收", "specVersionId", spec, "sampleIds", List.of(sample)), 201)
+                .path("finalSnapshotId").asText();
+        JsonNode formats = resultGet("/final-snapshots/" + snapshot + "/plugin-export-formats", "owner", 200);
+        assertTrue(formats.path("formats").toString().contains("time-series-window-jsonl-zip"));
+        JsonNode export = taskPost("/projects/" + project + "/exports", "owner", UUID.randomUUID().toString(),
+                Map.of("format", "time-series-window-jsonl-zip", "finalSnapshotIds", List.of(snapshot)), 202);
+        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
+        assertEquals("SUCCEEDED", resultGet("/exports/" + export.path("exportId").asText(), "owner", 200)
+                .path("status").asText());
+        byte[] exportedArchive = mvc.perform(get(API + "/exports/" + export.path("exportId").asText() + "/download")
+                        .header("Authorization", "Bearer owner"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        Map<String, byte[]> exportedFiles = new java.util.HashMap<>();
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(exportedArchive),
+                StandardCharsets.UTF_8)) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry())
+                exportedFiles.put(entry.getName(), zip.readAllBytes());
+        }
+        assertTrue(exportedFiles.containsKey("results.jsonl"));
+        JsonNode manifest = json.readTree(exportedFiles.get("manifest.json"));
+        assertEquals(1, manifest.path("sampleCount").asInt());
+        assertEquals(sha(exportedFiles.get("results.jsonl")), manifest.path("files").get(0).path("sha256").asText());
+        JsonNode exportedResult = json.readTree(exportedFiles.get("results.jsonl"));
+        assertEquals("spike", exportedResult.at("/result/windows/0/labelId").asText());
     }
 
     @Test
@@ -2716,9 +2846,22 @@ class ImportIntegrationTest {
     void trustedPluginCataloguePinsProjectsSpecsAndInflightImports() throws Exception {
         var catalogue=json.readTree(mvc.perform(get(API+"/task-templates").header("Authorization","Bearer owner"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
-        assertEquals(6,catalogue.size());
-        assertEquals(4,java.util.stream.StreamSupport.stream(catalogue.spliterator(),false)
+        var categories=json.readTree(mvc.perform(get(API+"/task-categories").header("Authorization","Bearer owner"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).path("data");
+        assertEquals(2,categories.size());
+        assertTrue(java.util.stream.StreamSupport.stream(categories.spliterator(),false)
+                .anyMatch(item -> "time-series".equals(item.path("categoryId").asText())
+                        && "1.0.0".equals(item.path("categoryVersion").asText())
+                        && "label-studio-task-v1".equals(item.path("inputFormat").asText())));
+        assertTrue(java.util.stream.StreamSupport.stream(catalogue.spliterator(),false)
+                .anyMatch(item -> "time-series".equals(item.path("templateId").asText())
+                        && "time-series".equals(item.path("categoryId").asText())
+                        && "1.0.0".equals(item.path("categoryVersion").asText())));
+        assertEquals(7,catalogue.size());
+        assertEquals(5,java.util.stream.StreamSupport.stream(catalogue.spliterator(),false)
                 .filter(item->item.path("creationAvailable").asBoolean()).count());
+        taskPost("/projects","owner",UUID.randomUUID().toString(),
+                Map.of("name","旧通用图像不能新建","taskType","COMPUTER_VISION"),422);
         for(var plugin:catalogue) {
             assertTrue(plugin.path("enabled").asBoolean());
             assertTrue(plugin.path("capabilities").path("importer").asBoolean());
@@ -2738,6 +2881,37 @@ class ImportIntegrationTest {
         processQueue();
         assertEquals("READY",statusOf(batch).path("status").asText());
         taskPost("/projects","owner",UUID.randomUUID().toString(),Map.of("name","未知插件","taskType","IMAGE_CLASSIFICATION","templateId","unknown","templateVersion","1.0.0"),422);
+    }
+
+    @Test void imageMultilabelImportsSavesAndSubmitsWithItsOwnResultFormat() throws Exception {
+        String project=taskPost("/projects","owner",UUID.randomUUID().toString(),
+                Map.of("name","多标签图片测试","taskType","IMAGE_MULTILABEL","templateId","image-multilabel","templateVersion","1.0.0"),201)
+                .path("projectId").asText();
+        String batch=uploaded(project,zip(Map.of("sample.png",image("png"))));
+        command(batch,"complete",UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        assertEquals(1,resultGet("/projects/"+project+"/input-samples","owner",200).path("items").size());
+        String spec=taskPost("/projects/"+project+"/spec-versions","owner",UUID.randomUUID().toString(),
+                Map.of("taskType","IMAGE_MULTILABEL","schemaVersion","image-multilabel-v1","labels",List.of(
+                        Map.of("id","normal","name","正常"),Map.of("id","defect","name","缺陷"))),201)
+                .path("specVersionId").asText();
+        JsonNode plan=taskPost("/projects/"+project+"/package-plans","owner",UUID.randomUUID().toString(),
+                Map.of("batchId",batch,"specVersionId",spec,"packageSize",10,"annotatorsPerSample",1),201);
+        JsonNode published=publishTask(plan);
+        String assignment=taskPost("/packages/"+published.path("packages").get(0).path("packageId").asText()+"/claims",
+                "author-a",UUID.randomUUID().toString(),Map.of(),201).path("assignmentId").asText();
+        String sample=resultGet("/assignments/"+assignment+"/items","author-a",200).path("items").get(0).path("sampleId").asText();
+        var invalid=Map.of("baseRevision",0,"explicitDone",true,"resultFormat","image-multilabel-v1",
+                "result",Map.of("labelIds",List.of("normal","normal")));
+        mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+sample).header("Authorization","Bearer author-a")
+                .contentType("application/json").content(json.writeValueAsString(invalid))).andExpect(status().isUnprocessableEntity());
+        var valid=Map.of("baseRevision",0,"explicitDone",true,"resultFormat","image-multilabel-v1",
+                "result",Map.of("labelIds",List.of("normal","defect")));
+        mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+sample).header("Authorization","Bearer author-a")
+                .contentType("application/json").content(json.writeValueAsString(valid))).andExpect(status().isOk());
+        String submission=taskPost("/assignments/"+assignment+"/submissions","author-a",UUID.randomUUID().toString(),
+                Map.of("items",List.of(Map.of("sampleId",sample,"revision",1))),201).path("submissionId").asText();
+        assertEquals(2,resultGet("/submissions/"+submission,"author-a",200).path("items").get(0).path("result").path("labelIds").size());
     }
 
     @Test

@@ -160,7 +160,7 @@ SELECT s.id AS "submissionId",s.assignment_id AS "assignmentId",s.package_id AS 
   s.submitted_at::text AS "submittedAt",s.content_hash AS "contentHash"
 FROM submission s JOIN project p ON p.id=s.project_id
 LEFT JOIN actor a ON a.id=s.submitted_by
-WHERE s.id=? AND (s.submitted_by=? OR p.owner_actor_id=?)
+WHERE s.id=? AND p.deleted_at IS NULL AND (s.submitted_by=? OR p.owner_actor_id=?)
 """,id,actor.actorId(),actor.actorId());
         var items=db.queryForList(
                         "SELECT sample_id AS \"sampleId\",result_id AS \"resultId\",draft_revision"

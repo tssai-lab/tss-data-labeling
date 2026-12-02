@@ -21,11 +21,13 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class AiService {
 
     private static final Set<String> TERMINAL = Set.of("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED");
+    private static final String GENERIC_AI_ERROR = "AI 处理失败，请根据错误码排查或联系管理员。";
 
     private final JdbcTemplate db;
     private final ObjectMapper json;
@@ -43,6 +45,17 @@ public class AiService {
 
     @Value("${labeling.ai.worker-lease-seconds:120}")
     private int workerLeaseSeconds = 120;
+
+    private Set<UUID> onlineOnlyAgentIds = Set.of();
+
+    @Value("${LABELING_ONLINE_ONLY_AGENT_IDS:}")
+    void configureOnlineOnlyAgents(String ids) {
+        onlineOnlyAgentIds = Arrays.stream(ids.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .map(UUID::fromString)
+                .collect(Collectors.toUnmodifiableSet());
+    }
 
     public AiService(JdbcTemplate db, ObjectMapper json, ImportStorage storage, OutcomeService outcomes,
             com.tss.labeling.tasks.TaskResultValidator validator,
@@ -77,7 +90,9 @@ SELECT id AS "agentId", display_name AS "displayName", task_type AS "taskType",
   model_version AS "modelVersion", supports_reference AS "supportsReference",
   confidence_description AS "confidenceDescription", capabilities::text AS "capabilitiesJson", enabled
 FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY display_name
-""", taskType, taskType);
+""", taskType, taskType).stream()
+                .filter(row -> !onlineOnlyAgentIds.contains(row.get("agentId")))
+                .toList();
         rows.forEach(row -> {
             JsonNode capabilities = read((String) row.remove("capabilitiesJson"));
             row.put("providerId", "ai-agent-worker");
@@ -207,6 +222,8 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
         String hash = hash(write(onlineModel == null ? input : List.of(input, onlineModel)));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
+        if (onlineModel == null && onlineOnlyAgentIds.contains(input.agentId()))
+            throw error(422, "LOCAL_MODEL_DISABLED", "本地推理已停用，请选择在线模型后发布");
         Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=? AND project_id=?", input.specVersionId(), project);
         if (!Objects.equals(spec.get("task_type"), p.get("task_type"))) throw error(409,"SPEC_MISMATCH","规范任务类型不匹配");
         var agentRows = db.queryForList("SELECT * FROM ai_agent_config WHERE id=? AND enabled=TRUE", input.agentId());
@@ -375,11 +392,12 @@ SELECT o.sample_id AS "sampleId",
   CASE WHEN ? THEN si.result::text ELSE o.result::text END AS result,
   CASE WHEN ? THEN si.confidence ELSE o.confidence END AS confidence,
   CASE WHEN ? THEN si.error_code ELSE o.error_code END AS "errorCode",
+  CASE WHEN ? THEN si.error_message ELSE o.error_message END AS "storedError",
   o.attempt_count AS "attemptCount", si.result_id AS "resultId"
 FROM ai_item_output o
 LEFT JOIN ai_result_snapshot_item si ON si.snapshot_id=? AND si.execution_id=o.execution_id AND si.sample_id=o.sample_id
 WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
-""", terminal, terminal, terminal, terminal, snapshotId, id, after, limit + 1);
+""", terminal, terminal, terminal, terminal, terminal, snapshotId, id, after, limit + 1);
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
         for (var item : items) {
@@ -388,10 +406,12 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
             item.put("resultId", terminal && "SUCCEEDED".equals(item.get("status")) ? item.get("resultId") : null);
             item.put("provisional", !terminal);
             item.put("reviewable", terminal && "SUCCEEDED".equals(item.get("status")));
-            if ("FAILED".equals(item.get("status")))
-                item.put("errorMessage", "AI 处理失败，请根据错误码排查或联系管理员。");
-            else
-                item.remove("errorMessage");
+            Object storedError = item.remove("storedError");
+            if ("FAILED".equals(item.get("status"))) {
+                ProviderError provider = readProviderError(storedError);
+                item.put("errorMessage", provider == null ? GENERIC_AI_ERROR : describeProviderError(provider));
+                if (provider != null) item.put("providerError", provider);
+            }
         }
         Map<String,Object> response = new LinkedHashMap<>();
         response.put("snapshotId", snapshotId);
@@ -591,8 +611,9 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
         one("SELECT sample_id FROM round_item WHERE round_id=? AND sample_id=?", e.get("round_id"), sampleId);
         if (input == null) throw error(422,"INVALID_REQUEST","输出内容不能为空");
 
+        String failureMessage = null;
         if ("SUCCEEDED".equals(input.status())) {
-            if (input.errorCode() != null || input.errorMessage() != null)
+            if (input.errorCode() != null || input.errorMessage() != null || input.providerError() != null)
                 throw error(422,"INVALID_REQUEST","成功结果不能包含错误信息");
             validator.validate(
                     (UUID)e.get("spec_version_id"), sampleId, null, input.result(), true);
@@ -603,6 +624,7 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
             if (input.result() != null || input.confidence() != null)
                 throw error(422,"INVALID_REQUEST","失败结果不能包含标注内容或置信度");
             validateFailureFields(input.errorCode(), input.errorMessage());
+            failureMessage = storeProviderError(e.get("online_model") == null ? null : input.providerError());
         } else {
             throw error(422,"INVALID_REQUEST","输出状态仅支持 SUCCEEDED 或 FAILED");
         }
@@ -619,7 +641,7 @@ FROM ai_item_output WHERE execution_id=? AND sample_id=?
                     && Objects.equals(input.result(), current.get("result") == null ? null : read((String) current.get("result")))
                     && Objects.equals(input.confidence(), currentConfidence)
                     && Objects.equals(input.errorCode(), current.get("error_code"))
-                    && Objects.equals(safeErrorMessage(input.errorMessage()), current.get("error_message"));
+                    && Objects.equals(failureMessage, current.get("error_message"));
             if (same) return json.valueToTree(Map.of("sampleId", sampleId, "outputStatus", input.status()));
             throw error(409,"OUTPUT_CONFLICT","该样本已有不同的终结结果，不能覆盖");
         }
@@ -642,7 +664,7 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
 UPDATE ai_item_output SET status='FAILED', error_code=?, error_message=?, generation=?,
   attempt_count=attempt_count+1, result=NULL, confidence=NULL
 WHERE execution_id=? AND sample_id=? AND status='PENDING'
-""", input.errorCode(), safeErrorMessage(input.errorMessage()), generation, id, sampleId);
+""", input.errorCode(), failureMessage, generation, id, sampleId);
             int updated = db.update(
                             "UPDATE ai_execution SET failed_count=failed_count+1,"
                                 + " pending_count=pending_count-1, revision=revision+1 WHERE id=?"
@@ -686,7 +708,7 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         checkLease(agent, e, generation);
         db.update(
                 "UPDATE ai_item_output SET status='FAILED', error_code=?, error_message=? WHERE"
-                        + " execution_id=? AND status='PENDING'", errorCode, safeErrorMessage(errorMessage), id);
+                        + " execution_id=? AND status='PENDING'", errorCode, GENERIC_AI_ERROR, id);
         String status = computedStatus(id);
         finalizeSnapshot(id, status);
         JsonNode response = execView(id);
@@ -722,8 +744,43 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             throw error(422,"INVALID_REQUEST","错误信息不能超过2000个字符");
     }
 
-    private String safeErrorMessage(String ignoredMessage) {
-        return "AI 处理失败，请根据错误码排查或联系管理员。";
+    private String storeProviderError(ProviderError provider) {
+        ProviderError safe = safeProviderError(provider);
+        return safe == null ? GENERIC_AI_ERROR : write(safe);
+    }
+
+    private ProviderError readProviderError(Object stored) {
+        if (!(stored instanceof String text) || text.length() > 256 || !text.startsWith("{")) return null;
+        try {
+            return safeProviderError(json.readValue(text, ProviderError.class));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            return null;
+        }
+    }
+
+    private static ProviderError safeProviderError(ProviderError provider) {
+        if (provider == null || provider.httpStatus() == null
+                || provider.httpStatus() < 300 || provider.httpStatus() > 599) return null;
+        return new ProviderError(provider.httpStatus(),
+                safeProviderToken(provider.code(), "[A-Za-z][A-Za-z0-9_.:-]{0,63}"),
+                safeProviderToken(provider.requestId(), "[A-Za-z0-9][A-Za-z0-9_-]{7,95}"));
+    }
+
+    private static String safeProviderToken(String value, String pattern) {
+        if (value == null || !value.matches(pattern)) return null;
+        String lowercase = value.toLowerCase(Locale.ROOT);
+        return lowercase.startsWith("sk-") || lowercase.startsWith("bearer") ? null : value;
+    }
+
+    private static String describeProviderError(ProviderError error) {
+        String message = switch (Objects.toString(error.code(), "")) {
+            case "Arrearage", "AccountArrearage" -> "在线模型服务欠费，请检查账户余额。";
+            case "InvalidApiKey", "IncorrectApiKey" -> "在线模型服务拒绝了 API Key，请检查凭据。";
+            case "InvalidParameter" -> "在线模型服务拒绝了请求参数。";
+            default -> "在线模型服务返回错误。";
+        };
+        return message + " HTTP " + error.httpStatus() + (error.code() == null ? "" : " · " + error.code())
+                + (error.requestId() == null ? "" : " · 请求编号 " + error.requestId());
     }
 
     private List<Map<String,Object>> selectionSamples(UUID project, UUID spec, List<SelectionSample> input) {
@@ -816,7 +873,8 @@ WHERE r.status='OPEN' AND c.project_id=?
                 snap, id, e.get("model_version"), inputHash, success, failed);
         for (var r : rows) {
             UUID resultId = "SUCCEEDED".equals(r.get("outcome")) ? UUID.randomUUID() : null;
-            String errorMessage = "FAILED".equals(r.get("outcome")) ? safeErrorMessage((String) r.get("error_message")) : null;
+            String errorMessage = "FAILED".equals(r.get("outcome"))
+                    ? storeProviderError(readProviderError(r.get("error_message"))) : null;
             db.update(
                     "INSERT INTO"
                         + " ai_result_snapshot_item(snapshot_id,execution_id,sample_id,outcome,result,confidence,error_code,result_id,error_message)"
@@ -934,7 +992,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         if (e.get("online_model") != null) {
             JsonNode connection = read(e.get("online_model").toString());
             out.put("connectionId", connection.path("connectionId").asText());
-            out.put("agentDisplayName", connection.path("displayName").asText());
+            out.put("agentDisplayName", connection.path("model").asText());
             if ("openai-chat".equals(connection.path("protocol").asText()))
                 out.put("confidenceDescription", "整条样本的模型自评分数，未经准确率校准。");
         }
@@ -1178,7 +1236,9 @@ WHERE r.status='OPEN' AND c.project_id=?
         public SelectionSample(UUID sampleId, UUID referenceResultId) {
             this(sampleId, referenceResultId, null);
         }}
-    public record OutputInput(String status, JsonNode result, Double confidence, String errorCode, String errorMessage) {}
+    public record ProviderError(Integer httpStatus, String code, String requestId) {}
+    public record OutputInput(String status, JsonNode result, Double confidence, String errorCode, String errorMessage,
+                              ProviderError providerError) {}
     public record RegisterInput(@NotNull String taskType, @NotNull String displayName, @NotNull String modelVersion,
             JsonNode capabilities, JsonNode supportedLabels, boolean supportsReference, String confidenceDescription, @NotNull String workerKey) {}
     public record ConfidenceInput(@NotNull UUID snapshotId, @NotNull Double lowerThreshold, @NotNull Double upperThreshold) {}
