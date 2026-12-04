@@ -1,12 +1,12 @@
-# LS 源码标注服务发布与恢复
+# 标注服务发布与恢复
 
 功能分支 `feat/backend_LS` 和目标为 `backend` 的 PR 先运行 build；仅 `backend` 分支的 push／手动触发运行依赖 build 的 deploy。前端对应 `feat/frontend_LS`／`frontend`。合并后的自动部署保留，功能分支不会执行 SSH。
 
 ## 发布包
 
-构建使用 Java 17、Python 3.11。`ls-source-adapter/requirements.lock` 固定 Linux x86_64 的直接／间接依赖版本和 wheel SHA-256，包含记录插件的 openpyxl、et-xmlfile、pyarrow。修改依赖时同时更新 requirements.txt、lock 和验证记录；不在服务器从包索引临时解析依赖。
+构建使用 Java 17、Python 3.11。`record-data-adapter/requirements.lock` 固定 Linux x86_64 的直接／间接依赖版本和 wheel SHA-256，包含记录插件的 openpyxl、et-xmlfile、pyarrow。修改依赖时同时更新 `record-data-adapter/requirements.txt`、锁文件和验证记录；不在服务器从包索引临时解析依赖。
 
-CI 下载锁定 wheels，在独立环境执行源码运行检查，运行 Maven verify，再生成 `target/labeling-release.tar.gz`。包内包含 JAR、Python 源码、原版模板资源、wheelhouse、哈希锁、运行检查和清单。清单绑定本次 Git 提交及逐文件摘要。再次解包、离线安装并验证后才上传；原始 ZIP、图片、数据库和已有结果不在发布包内。
+CI 下载锁定 wheels，在独立环境执行平台原生记录适配器运行检查，运行 Maven verify，再生成 `target/labeling-release.tar.gz`。包内包含 JAR、模型 Worker、平台记录适配器源码、wheelhouse、哈希锁、运行检查和清单。清单绑定本次 Git 提交及逐文件摘要。再次解包、离线安装并验证后才上传；原始 ZIP、图片、数据库和已有结果不在发布包内。
 
 上传与远端部署在 Actions 中分为两个步骤。上传前检查 SSH 和磁盘空间，记录包大小；发布包每次限时 300 秒、校验工具每次 60 秒，失败最多尝试两次，保留详细 SCP 日志。SSH 使用 20 秒连接超时与 15 秒保活，连续三次无回应断开。远端依次记录锁等待、解包、离线依赖、运行检查、备份、切换、重启和就绪检查。整个 deploy 作业仍限时 25 分钟；单看 SSH 算法警告不能判断失败原因，应结合步骤与最后阶段日志定位。
 
@@ -24,7 +24,7 @@ CI 下载锁定 wheels，在独立环境执行源码运行检查，运行 Maven 
 2. 在 releases 下新建独立目录及 venv，仅使用包内 wheels 离线安装；运行模板、配置、结果校验、示例和真实 JSON 导出检查。失败时旧服务继续运行。
 3. 保存原 JAR 和本脚本管理的 systemd 配置。从运行服务环境读取数据库连接，先停止标注服务，再备份 labeling schema。备份及其父目录仅管理员可读。
 4. 原子切换 current、JAR 入口与 Python 配置，再启动服务。保留原存储目录、统一身份配置、数据库及其他服务配置。
-5. `/api/labeling/v1/health/ready` 必须同时通过数据库查询及实际 LS 配置解析才算部署成功；原 `/health` 仍只表示 HTTP 可响应。
+5. `/api/labeling/v1/health/ready` 必须同时通过数据库查询及平台原生插件、记录数据适配器运行检查才算部署成功；原 `/health` 仍只表示 HTTP 可响应。
 6. 失败时恢复原 JAR、current 和本脚本管理的配置，重启旧服务。保留新版本和备份供排查，不递归清理目录，也不自动降级数据库。
 
 数据库恢复须先确认停写，并由管理员选择该次 backups 目录中的 labeling.dump；在独立恢复库演练后才决定恢复生产 labeling schema。恢复前备份故障时状态。以下 2026-11-15 历史验证只覆盖当时的 V14 到 V20 升级；当前源码已追加至 V36，不能沿用旧验证结论代替当前发布验证。本地升级测试已更新为 V14 → V36 并通过，验证保留历史结果及迁移幂等性；目标环境的迁移核对、发布包验证及恢复演练仍需按发布流程执行。
@@ -51,4 +51,4 @@ CI 下载锁定 wheels，在独立环境执行源码运行检查，运行 Maven 
 证据在工作区 `.tools/identity-display-qa/`，不随代码提交或部署。
 
 
-图片格式补齐使用 Maven 固定的 TwelveMonkeys 3.15.0 WebP/TIFF 纯 Java 解码器，随 JAR 一起发布；VOC/掩码 PNG 复用已锁定的 Pillow、NumPy 等 Python 依赖，本次未修改 requirements.lock。发布包必须包含 `platform_image_exports.py`。V36 扩展 `sample` MIME 约束，不重写历史数据；目标环境仍需按本文件核验、备份和迁移。本地测试通过不代表已部署。
+图片格式补齐使用 Maven 固定的 TwelveMonkeys 3.15.0 WebP/TIFF 纯 Java 解码器，随 JAR 一起发布。记录适配器的 Python 依赖仅用于 CSV/XLSX/Parquet、JSON/JSONL/XML/YAML 的读取、校验和转换，不提供旧 Label Studio 成果转换。图片结果导出由当前注册的图片插件提供；未注册的区域/掩码导出格式不属于当前可用能力。V36 扩展 `sample` MIME 约束，不重写历史数据；目标环境仍需按本文件核验、备份和迁移。本地源码状态不代表已部署。

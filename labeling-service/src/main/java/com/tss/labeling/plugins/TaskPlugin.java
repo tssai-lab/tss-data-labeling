@@ -8,6 +8,8 @@ import java.util.*;
 /** 可信插件接口。实现随服务发布，项目权限、事务和任务生命周期仍由平台管理。 */
 public interface TaskPlugin {
     Descriptor descriptor();
+    default String categoryId() { return null; }
+    default String categoryVersion() { return null; }
     ArchiveParser.ParsedArchive parseArchive(UUID batch, UUID project) throws IOException;
     default void validateImport(UUID project, ArchiveParser.ParsedArchive archive) {}
     default void persistInputs(UUID project, UUID batch, ArchiveParser.ParsedArchive archive) {}

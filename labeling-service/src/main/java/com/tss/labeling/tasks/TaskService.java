@@ -362,7 +362,7 @@ SELECT a.id AS "assignmentId", a.package_id AS "packageId", a.round_id AS "round
   s.slot_no AS "slotNo", plan.spec_version_id AS "specVersionId", plan.project_id AS "projectId", p.name AS "projectName"
 FROM assignment a JOIN package_slot s ON s.id=a.slot_id JOIN task_package t ON t.id=a.package_id
 JOIN package_plan plan ON plan.id=t.plan_id JOIN project p ON p.id=plan.project_id
-WHERE a.actor_id=?
+WHERE a.actor_id=? AND p.deleted_at IS NULL
 """ + cursorClause + " ORDER BY a.claimed_at DESC, a.id DESC LIMIT ?",
                 arguments.toArray());
         return timePage(rows, limit, "assignmentId", "claimedAt");
@@ -384,6 +384,14 @@ LEFT JOIN annotation_draft d ON d.assignment_id=? AND d.sample_id=s.id
 WHERE i.package_id=? AND s.id>?
 ORDER BY s.id LIMIT ?
 """,a.get("round_id"),assignment,a.get("package_id"),cursor(cursor),limit+1);
+        Map<String,Object> spec = one(
+                        """
+SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, s.editor_config::text AS "editorConfig"
+FROM spec_version s WHERE s.id=?
+""",a.get("spec_version_id"));
+        spec.put("labels",read((String)spec.get("labels")));
+        spec.put("editorConfig",read((String)spec.get("editorConfig")));
+        var binding = plugins.resolve((String)spec.get("taskType"),(String)spec.get("templateId"),(String)spec.get("templateVersion")).descriptor();
         for(var row:rows) {
             if(row.get("result")!=null)row.put("result",read((String)row.get("result")));
             boolean structured = "application/json".equals(row.get("mediaType"));
@@ -400,7 +408,7 @@ ORDER BY s.id LIMIT ?
                                     + row.get("sampleId")
                                     + "/data"
                             : null);
-            row.put("inputFormat", structured ? "energy-station-day-input-v1" : "image");
+            row.put("inputFormat", structured ? binding.inputFormat() : "image");
             Object candidate = row.remove("referenceCandidateId");
             if (candidate != null) {
                 row.put(
@@ -427,14 +435,6 @@ ORDER BY s.id LIMIT ?
             }
         }
         var response=(com.fasterxml.jackson.databind.node.ObjectNode)page(rows,limit,"sampleId");
-        Map<String,Object> spec = one(
-                        """
-SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, s.editor_config::text AS "editorConfig"
-FROM spec_version s WHERE s.id=?
-""",a.get("spec_version_id"));
-        spec.put("labels",read((String)spec.get("labels")));
-        spec.put("editorConfig",read((String)spec.get("editorConfig")));
-        var binding = plugins.resolve((String)spec.get("taskType"),(String)spec.get("templateId"),(String)spec.get("templateVersion")).descriptor();
         spec.put("editorKey",binding.editorKey()); spec.put("inputFormat",binding.inputFormat());
         response.set("specification",json.valueToTree(spec));
         response.put("assignmentId", assignment.toString());

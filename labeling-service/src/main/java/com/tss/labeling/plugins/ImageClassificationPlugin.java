@@ -2,7 +2,6 @@ package com.tss.labeling.plugins;
 
 import static com.tss.labeling.common.WorkflowStore.error;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.imports.ArchiveParser;
 import org.springframework.stereotype.Component;
 import java.io.IOException;
@@ -11,19 +10,16 @@ import java.util.*;
 
 @Component
 public class ImageClassificationPlugin implements TaskPlugin {
-    private final ArchiveParser parser;
-    private final WorkflowStore s;
-    public ImageClassificationPlugin(ArchiveParser parser, WorkflowStore s) { this.parser = parser; this.s = s; }
-    public Descriptor descriptor() { return BuiltInPlugins.descriptor("IMAGE_CLASSIFICATION", "图片单标签分类"); }
-    public ArchiveParser.ParsedArchive parseArchive(UUID batch, UUID project) throws IOException { return parser.parse(batch, descriptor().taskType()); }
+    private final TaskCategoryPlugin image;
+    public ImageClassificationPlugin(TaskCategoryRegistry categories) { this.image = categories.resolve("image", "1.0.0"); }
+    public Descriptor descriptor() { return BuiltInPlugins.descriptor("IMAGE_CLASSIFICATION", "整图单标签分类"); }
+    public String categoryId() { return "image"; }
+    public String categoryVersion() { return "1.0.0"; }
+    public ArchiveParser.ParsedArchive parseArchive(UUID batch, UUID project) throws IOException {
+        return image.parseArchive(batch, descriptor().taskType());
+    }
     public JsonNode readInput(UUID project, UUID sample, String path) {
-        var row = s.one("SELECT metadata::text AS metadata,media_type FROM sample WHERE id=? AND project_id=?", sample, project);
-        int query=path.indexOf('?');
-        String base=query < 0 ? path : path.substring(0,query);
-        String file=(base.startsWith("/internal/labeling/v1/") ? "" : "/api/labeling/v1")+base+"/file"+(query < 0 ? "" : path.substring(query));
-        return s.json.createObjectNode().put("sampleId",sample.toString()).put("inputFormat","image")
-                .put("schemaId", descriptor().inputSchemaId()).put("url",file)
-                .put("mediaType",(String)row.get("media_type")).set("metadata",s.read((String)row.get("metadata")));
+        return image.readInput(project, sample, path);
     }
     public void validateResult(UUID spec, UUID sample, Set<String> labels, JsonNode result, boolean done) {
         if (result == null || !result.isObject() || result.size() > 1 || (!result.isEmpty() && !result.has("labelId")))

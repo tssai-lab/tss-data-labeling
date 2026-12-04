@@ -22,10 +22,8 @@ public class BuiltInPlugins {
                 (String)binding.get("inputSchemaId"), (String)binding.get("resultSchemaId"), (String)binding.get("editorKey"),
                 true, true, new TaskPlugin.Capabilities(true, true, true, true, true));
     }
-    @Bean TaskPlugin computerVisionPlugin(ArchiveParser parser, WorkflowStore store, ImportStorage storage, NativeResultValidator validator) {
-        return new NativeTaskPlugin(descriptor("COMPUTER_VISION", "图像标注"), parser, store, storage, validator);
-    }
-    @Bean TaskPlugin timeSeriesPlugin(ArchiveParser parser, WorkflowStore store, ImportStorage storage, NativeResultValidator validator) {
-        return new NativeTaskPlugin(descriptor("TIME_SERIES", "时序标注"), parser, store, storage, validator);
+    @Bean TaskPlugin timeSeriesWindowPlugin(TaskCategoryRegistry categories, WorkflowStore store,
+            NativeResultValidator validator, TimeSeriesWindowImport energyImport, ImportStorage storage) {
+        return new TimeSeriesWindowPlugin(categories, store, validator, energyImport, storage);
     }
 }

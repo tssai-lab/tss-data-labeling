@@ -503,6 +503,8 @@ WHERE id=?
         Map<String,Object> agent = agent(workerKey);
         Map<String,Object> e = one("SELECT * FROM ai_execution WHERE id=? FOR SHARE", id);
         checkLease(agent, e, generation);
+        Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=?", e.get("spec_version_id"));
+        String inputFormat = plugins.frozen(spec).descriptor().inputFormat();
         if (limit < 1 || limit > 100) throw error(400,"INVALID_REQUEST","分页大小应为1至100");
         UUID after = cursor(cursor);
         var rows = db.queryForList(
@@ -530,7 +532,7 @@ WHERE ri.round_id=? AND ri.sample_id>? ORDER BY ri.sample_id LIMIT ?
                                     + row.get("sampleId")
                                     + "/data"
                             : null);
-            row.put("inputFormat", structured ? "energy-station-day-input-v1" : "image");
+            row.put("inputFormat", inputFormat);
             Object candidate = row.remove("referenceCandidateId");
             if (candidate != null) {
                 row.put(

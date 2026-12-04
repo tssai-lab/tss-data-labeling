@@ -50,7 +50,7 @@ public class ProjectService {
             String idempotencyKey
     ) {
         String taskType = normalizeTaskType(request.taskType());
-        var plugin = plugins.forCreation(taskType, request.templateId(), request.templateVersion());
+        var plugin = plugins.forNewProject(taskType, request.templateId(), request.templateVersion());
         UUID projectId = UUID.randomUUID();
         String requestHash = hash(toJson(objectMapper.valueToTree(request)));
         boolean created = beginIdempotency(

@@ -30,30 +30,33 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: 准备可离线安装的源码运行环境
+      - name: 准备可离线安装的记录数据运行环境
         run: |
-          python -m pip download --only-binary=:all: --require-hashes --dest labeling-service/target/ls-wheels -r labeling-service/ls-source-adapter/requirements.lock
-          python -m venv labeling-service/target/ls-build-env
-          labeling-service/target/ls-build-env/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/ls-wheels -r labeling-service/ls-source-adapter/requirements.lock
-          labeling-service/target/ls-build-env/bin/python labeling-service/scripts/runtime_check.py --adapter-root labeling-service/ls-source-adapter
+          python -m py_compile labeling-service/model-inference/worker.py labeling-service/model-inference/prelabel.py labeling-service/model-inference/online_model.py labeling-service/model-inference/energy_evidence.py
+          python -m pip download --only-binary=:all: --require-hashes --dest labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock
+          python -m venv labeling-service/target/record-build-env
+          labeling-service/target/record-build-env/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock
+          labeling-service/target/record-build-env/bin/python labeling-service/scripts/runtime_check.py --record-adapter-root labeling-service/record-data-adapter
       - name: 构建标注服务
         run: |
           mvn -B -ntp -f labeling-service/pom.xml \
-            "-Dls.test.python=$PWD/labeling-service/target/ls-build-env/bin/python" \
-            "-Dlabeling.ls-source.python=$PWD/labeling-service/target/ls-build-env/bin/python" \
-            "-Dlabeling.ls-source.adapter-root=$PWD/labeling-service/ls-source-adapter" \
+            "-Drecord.test.python=$PWD/labeling-service/target/record-build-env/bin/python" \
+            "-Dlabeling.record-data.python=$PWD/labeling-service/target/record-build-env/bin/python" \
+            "-Dlabeling.record-data.adapter-root=$PWD/labeling-service/record-data-adapter" \
             verify
       - name: 发布边界测试
         run: |
-          labeling-service/target/ls-build-env/bin/python -m unittest discover -s labeling-service/scripts -p 'test_*.py'
+          labeling-service/target/record-build-env/bin/python -m unittest discover -s labeling-service/scripts -p 'test_deploy_upload.py'
+          labeling-service/target/record-build-env/bin/python -m unittest discover -s labeling-service/scripts -p 'test_record_codec.py'
+          labeling-service/target/record-build-env/bin/python -m unittest discover -s labeling-service/scripts -p 'test_release_bundle.py'
           bash -n labeling-service/deploy-release.sh labeling-service/scripts/install-private-python.sh
       - name: 打包并核对完整发布内容
         run: |
-          python labeling-service/scripts/release_bundle.py build --jar labeling-service/target/tss-labeling-service-0.1.0-SNAPSHOT.jar --wheelhouse labeling-service/target/ls-wheels --revision "$GITHUB_SHA" --output labeling-service/target/labeling-release.tar.gz
+          python labeling-service/scripts/release_bundle.py build --jar labeling-service/target/tss-labeling-service-0.1.0-SNAPSHOT.jar --wheelhouse labeling-service/target/record-wheels --revision "$GITHUB_SHA" --output labeling-service/target/labeling-release.tar.gz
           python labeling-service/scripts/release_bundle.py verify labeling-service/target/labeling-release.tar.gz --revision "$GITHUB_SHA" --destination labeling-service/target/release-check > /dev/null
           python -m venv labeling-service/target/release-check/venv
           labeling-service/target/release-check/venv/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/release-check/wheels -r labeling-service/target/release-check/requirements.lock
-          labeling-service/target/release-check/venv/bin/python labeling-service/target/release-check/release/runtime_check.py --adapter-root labeling-service/target/release-check/ls-source-adapter
+          labeling-service/target/release-check/venv/bin/python labeling-service/target/release-check/release/runtime_check.py --record-adapter-root labeling-service/target/release-check/record-data-adapter
       - uses: actions/upload-artifact@v4
         with:
           name: labeling-backend-release

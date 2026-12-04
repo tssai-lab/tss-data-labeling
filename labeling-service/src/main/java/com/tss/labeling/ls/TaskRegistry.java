@@ -13,7 +13,7 @@ import static com.tss.labeling.tasks.TaskService.error;
 @Service
 public class TaskRegistry {
     public static final String FORMAT = "label-studio-v1";
-    private static final Set<String> TYPES = Set.of("IMAGE_CLASSIFICATION", "COMPUTER_VISION", "TIME_SERIES", "TIMESERIES_ANNOTATION");
+    private static final Set<String> TYPES = Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL", "TIME_SERIES", "TIMESERIES_ANNOTATION");
     private final LsSourceAdapter source;
     private final ObjectMapper json;
     private final TemplateCatalog templates;
@@ -26,8 +26,7 @@ public class TaskRegistry {
     }
 
     public List<Map<String,Object>> list() {
-        return List.of(Map.of("taskType","COMPUTER_VISION","name","图像标注","version",PLUGIN_VERSION,"resultFormat",FORMAT,"aiAvailable",false),
-                Map.of("taskType","TIME_SERIES","name","时序标注","version",PLUGIN_VERSION,"resultFormat",FORMAT,"aiAvailable",false),
+        return List.of(Map.of("taskType","TIME_SERIES","name","时序标注","version",PLUGIN_VERSION,"resultFormat",FORMAT,"aiAvailable",false),
                 Map.of("taskType","STRUCTURED","name","结构化数据标注","version","1.0.0","resultFormat","structured-records-result-v1","aiAvailable",false),
                 Map.of("taskType","SEMI_STRUCTURED","name","半结构化数据标注","version","1.0.0","resultFormat","semi-structured-documents-result-v1","aiAvailable",false));
     }
@@ -35,7 +34,7 @@ public class TaskRegistry {
     public JsonNode freeze(String type, String schema, JsonNode config) {
         requireType(type);
         if (!FORMAT.equals(schema)) {
-            if (!Set.of("IMAGE_CLASSIFICATION", "TIMESERIES_ANNOTATION").contains(type)) throw error(422,"UNSUPPORTED_FORMAT","请使用原生 LS 规范版本");
+            if (!Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL", "TIMESERIES_ANNOTATION").contains(type)) throw error(422,"UNSUPPORTED_FORMAT","请使用原生 LS 规范版本");
             return config;
         }
         String xml=config.path("labelConfig").asText();
@@ -85,6 +84,9 @@ public class TaskRegistry {
     private void checkCategory(String type,JsonNode parsed) {
         if (parsed.isEmpty()) throw error(422,"INVALID_CONFIG","请至少配置一个标注控件");
         for(JsonNode control:parsed)if(!CONTROLS.contains(control.path("type").asText()))throw error(422,"CONTROL_NOT_ENABLED","此控件尚未开放："+control.path("type").asText());
+        if (!isTimeSeries(type)) for (JsonNode control : parsed)
+            if (!"Choices".equals(control.path("type").asText()))
+                throw error(422,"CONTROL_NOT_ENABLED","图像标注目前只开放整图分类");
         for (JsonNode control:parsed) for(JsonNode input:control.path("inputs")) {
             String object=input.path("type").asText();
             if (isTimeSeries(type) && !Set.of("TimeSeries","TimeSeriesChannel","Text","Header").contains(object))

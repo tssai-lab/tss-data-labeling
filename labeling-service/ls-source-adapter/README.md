@@ -2,13 +2,15 @@
 
 这是仓库内可修改的 Python 源码，由现有 Java 标注服务调用。不启动 Django 或完整 LS 服务，也不在后端运行编辑器。
 
+本模块不是图像或时序标注工作台。图像单标签/多标签及时序窗口使用平台自有前端编辑器，并通过平台任务与样本授权接口读写；本适配器只服务于原生 XML 配置检查、示例/格式处理及兼容导出等调用路径。业务模板不会动态生成前端控件。
+
 ## 当前已实现
 
 - 使用 LS 的 `parse_config` 解析 XML，保留控件名称、对象绑定和标签。
 - 复用 LS 后端配置 schema 校验与示例生成；配置页通过平台 HTTP 接口获取模板、字段建议、校验和预览，不依赖完整 LS 服务。
 - 使用 LS 的 `Converter` 按配置判断导出格式。
 - 开放 JSON、JSON_MIN、CSV、TSV；适用的检测配置还开放 COCO、YOLO。
-- 输入是原生 `task.data`、`annotations[].result`，可包含多通道时序、CSV 资源引用、分类和区间结果，不依赖能耗输入结构。
+- 输入/输出按原生 `task.data`、`annotations[].result` 处理，可包含多通道时序、CSV 资源引用、分类和区间结果。这些是适配器支持的数据结构，不代表当前时序窗口编辑器使用 Label Studio 控件，也不依赖旧站点日能耗输入结构。
 - 图片等资源仅从 Java 业务层提供的清单读取；不连接 LS 服务、不访问远程资源。
 - Java 调用有并发上限、超时终止、私有任务目录和完成后清理；ZIP 输出写入调用方的输出流。
 
@@ -59,6 +61,6 @@ COCO 的 `file_name` 保留可追踪的输入资源引用，YOLO 文件名使用
 
 配置页 HTTP 接口包括 `/label-configs/templates`、`data-summary`、`validate`、`sample-task`、`preview-image`，均要求登录和启用状态。实际样本预览额外检查项目所有权与样本所属项目；不匹配的字段或资源明确失败。示例生成不能冒充真实任务。
 
-基础时序人工闭环已通过本地真实页面验证。完整真实数据容量、更多模板、多轮与 AI 验收尚未完成，详细记录见后端 docs/labeling-v1.1/19-native-workflow-progress.md 和前端 docs/ls-config-http.md。
+历史联调记录中包含时序人工闭环验证；该记录不等于当前时序窗口插件已完成全量验收。真实业务数据容量、完整多轮、浏览器兼容和 AI 验收状态以 [当前状态文档](../../docs/labeling-v1.1/09-status.md) 为准。
 
 源码版本和逐项修改见 [SOURCE.md](SOURCE.md)。
