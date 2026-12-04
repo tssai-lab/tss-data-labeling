@@ -161,6 +161,11 @@ export default function SubmissionReview({
   const spec = specs.find(
     (item) => item.specVersionId === submission?.specVersionId,
   );
+  const hasNativeDataEditor = [
+    'time-series-window-editor',
+    'structured-entity-extraction-editor',
+    'semi-structured-relation-annotation-editor',
+  ].includes(spec?.editorKey || '');
   function decide(
     decision: 'ACCEPT' | 'MODIFY' | 'REJECT' | 'CORRECTION',
     whole = false,
@@ -318,7 +323,7 @@ export default function SubmissionReview({
           {sample && (
             <>
               <p>当前样本：{sample}</p>
-              {spec?.taskType === 'TIMESERIES_ANNOTATION' ? (
+              {spec && hasNativeDataEditor ? (
                 <>
                   <StructuredPreview
                     projectId={projectId}
@@ -336,7 +341,7 @@ export default function SubmissionReview({
                   />
                   <Alert
                     type="info"
-                    message="能耗答案修订请在结果与审核中选择具体结果，填写原因并保存修订，再确认采用。"
+                    message="原生插件结果请在结果与审核中查看；需要修改时，在结果列表中打开修订操作并保存修订，再确认采用。"
                   />
                 </>
               ) : (
@@ -375,8 +380,7 @@ export default function SubmissionReview({
                       disabled={
                         action.busy ||
                         loading ||
-                        (decision === 'MODIFY' &&
-                          spec?.taskType === 'TIMESERIES_ANNOTATION')
+                        (decision === 'MODIFY' && hasNativeDataEditor)
                       }
                       onClick={() => decide(decision)}
                     >

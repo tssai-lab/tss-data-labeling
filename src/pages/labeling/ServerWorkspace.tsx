@@ -99,6 +99,8 @@ const statusName: Record<string, string> = {
 const taskName: Record<string, string> = {
   TIME_SERIES: '时序标注',
   TIMESERIES_ANNOTATION: '时序标注',
+  STRUCTURED: '结构化标注',
+  SEMI_STRUCTURED: '半结构化标注',
   IMAGE_CLASSIFICATION: '图像标注',
   IMAGE_MULTILABEL: '图像标注',
 };
@@ -148,7 +150,6 @@ export default function ServerWorkspace() {
     [method, setMethod] = useState(''),
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
-    [suggestion, setSuggestion] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
   const [publishSelection, setPublishSelection] = useState<string[]>([]);
   const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>(
@@ -181,7 +182,6 @@ export default function ServerWorkspace() {
     setGroupExecutions([]);
     setPublishMode('HUMAN');
     setSpecId('');
-    setSuggestion('');
     setRework(undefined);
     setPublishSelection([]);
   }, [projectId]);
@@ -805,7 +805,7 @@ export default function ServerWorkspace() {
                     }}
                     options={[...new Set(taskTypes.map((plugin) => plugin.categoryTemplateId))].map((category) => ({
                       value: category,
-                      label: `${({ image: '图像标注', 'time-series': '时序标注' } as Record<string, string>)[category] || category}${taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled) ? '' : '（暂不可用）'}`,
+                      label: `${({ image: '图像标注', 'time-series': '时序标注', structured: '结构化标注', 'semi-structured': '半结构化标注' } as Record<string, string>)[category] || category}${taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled) ? '' : '（暂不可用）'}`,
                       disabled: !taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled),
                     }))}
                   />
@@ -928,19 +928,13 @@ export default function ServerWorkspace() {
                 refresh={refresh}
                 run={run}
                 busy={busy}
-                suggest={(xml) => {
-                  setSuggestion(xml);
-                  sessionStorage.setItem(
-                    `native-config-draft:${current.projectId}`,
-                    xml,
-                  );
-                  navigate(`/labeling/projects/${projectId}?panel=settings`);
-                }}
+                onMappingComplete={() =>
+                  navigate(`/labeling/projects/${projectId}?panel=settings`)
+                }
               />
             )}
             {tab === 'settings' && (
               <NativeSpecSettings
-                resources={resources}
                 project={current}
                 samples={samples}
                 version={version}
@@ -948,11 +942,8 @@ export default function ServerWorkspace() {
                 onVersionChange={(id) => {
                   if (guard.current()) setSpecId(id);
                 }}
-                suggestion={suggestion}
-                run={run}
                 refresh={(id) => {
                   setSpecId(id || '');
-                  setSuggestion('');
                   refresh();
                   void message.success('已保存为新规范版本');
                 }}

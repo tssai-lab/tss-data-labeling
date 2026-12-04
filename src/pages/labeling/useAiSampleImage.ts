@@ -5,8 +5,7 @@ import {
   labelingJson,
   sampleBlob,
 } from '@/services/labeling';
-import type { NativeSample } from '@/services/nativeLabeling';
-import type { NativeContext } from './NativeEditor';
+import type { NativeContext, NativeSample } from '@/services/nativeLabeling';
 
 export const aiSampleName = (sample: NativeSample) =>
   sample.metadata.displayName || sample.sourcePath;

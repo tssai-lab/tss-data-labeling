@@ -47,6 +47,8 @@ type RawInputPreview = {
   sourcePath: string;
   displayName?: string;
   rawData?: unknown;
+  record?: unknown;
+  series?: unknown;
   source?: { sourceTaskId?: string };
 };
 
@@ -91,16 +93,17 @@ function RawSamplePreview({
         objectUrls.forEach(URL.revokeObjectURL);
       };
     }
-    const usesLegacyEnergyInput = taskType === 'TIMESERIES_ANNOTATION';
-    const inputPath = usesLegacyEnergyInput
+    const usesPluginInput = ['TIME_SERIES', 'TIMESERIES_ANNOTATION', 'STRUCTURED', 'SEMI_STRUCTURED'].includes(taskType);
+    const inputPath = usesPluginInput
       ? `/projects/${projectId}/samples/${sampleId}/data`
       : `/projects/${projectId}/samples/${sampleId}/native-input`;
     void labelingJson<RawInputPreview>(inputPath, { signal: controller.signal })
       .then(async (data) => {
-        if (usesLegacyEnergyInput) {
+        if (usesPluginInput) {
           setPreview({
-            sourcePath: data.source?.sourceTaskId || sampleId,
-            rawData: data,
+            ...data,
+            sourcePath: data.sourcePath || data.source?.sourceTaskId || sampleId,
+            rawData: data.record ?? data.series ?? data.task?.data ?? data,
           });
           return;
         }
@@ -191,7 +194,7 @@ export default function NativeDataPreparation({
   samples,
   resources,
   refresh,
-  suggest,
+  onMappingComplete,
   run,
   busy,
   onGuard,
@@ -206,7 +209,7 @@ export default function NativeDataPreparation({
   samples: NativeSample[];
   resources: InputResource[];
   refresh: () => void;
-  suggest: (xml: string) => void;
+  onMappingComplete: () => void;
   run: (action: () => Promise<void>) => Promise<void>;
   busy: boolean;
   onGuard?: (guard: () => boolean) => void;
@@ -739,27 +742,12 @@ export default function NativeDataPreparation({
                               disabled={locked || !parseConfirmed || busy}
                               onClick={() =>
                                 void run(async () => {
-                                  const xml = new DOMParser().parseFromString(
-                                    activeVersion?.editorConfig.labelConfig ||
-                                      '<View/>',
-                                    'application/xml',
-                                  );
-                                  const objects =
-                                    xml.querySelectorAll('TimeSeries');
-                                  if (objects.length > 1)
-                                    throw Error(
-                                      '当前规范包含多个数据对象，请使用任务 JSON 指定各字段。',
-                                    );
-                                  const field =
-                                    objects[0]
-                                      ?.getAttribute('value')
-                                      ?.replace(/^\$/, '') || 'csv';
                                   await post(
                                     `/projects/${project.projectId}/imports/${r.batchId}/tasks`,
                                     {
                                       tasks: [
                                         {
-                                          data: { [field]: r.sourcePath },
+                                          data: { csv: r.sourcePath },
                                           meta: { displayName: r.sourcePath },
                                         },
                                       ],
@@ -1208,9 +1196,7 @@ export default function NativeDataPreparation({
                       style={{ marginTop: 14 }}
                       onClick={() =>
                         void run(async () => {
-                          const result = await post<{
-                            suggestedConfig: string;
-                          }>(
+                          await post(
                             `/projects/${project.projectId}/input-resources/${current.resourceId}/task-mapping`,
                             {
                               mode: 'timeseries',
@@ -1231,8 +1217,8 @@ export default function NativeDataPreparation({
                           pending.current = false;
                           setResourceId('');
                           setImportOpen(false);
-                          suggest(result.suggestedConfig);
                           refresh();
+                          onMappingComplete();
                         })
                       }
                     >

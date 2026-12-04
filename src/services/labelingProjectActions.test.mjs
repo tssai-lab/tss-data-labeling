@@ -68,8 +68,16 @@ test('draft deletion sends the actual DELETE contract with revision and reason, 
     assert.throws(() =>
       api.deleteDraftProject({ ...draft, status }, 'reason', 'key'),
     );
-  assert.throws(() => api.deleteDraftProject(draft, '   ', 'key'));
-  assert.equal(writes.length, 1);
+  assert.equal(
+    (await api.deleteDraftProject(draft, '   ', 'key')).deleted,
+    true,
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[1])), [
+    'p/one',
+    'delete',
+    { baseRevision: 3, reason: '' },
+    'key',
+  ]);
   const failure = new Error('network');
   const failed = loadTypeScriptModule(entry, {
     './labeling': {},

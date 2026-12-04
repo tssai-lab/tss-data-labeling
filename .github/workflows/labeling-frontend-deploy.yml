@@ -9,7 +9,6 @@ on:
       - 'config/**'
       - 'types/**'
       - 'scripts/**'
-      - 'vendor/label-studio/**'
       - 'package.json'
       - 'package-lock.json'
       - '.npmrc'
@@ -43,9 +42,7 @@ jobs:
       - name: 安装依赖并构建统一前端
         run: |
           npm ci
-          npm run install:ls-editor
           npm run build
-          npm run check:ls-artifact -- dist
           test -s dist/index.html
           tar -C dist -czf labeling-frontend-dist.tar.gz .
 

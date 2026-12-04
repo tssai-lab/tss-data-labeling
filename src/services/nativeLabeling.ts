@@ -46,10 +46,16 @@ export type NativeSpec = SpecVersion & {
   taskType: string;
   schemaVersion: string;
   editorConfig: {
-    labelConfig: string;
-    templateId: string;
-    templateVersion: string;
+    labelConfig?: string;
+    templateId?: string;
+    templateVersion?: string;
     completion?: { allowEmpty?: boolean };
+    entityLabels?: { id: string; name: string }[];
+    validation?: {
+      schema?: Record<string, unknown>;
+      blockOnErrors?: boolean;
+      fieldMapping?: Record<string, string>;
+    };
     configSha256?: string;
     parsedConfig?: ParsedLabelConfig;
     pluginVersion?: string;
@@ -82,12 +88,21 @@ export type NativeSample = {
 export type InputResource = Omit<NativeSample, 'sampleId'> & {
   resourceId: string;
 };
+export type NativeContext = {
+  task: { id: string; data: Record<string, unknown> };
+  resources: { field: string; url: string; mediaType: string }[];
+  editorConfig?: { labelConfig?: string; completion?: { allowEmpty?: boolean } };
+  sourcePath: string;
+  displayName?: string;
+};
 export const categoryOf = (project: {
   taskType: string;
-}): 'Time Series Analysis' | 'Computer Vision' =>
-  ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(project.taskType)
-    ? 'Time Series Analysis'
-    : 'Computer Vision';
+}): 'Time Series Analysis' | 'Computer Vision' | 'Structured Data' | 'Semi-structured Data' => {
+  if (['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(project.taskType)) return 'Time Series Analysis';
+  if (project.taskType === 'STRUCTURED') return 'Structured Data';
+  if (project.taskType === 'SEMI_STRUCTURED') return 'Semi-structured Data';
+  return 'Computer Vision';
+};
 export async function collectPages<T>(
   path: string,
   signal?: AbortSignal,
@@ -108,7 +123,3 @@ export async function collectPages<T>(
   } while (cursor);
   return records;
 }
-export const nativeDefaults = {
-  TIME_SERIES:
-    '<View><TimeSeries name="series_view" value="$series" valueType="json" timeColumn="time"><Channel column="value"/></TimeSeries><Choices name="classification" toName="series_view" required="true"></Choices><TimeSeriesLabels name="events" toName="series_view"></TimeSeriesLabels></View>',
-};

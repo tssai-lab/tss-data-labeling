@@ -25,6 +25,7 @@ export type Project = {
   resourceCount?: number;
   activeImportCount?: number;
   datasetImported?: boolean;
+  hasDisabledLegacySpec?: boolean;
 };
 export type Batch = {
   batchId: string;

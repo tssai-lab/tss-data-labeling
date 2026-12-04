@@ -3,9 +3,9 @@ import test from 'node:test';
 import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
 
 test('business presets prefill editable specs without changing the selected image plugin', async () => {
-  for (const [taskType, presetId, expectedNames] of [
-    ['IMAGE_CLASSIFICATION', 'bearing-quality', ['合格', '不合格']],
-    ['IMAGE_MULTILABEL', 'component-defects', ['划痕', '裂纹', '污渍', '变形']],
+  for (const [taskType, presetId, expectedNames, presetIndex] of [
+    ['IMAGE_CLASSIFICATION', 'bearing-quality', ['合格', '不合格'], 0],
+    ['IMAGE_CLASSIFICATION', 'helmet-use', ['已佩戴', '未佩戴', '无法判断'], 1],
   ]) {
     const calls = [];
     const Input = Object.assign(() => {}, { TextArea: 'TextArea' });
@@ -13,7 +13,7 @@ test('business presets prefill editable specs without changing the selected imag
     const runtime = renderHooks(
       new URL('./LegacyProjectSettings.tsx', import.meta.url),
       {
-        project: { projectId: 'project', taskType, status: 'OPEN' },
+        project: { projectId: 'project', taskType, status: 'DRAFT' },
         samples: [], specVersions: [], onVersionChange() {},
         refresh() {}, onGuard() {},
       },
@@ -26,7 +26,7 @@ test('business presets prefill editable specs without changing the selected imag
       { window: { addEventListener() {}, removeEventListener() {} } },
     );
     runtime.render(); runtime.render();
-    const preset = runtime.nodes('Button').find((node) => node.props.children === '使用此模板');
+    const preset = runtime.nodes('Button').filter((node) => node.props.children.includes('使用此模板'))[presetIndex];
     assert.ok(preset);
     preset.props.onClick();
     runtime.render();

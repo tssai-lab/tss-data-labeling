@@ -19,10 +19,10 @@ test('legacy classification remains compatible; unknown versions and bindings ne
     { resultFormat: 'annotation-record-v1' },
   ])
     assert.throws(() => resolveTaskTemplate(binding));
-  const window = resolveTaskTemplate({ templateId: 'time-series-window', templateVersion: '1.0.0' });
+  const window = resolveTaskTemplate({ templateId: 'time-series-window', templateVersion: '2.0.0' });
   assert.equal(window.editorKey, 'time-series-window-editor');
-  assert.equal(window.resultFormat, 'time-series-window-v1');
-  assert.equal(window.resultSchemaId, 'time-series-window-result@1.0.0');
+  assert.equal(window.resultFormat, 'time-series-window-v2');
+  assert.equal(window.resultSchemaId, 'time-series-window-result@2.0.0');
   assert.equal(
     resolveTaskTemplate({
       inputSchemaId: 'image-classification-input@1.0.0',
@@ -73,18 +73,18 @@ test('plugin registration rejects duplicate IDs and keeps versions isolated', as
 test('server availability and installed frontend versions jointly control selectable plugins', async () => {
   const { availableTaskPlugins } = await import('./labelingTemplates.mjs');
   const capabilities = { importer: true, inputReader: true, resultValidator: true, completion: true, exporter: true };
-  const registered = { templateId: 'time-series-window', templateVersion: '1.0.0', taskType: 'TIME_SERIES', editorKey: 'time-series-window-editor', enabled: true, capabilities };
+  const registered = { templateId: 'time-series-window', templateVersion: '2.0.0', taskType: 'TIME_SERIES', editorKey: 'time-series-window-editor', enabled: true, capabilities };
   assert.equal(availableTaskPlugins([registered])[0].enabled, true);
   assert.equal(availableTaskPlugins([{ ...registered, capabilities: { ...capabilities, importer: false } }])[0].enabled, false);
   assert.equal(availableTaskPlugins([{ ...registered, enabled: false }])[0].enabled, false);
-  assert.equal(availableTaskPlugins([{ ...registered, templateVersion: '2.0.0' }])[0].installed, false);
+  assert.equal(availableTaskPlugins([{ ...registered, templateVersion: '1.0.0' }])[0].installed, false);
   assert.equal(availableTaskPlugins([{ ...registered, editorKey: 'https://untrusted.example/editor.js' }])[0].enabled, false);
   const legacy = availableTaskPlugins([{ ...registered, capabilities: undefined }])[0];
   assert.equal(legacy.enabled, false);
   assert.match(legacy.unavailableReason, /后端插件目录缺少能力信息/);
 });
 
-test('new image projects use the classification plugin without the retired generic image plugin', async () => {
+test('new projects expose native methods under all four registered data categories', async () => {
   const { availableProjectTypes, taskCategoryPlugins } = await import('./labelingTemplates.mjs');
   const capabilities = { importer: true, inputReader: true, resultValidator: true, completion: true, exporter: true };
   const catalogue = taskTemplates.map(({ id, version, ...template }) => ({
@@ -92,9 +92,9 @@ test('new image projects use the classification plugin without the retired gener
   }));
   const categories = taskCategoryPlugins.map((item) => ({ ...item, enabled: true }));
   const types = availableProjectTypes(catalogue, categories);
-  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '时序窗口标注']);
-  assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'time-series-window']);
-  assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'time-series']);
+  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '时序窗口标注', '结构化实体抽取', '半结构化关系标注']);
+  assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'time-series-window', 'structured-entity-extraction', 'semi-structured-relation-annotation']);
+  assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'time-series', 'structured', 'semi-structured']);
   assert.equal(taskTemplates.find((item) => item.id === 'image-multilabel')?.enabled, true);
   assert.equal(taskTemplates.find((item) => item.id === 'image-multilabel')?.projectCreation, false);
   assert.equal(resolveTaskTemplate({ templateId: 'image-multilabel', templateVersion: '1.0.0' }).resultFormat, 'image-multilabel-v1');
@@ -104,11 +104,11 @@ test('new image projects use the classification plugin without the retired gener
   assert.equal(availableProjectTypes(catalogue, [])[0].enabled, false);
   assert.equal(availableProjectTypes(catalogue, categories.filter((item) => item.categoryId !== 'time-series'))[1].enabled, false);
   assert.equal(availableProjectTypes(catalogue.map((item) => item.templateId === 'time-series-window'
-    ? { ...item, categoryVersion: '2.0.0' } : item), categories)[1].enabled, false);
+    ? { ...item, categoryVersion: '1.0.0' } : item), categories)[1].enabled, false);
   assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], categoryVersion: '2.0.0' }])[0].enabled, false);
   assert.equal(availableProjectTypes(catalogue, [{ ...taskCategoryPlugins[0], enabled: false }])[0].enabled, false);
   assert.equal(resolveTaskTemplate(catalogue.find((item) => item.templateId === 'time-series-window')).editorKey, 'time-series-window-editor');
-  assert.ok(availableProjectTypes(catalogue.filter((item) => !['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES'].includes(item.taskType)), categories).every((item) => !item.enabled));
+  assert.ok(availableProjectTypes(catalogue.filter((item) => !['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES', 'STRUCTURED', 'SEMI_STRUCTURED'].includes(item.taskType)), categories).every((item) => !item.enabled));
   assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, creationAvailable: false })), categories).every((item) => !item.enabled));
   assert.ok(availableProjectTypes(catalogue.map((item) => ({ ...item, templateVersion: '9.0.0' })), categories).every((item) => !item.enabled));
 });

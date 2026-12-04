@@ -1,9 +1,8 @@
-import { Alert, Spin } from 'antd';
-import { useEffect, useState } from 'react';
-import { describeLabelingError, type SpecVersion } from '@/services/labeling';
-import type { EnergyInput, EnergyResult } from '@/services/labelingEnergy.mjs';
-import { type LiveResult, ownerApi } from '@/services/labelingOwner';
-import EnergyEditorAdapter from './EnergyEditorAdapter';
+import { Alert } from 'antd';
+import type { SpecVersion } from '@/services/labeling';
+import type { LiveResult } from '@/services/labelingOwner';
+import RecordDataEditor from './RecordDataEditor';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 
 export default function StructuredPreview({
   projectId,
@@ -16,63 +15,63 @@ export default function StructuredPreview({
   assignmentId?: string;
   projectId: string;
   row: Pick<LiveResult, 'sampleId' | 'resultId' | 'reviewRevision' | 'result'>;
-  spec: SpecVersion;
+  spec: SpecVersion & {
+    editorConfig?: {
+      entityLabels?: { id: string; name: string }[];
+      completion?: { allowEmpty?: boolean };
+    };
+  };
   busy?: boolean;
-  onSave?: (result: EnergyResult) => Promise<void>;
+  onSave?: (result: any) => Promise<void>;
 }) {
-  const [input, setInput] = useState<EnergyInput>(),
-    [error, setError] = useState('');
-  useEffect(() => {
-    const abort = new AbortController();
-    setInput(undefined);
-    setError('');
-    void (
-      assignmentId
-        ? ownerApi.assignmentData(assignmentId, row.sampleId, abort.signal)
-        : ownerApi.sampleData(projectId, row.sampleId, abort.signal)
-    )
-      .then((v) => {
-        if (v.sampleId !== row.sampleId) throw new Error('样本输入不一致');
-        if (!abort.signal.aborted) setInput(v);
-      })
-      .catch((e) => {
-        if (!abort.signal.aborted) setError(describeLabelingError(e));
-      });
-    return () => abort.abort();
-  }, [projectId, row.sampleId, assignmentId]);
-  if (error) return <Alert type="error" message={error} />;
-  if (!input) return <Spin />;
-  const result: EnergyResult =
-    row.result?.schemaVersion && row.result.annotations
-      ? {
-          schemaVersion: row.result.schemaVersion,
-          annotations: row.result.annotations,
-        }
-      : { schemaVersion: '1.0.0', annotations: [] };
+  const path = assignmentId
+    ? `/assignments/${assignmentId}/samples/${row.sampleId}/data`
+    : `/projects/${projectId}/samples/${row.sampleId}/data`;
+  const result = row.result ?? undefined;
+  const editorKey = spec.editorKey;
+
+  if (editorKey === 'time-series-window-editor') {
+    return (
+      <TimeSeriesWindowEditor
+        key={`${row.resultId}:${row.reviewRevision}`}
+        path={path}
+        result={result}
+        resultSchemaVersion={spec.templateVersion || '2.0.0'}
+        labels={spec.labels}
+        readOnly={!onSave || busy}
+        onSave={onSave ? async (value) => onSave(value) : undefined}
+      />
+    );
+  }
+
+  if (
+    editorKey === 'structured-entity-extraction-editor' ||
+    editorKey === 'semi-structured-relation-annotation-editor'
+  ) {
+    const entityMode = editorKey === 'structured-entity-extraction-editor';
+    return (
+      <RecordDataEditor
+        key={`${row.resultId}:${row.reviewRevision}`}
+        path={path}
+        mode={entityMode ? 'entity' : 'relation'}
+        result={result}
+        resultSchemaId={spec.resultSchemaId || ''}
+        entityLabels={spec.editorConfig?.entityLabels || []}
+        relationLabels={entityMode ? [] : spec.labels}
+        instructions={spec.instructions}
+        readOnly={!onSave || busy}
+        allowEmpty={spec.editorConfig?.completion?.allowEmpty}
+        onSave={onSave ? async (value) => onSave(value) : undefined}
+      />
+    );
+  }
+
   return (
-    <EnergyEditorAdapter
-      key={`${row.resultId}:${row.reviewRevision}`}
-      input={input}
-      labels={spec.labels}
-      draft={{
-        revision: row.reviewRevision,
-        explicitDone: false,
-        resultFormat: 'annotation-record-v1',
-        result,
-      }}
-      readOnly={!onSave || busy}
-      allowIncomplete={false}
-      onStateChange={() => {}}
-      onSave={async (value) => {
-        if (!onSave) throw new Error('只读结果');
-        await onSave(value.result);
-        return {
-          revision: row.reviewRevision + 1,
-          explicitDone: true,
-          resultFormat: 'annotation-record-v1',
-          result: value.result,
-        };
-      }}
+    <Alert
+      showIcon
+      type="warning"
+      message="没有可用的原生样本预览编辑器"
+      description={`当前插件未注册预览组件：${editorKey || spec.templateId || '未知插件'}`}
     />
   );
 }

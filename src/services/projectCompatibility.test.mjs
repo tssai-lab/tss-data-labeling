@@ -46,8 +46,14 @@ test('historical projects enter the workspace without changing frozen formats or
       { schemaVersion: 'annotation-record-v1' },
       'TIMESERIES_ANNOTATION',
     ),
-    true,
+    false,
   );
+  const disabled = normalizeWorkspaceProject({
+    projectId: 'legacy-label-studio',
+    specVersions: [{ specVersionId: 'old', schemaVersion: 'label-studio-v1' }],
+  });
+  assert.equal(disabled.hasDisabledLegacySpec, true);
+  assert.deepEqual(disabled.specVersions, []);
   assert.deepEqual(
     normalizeWorkspaceProject({ projectId: 'empty' }).specVersions,
     [],

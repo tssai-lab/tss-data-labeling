@@ -9,11 +9,12 @@ type SeriesTask = {
   meta?: { displayName?: string };
 };
 type TimeWindow = { id: string; startTime: number; endTime: number; labelId: string };
-type WindowResult = { schemaVersion: '1.0.0'; windows: TimeWindow[] };
+type WindowResult = { schemaVersion: string; windows: TimeWindow[] };
 
 export default function TimeSeriesWindowEditor({
   path,
   result,
+  resultSchemaVersion,
   labels = [],
   readOnly = false,
   instructions,
@@ -23,7 +24,8 @@ export default function TimeSeriesWindowEditor({
   onGuard,
 }: {
   path: string;
-  result?: WindowResult;
+  result?: Partial<WindowResult>;
+  resultSchemaVersion?: string;
   labels?: readonly { id: string; name: string }[];
   readOnly?: boolean;
   instructions?: string;
@@ -35,6 +37,7 @@ export default function TimeSeriesWindowEditor({
   const [task, setTask] = useState<SeriesTask>();
   const [error, setError] = useState('');
   const [windows, setWindows] = useState<TimeWindow[]>(result?.windows || []);
+  const schemaVersion = resultSchemaVersion || result?.schemaVersion || '2.0.0';
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
@@ -54,7 +57,11 @@ export default function TimeSeriesWindowEditor({
     setError('');
     void labelingJson<any>(path, { signal: abort.signal })
       .then((context) => {
-        const next = context.task as SeriesTask;
+        const next = (context.task || {
+          id: context.id,
+          meta: context.meta,
+          data: context.data || (context.series ? { series: context.series } : undefined),
+        }) as SeriesTask;
         const time = next?.data?.series?.time;
         const value = next?.data?.series?.value;
         if (!Array.isArray(time) || !Array.isArray(value) || time.length !== value.length || time.length < 2)
@@ -93,7 +100,7 @@ export default function TimeSeriesWindowEditor({
     setSaving(true);
     setError('');
     try {
-      await onSave({ schemaVersion: '1.0.0', windows }, done);
+      await onSave({ schemaVersion, windows }, done);
       setDirty(false);
       setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
     } catch (reason) {
@@ -105,7 +112,7 @@ export default function TimeSeriesWindowEditor({
     <>
       {navigation}
       <Card title={task?.meta?.displayName || '时序窗口标注'}>
-      {instructions && <Typography.Paragraph>{instructions}</Typography.Paragraph>}
+        {instructions && <Typography.Paragraph>{instructions}</Typography.Paragraph>}
       {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 12 }} />}
       {notice && <Alert type="success" message={notice} style={{ marginBottom: 12 }} />}
       {!task ? (!error && <Spin />) : (
