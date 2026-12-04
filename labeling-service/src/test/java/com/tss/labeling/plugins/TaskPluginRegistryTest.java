@@ -68,7 +68,7 @@ class TaskPluginRegistryTest {
         assertEquals(Set.of("IMAGE_CLASSIFICATION","IMAGE_MULTILABEL","TIME_SERIES"),available.stream().map(item->item.get("taskType")).collect(java.util.stream.Collectors.toSet()));
         assertEquals("time-series-window", available.stream().filter(item -> "TIME_SERIES".equals(item.get("taskType")))
                 .findFirst().orElseThrow().get("templateId"));
-        assertNotNull(registry.forNewProject("TIME_SERIES","time-series-window","1.0.0"));
+        assertNotNull(registry.forNewProject("TIME_SERIES","time-series-window","2.0.0"));
         assertThrows(RuntimeException.class,()->registry.resolve("TIME_SERIES","time-series","1.0.0"));
         assertThrows(RuntimeException.class,()->registry.forNewProject("COMPUTER_VISION","computer-vision","1.0.0"));
         assertThrows(RuntimeException.class,()->registry.resolve("COMPUTER_VISION","computer-vision","1.0.0"));
@@ -120,8 +120,8 @@ class TaskPluginRegistryTest {
                 List.of(mismatched), new TaskCapabilityRegistry(), categories));
     }
     @Test void retiredTimeSeriesPluginsAreUnavailable() {
-        var categories = new TaskCategoryRegistry(List.of(new TimeSeriesCategoryPlugin(null, null, null)));
-        var current = new TimeSeriesWindowPlugin(categories, null, null, null, null);
+        var categories = new TaskCategoryRegistry(List.of(new NativeTimeSeriesCategoryPlugin(null, null, null)));
+        var current = new TimeSeriesWindowPlugin(categories, null, null, null);
         var registry = new TaskPluginRegistry(List.of(current), new TaskCapabilityRegistry(), categories);
 
         assertEquals(List.of("time-series-window"), registry.templates().stream()
@@ -130,16 +130,16 @@ class TaskPluginRegistryTest {
         assertThrows(RuntimeException.class, () -> registry.resolve("TIMESERIES_ANNOTATION", "energy-station-day", "1.0.0"));
     }
     @Test void timeSeriesCategoryIsRegisteredIndependentlyAndKeepsFrozenTaskContract() {
-        var categories = new TaskCategoryRegistry(List.of(new TimeSeriesCategoryPlugin(null, null, null)));
-        var plugin = new NativeTaskPlugin(BuiltInPlugins.descriptor("TIME_SERIES", "时序标注"), categories, null, null);
+        var categories = new TaskCategoryRegistry(List.of(new NativeTimeSeriesCategoryPlugin(null, null, null)));
+        var plugin = new TimeSeriesWindowPlugin(categories, null, null, null);
         var registry = new TaskPluginRegistry(List.of(plugin), new TaskCapabilityRegistry(), categories);
         var entry = registry.templates().get(0);
         assertEquals("time-series", entry.get("categoryId"));
-        assertEquals("1.0.0", entry.get("categoryVersion"));
-        assertEquals("time-series-input@1.0.0", categories.templates().get(0).get("inputSchemaId"));
+        assertEquals("2.0.0", entry.get("categoryVersion"));
+        assertEquals("time-series-window-input@2.0.0", categories.templates().get(0).get("inputSchemaId"));
         assertEquals(TaskTemplates.digest("TIME_SERIES"), entry.get("schemaDigest"));
-        assertThrows(RuntimeException.class, () -> new NativeTaskPlugin(
-                BuiltInPlugins.descriptor("TIME_SERIES", "时序标注"), imageCategories(), null, null));
+        assertEquals("time-series-window-v2", entry.get("resultFormat"));
+        assertThrows(RuntimeException.class, () -> new TimeSeriesWindowPlugin(imageCategories(), null, null, null));
     }
     @Test void imageMultilabelValidatesIndependentResultContractAndExports() {
         var plugin = new ImageMultilabelPlugin(imageCategories());

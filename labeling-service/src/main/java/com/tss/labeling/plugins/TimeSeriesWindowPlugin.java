@@ -5,7 +5,6 @@ import com.tss.labeling.imports.ArchiveParser;
 import com.tss.labeling.imports.ImportStorage;
 import com.tss.labeling.imports.TimeSeriesWindowImport;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.tss.labeling.ls.NativeResultValidator;
 import java.io.IOException;
 import java.util.Set;
 import java.nio.file.Files;
@@ -16,16 +15,23 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
     private final TimeSeriesWindowImport energyImport;
     private final ImportStorage storage;
     private final WorkflowStore store;
+    private final String inputFormat;
+    private final String categoryVersion;
+    private final String resultSchemaVersion;
 
     public TimeSeriesWindowPlugin(TaskCategoryRegistry categories, WorkflowStore store,
-            NativeResultValidator validator, TimeSeriesWindowImport energyImport, ImportStorage storage) {
-        super(new Descriptor("time-series-window", "1.0.0", "时序窗口标注", "TIME_SERIES",
-                "label-studio-task-v1", "time-series-window-v1", "time-series-input@1.0.0",
-                "time-series-window-result@1.0.0", "time-series-window-editor", true, true,
-                new Capabilities(true, true, true, true, true)), categories, store, validator);
+            TimeSeriesWindowImport energyImport, ImportStorage storage) {
+        super(new Descriptor("time-series-window", "2.0.0", "时序窗口标注", "TIME_SERIES",
+                        "time-series-window-input-v2", "time-series-window-v2", "time-series-window-input@2.0.0",
+                        "time-series-window-result@2.0.0", "time-series-window-editor", true, true,
+                        new Capabilities(true, true, true, true, true)),
+                categories, store, "time-series", "2.0.0");
         this.energyImport = energyImport;
         this.storage = storage;
         this.store = store;
+        this.inputFormat = "time-series-window-input-v2";
+        this.categoryVersion = "2.0.0";
+        this.resultSchemaVersion = "2.0.0";
     }
 
     @Override
@@ -51,7 +57,7 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
             try {
                 var task = store.json.readTree(Files.readString(storage.sample(
                         UUID.fromString(sample.storageKey().split("/")[0]), sample.id())));
-                var series = task.path("data").path("series");
+                var series = task.path("series");
                 var times = series.path("time");
                 var values = series.path("value");
                 if (!times.isArray() || !values.isArray() || times.size() < 2
@@ -80,7 +86,7 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
     @Override
     public void validateResult(UUID spec, UUID sample, Set<String> labels, JsonNode result, boolean done) {
         JsonNode value = result;
-        if (value == null || !value.isObject() || !value.path("schemaVersion").asText().equals("1.0.0")
+        if (value == null || !value.isObject() || !value.path("schemaVersion").asText().equals(resultSchemaVersion)
                 || !value.path("windows").isArray() || value.path("windows").size() > 10000)
             throw com.tss.labeling.common.WorkflowStore.error(422, "INVALID_TIME_SERIES_WINDOW_RESULT", "时序窗口结果结构无效");
         var windows = value.path("windows");
@@ -88,7 +94,7 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
             throw com.tss.labeling.common.WorkflowStore.error(422, "EMPTY_RESULT_NOT_ALLOWED", "完成标注至少需要一个时间窗口");
         UUID project = store.db.queryForObject("SELECT project_id FROM sample WHERE id=?", UUID.class, sample);
         var task = readInput(project, sample, "");
-        var times = task.path("task").path("data").path("series").path("time");
+        var times = task.path("series").path("time");
         var ids = new java.util.HashSet<String>();
         var allowedTimes = new java.util.HashSet<Long>();
         for (JsonNode time : times) allowedTimes.add(time.asLong(Long.MIN_VALUE));

@@ -1,28 +1,32 @@
 # 可信任务插件注册机制（第一版）
 
-更新：2026-12-02。
+更新：2026-12-03。
+
+历史 `label-studio-v1` XML 规范已从创建、项目详情、预览和运行路径停用。新建规范、发布、读取任务及结果操作均不能再使用该格式；数据库中的旧规范和结果行暂时保留，不做硬删除。新时序任务使用平台格式 `time-series-window-input-v2`。旧 `label-studio-task-v1` 仅保留为旧通用 JSON 任务导入时识别的兼容别名，导入后写入平台格式名 `platform-task-input-v1`；它不出现在新插件目录，也不代表使用 XML、Label Studio 编辑器或 Label Studio 任务 API。历史数据库记录不被批量改写；已归档的旧时序插件项目不会被伪装成新窗口数据。
 
 插件是随平台源码构建、随服务发布的可信代码。后端分别注册数据大类插件和标注方式插件；前端登记对应的编辑器实现，并通过目录核对版本。此版本没有用户上传 JAR、JavaScript 或 ZIP 后直接执行的能力。
 
 ## 通用类型与业务模板
 
-当前创建项目先选数据类别，再选标注方式：**图像标注 → 整图单标签分类** 绑定 `image-classification@1.0.0`；**时序标注 → 时序窗口标注** 绑定 `time-series-window@1.0.0`。图像分类使用独立的分类编辑器和结果契约。后端另有结构化、半结构化插件，详见 [记录插件](10-record-data-plugins.md)；当前创建页面尚未提供这两类入口。旧通用时序和站点日能耗标注方式已从插件注册表与源码中移除；旧项目和结果数据库记录保留，但应用不再能通过旧插件读取或编辑。
+创建项目先选数据大类，再选该类下的标注方式：图像 → 整图单标签分类；时序 → 时序窗口标注；结构化 → 实体抽取；半结构化 → 关系标注。四类都绑定各自版本化的大类、标注插件、编辑器、输入/结果 Schema 和校验/导出实现。标签与说明在项目规范中填写；业务模板仅预填内容，不决定编辑器。旧通用时序和站点日能耗标注方式已从插件注册表移除；其历史数据库记录保留，旧时序项目已归档且不再由当前应用读取或编辑。
 
 整图分类是图像大类下的标注方式；标签与说明在创建项目后的“标注设置”中配置。能耗、温度、电流是时序业务内容，不再各占一个创建入口。新业务优先复用现有输入、校验和导出能力，只有通用能力无法表达的新交互或数据结构才考虑扩展插件。
 图像大类作为独立的 `image@1.0.0` 数据大类插件注册，负责共用的图片归档解析和按样本授权读取。整图单标签分类与整图多标签分类是 `TaskPlugin` 标注方式插件，通过 `categoryId=image`、`categoryVersion=1.0.0` 声明归属，并分别负责结果校验和导出。整图多标签的后端实现、前端注册和编辑器保留；前端可信模板注册中的 `projectCreation` 设为 `false`，因此当前新建项目选择器不展示该选项。这只是产品界面隐藏，不是插件代码删除或安全权限边界。启动时校验大类是否安装及输入契约是否一致；创建页通过 `/task-categories` 与 `/task-templates` 同时核对前后端版本。项目和规范绑定实际标注方式插件版本，不把业务模板当作编辑器或插件。
 
-时序大类独立注册为 `time-series@1.0.0`，负责通用时序任务的归档解析与按样本授权读取。当前唯一可新建的时序标注方式是 `time-series-window@1.0.0`，通过 `categoryId=time-series`、`categoryVersion=1.0.0` 引用大类。它使用平台自研的曲线窗口编辑器、`time-series-window-v1` 结果格式和对应的 Java 校验器。站点日能耗 ZIP 由输入适配器转换为通用时间轴样本，不再作为独立任务插件注册。
+时序大类独立注册为 `time-series@2.0.0`，使用平台输入契约 `time-series-window-input-v2`。当前唯一可新建的时序标注方式是 `time-series-window@2.0.0`，通过 `categoryId=time-series`、`categoryVersion=2.0.0` 引用大类。它使用平台自研的曲线窗口编辑器、`time-series-window-v2` 结果格式和对应的 Java 校验器。站点日能耗 ZIP 由输入适配器转换为通用时间轴样本，不再作为独立任务插件注册。
 
 当前已注册的数据大类如下：
 
 | 大类插件 ID@版本 | 公共输入契约 | 责任 |
 |---|---|---|
 | `image@1.0.0` | `image` / `image-classification-input@1.0.0` | 图片归档解析、媒体信息和按样本授权的图片读取 |
-| `time-series@1.0.0` | `label-studio-task-v1` / `time-series-input@1.0.0` | 通用时序任务解析和按样本读取 |
+| `time-series@2.0.0` | `time-series-window-input-v2` / `time-series-window-input@2.0.0` | 平台时序输入 JSON 的解析和按样本读取 |
+| `structured@1.0.0` | `structured-record-input-v1` / `structured-record-input@1.0.0` | CSV/XLSX/Parquet 记录导入、样本读取 |
+| `semi-structured@1.0.0` | `semi-structured-document-input-v1` / `semi-structured-document-input@1.0.0` | JSON/JSONL/XML/YAML 文档导入、样本读取 |
 
 大类插件处理该类数据的共用输入边界；下面的标注方式插件决定具体结果契约、编辑器和导出。站点日能耗是时序业务数据及输入适配器，不是一个插件大类或一个具体标注方式。
 
-注意：`time-series@1.0.0` 在数据大类注册表和标注方式注册表中属于两个不同命名空间。当前启用的是**时序数据大类** `time-series@1.0.0`；同名的旧版**时序标注方式**已经删除，不能解析旧项目的冻结契约。数据库中的旧项目仍由 V43 标记为归档，但该归档状态不代表应用仍支持读取旧结果。
+注意：数据大类和标注方式分别注册。当前启用的是**时序数据大类** `time-series@2.0.0`；旧版同名时序标注方式以及站点日能耗标注方式已删除。数据库中的旧项目由 V43 标记为归档并保留原始数据，但归档不代表应用仍支持读取旧结果。
 
 数据适配不等于新的任务插件。时序窗口方式可导入带有 `series.time`（递增 Unix 毫秒）与 `series.value` 数值列的原生任务 JSON；站点日适配器另支持 ZIP 根目录下的 `manifest.json` 与 `sample/station_day_tasks_2k.csv`，按行转换成通用时间轴样本。业务模板只预填标签和说明，保存前可修改；指南中的阈值尚需业务确认。旧插件的结果契约不再提供，新建项目和任务统一使用时序窗口结果契约。
 
@@ -30,23 +34,23 @@
 
 | 插件 ID | 版本 | 任务类型 | 编辑器键 | 默认结果格式 | 用途 |
 |---|---|---|---|---|---|
-| time-series-window | 1.0.0 | TIME_SERIES | time-series-window-editor | time-series-window-v1 | 时序窗口标注，可选站点日能耗业务模板 |
-| structured-records | 1.0.0 | STRUCTURED | structured-records-editor | structured-records-result-v1 | 表格行/单元格标注 |
-| semi-structured-documents | 1.0.0 | SEMI_STRUCTURED | semi-structured-documents-editor | semi-structured-documents-result-v1 | 文档节点/实体/关系标注 |
+| time-series-window | 2.0.0 | TIME_SERIES | time-series-window-editor | time-series-window-v2 | 时序窗口标注，可选站点日能耗业务模板 |
+| structured-entity-extraction | 1.0.0 | STRUCTURED | structured-entity-extraction-editor | structured-entity-result-v1 | 表格记录中的人物、组织、地点、产品等实体抽取 |
+| semi-structured-relation-annotation | 1.0.0 | SEMI_STRUCTURED | semi-structured-relation-annotation-editor | semi-structured-relation-result-v1 | JSON/XML/YAML 等文档中的实体或字段关系标注 |
 | image-classification | 1.0.0 | IMAGE_CLASSIFICATION | image-classification-editor | image-classification-v1 | 图像标注下的整图单标签分类；兼容已有项目 |
 | image-multilabel | 1.0.0 | IMAGE_MULTILABEL | image-multilabel-editor | image-multilabel-v1 | 保留整图多标签实现及结果校验/CSV 导出；当前不在前端新建项目选项中展示 |
 
 时序窗口结果结构为 `{ schemaVersion: "1.0.0", windows: [{ id, startTime, endTime, labelId }] }`。窗口边界必须是该样本时间轴中的毫秒时间戳，标签必须属于冻结规范。此结果由时序窗口插件自行校验和导出。
 
-标注方式注册表不再包含旧通用 `time-series@1.0.0` 和 `energy-station-day@1.0.0`，对应的历史只读插件代码也已删除；用这些标识绑定的项目无法由当前应用读取或编辑。数据大类注册表中的 `time-series@1.0.0` 仍启用，为新建时序窗口项目提供通用输入契约。迁移 V43 仍将绑定旧标注方式的项目标记为归档并保留原始数据库记录，但不会把这些旧结果转换成新窗口结果。旧通用 `COMPUTER_VISION` 项目由 V42 归档并从项目列表隐藏，关联数据仍保留。站点日 ZIP 输入适配器继续供 `time-series-window` 使用。
+标注方式注册表不再包含旧通用 `time-series@1.0.0` 和 `energy-station-day@1.0.0`，旧项目由 V43 归档并保留数据库原始记录；这些记录不会被转换成新窗口结果，当前应用不支持读取/编辑。当前启用的时序数据大类是 `time-series@2.0.0`，为 `time-series-window@2.0.0` 提供平台输入契约。旧 `TimeSeriesCategoryPlugin` 类不是 Spring 注册项，不参与当前目录。旧通用 `COMPUTER_VISION` 项目由 V42 归档并从项目列表隐藏，关联数据仍保留。站点日 ZIP 输入适配器继续供 `time-series-window` 使用。
 
-整图单标签分类使用图片大类的导入层把每张图片作为样本。领取后由 `/assignments/{assignmentId}/samples/{sampleId}/data` 按领取人和样本范围授权读取图片 URL、媒体类型和元数据；不能依赖旧的通用 `fileUrl` 读取任务样本。
+整图单标签分类使用图片大类的导入层把每张图片作为样本。领取后由 `/assignments/{assignmentId}/samples/{sampleId}/data` 按领取人和样本范围授权读取图片 URL、媒体类型和元数据；不能依赖旧的通用 `fileUrl` 读取任务样本。结构化/半结构化使用各自的实体抽取与关系标注编辑器，通过 `RecordDataAdapter` 调用独立的 `record-data-adapter`；当前运行链路不调用 Label Studio XML、SDK 编辑器或 Task API。旧数据库行仍保留，但当前源码不提供旧 Label Studio 结果转换。
 
-自研迁移已覆盖 `image-classification@1.0.0` 与 `time-series-window@1.0.0` 的标注、项目预览和核查查看；两者分别使用平台自研组件与独立结果校验。结构化和半结构化能力仍有 Label Studio 相关运行依赖；旧版源码导出接口也尚未迁移，不能据此宣布全平台已脱离 Label Studio。
+四类任务现均有平台自己的编辑器和结果契约；结构化/半结构化记录数据由独立 `record-data-adapter` 处理。活跃源码不再保留 Label Studio SDK、编辑器或转换器；旧数据库规范/结果仍留存，但当前应用不支持旧格式读取或转换。
 
 ## 使用流程
 
-1. 需求方创建项目，先选图像或时序类别，再选可用的标注方式；平台匹配后端已启用且前端已安装的插件。
+1. 需求方创建项目，选择图像、时序、结构化或半结构化类别，再选该类别下可用的标注方式；平台匹配后端已启用且前端已安装的插件。
 2. 平台保存项目的插件 ID 和版本，使用通用输入适配导入未标注数据；需要时配置 CSV 字段和分组。
 3. 需求方配置标签和说明，保存规范版本；规范固定插件版本、输入/结果 schema 和摘要。
 4. 发布时选择人工或 AI。人工按包领取，宿主按 `editorKey` 打开编辑器；AI 按范围执行，通过已有 Worker 接口读取输入并回报结果。
@@ -140,10 +144,10 @@
   "name": "时序窗口标注",
   "taskType": "TIME_SERIES",
   "editorKey": "time-series-window-editor",
-  "inputFormat": "label-studio-task-v1",
-  "resultFormat": "time-series-window-v1",
-  "inputSchemaId": "time-series-input@1.0.0",
-  "resultSchemaId": "time-series-window-result@1.0.0",
+  "inputFormat": "time-series-window-input-v2",
+  "resultFormat": "time-series-window-v2",
+  "inputSchemaId": "time-series-window-input@2.0.0",
+  "resultSchemaId": "time-series-window-result@2.0.0",
   "enabled": true,
   "creationAvailable": true,
   "defaultVersion": true,
@@ -160,7 +164,7 @@
 
 实际响应还包含 `schemaDigest`。`enabled` 只有在插件启用且五项必要能力全部就绪时才为真。前端同时检查本地是否安装对应版本和编辑器，不认识的版本保留为不可选项，不能拿别的编辑器回退。
 
-`creationAvailable` 表示后端当前是否允许按该插件契约创建项目。旧通用图像标注方式不在新建目录中；V42 将 `COMPUTER_VISION` 历史项目归档并从常规项目列表隐藏。时序窗口是当前可新建的时序标注方式，使用自研编辑器及 `time-series-window-v1` 结果契约；旧同名通用时序标注方式和 `energy-station-day` 站点日能耗标注方式已删除。这里的旧 `time-series` 标注方式与仍启用的 `time-series` 数据大类插件是两个注册命名空间。V43 将旧时序项目标记归档并保留数据库记录；由于旧插件已删除，应用不再能查看其历史结果。站点日 ZIP 仍通过输入适配器转换为时序窗口样本。前端依据 `categoryId=image` 或 `categoryId=time-series` 显示大类下可用的标注方式。
+`creationAvailable` 表示后端当前是否允许按该插件契约创建项目。旧通用图像标注方式不在新建目录中；V42 将 `COMPUTER_VISION` 历史项目归档并从常规项目列表隐藏。时序窗口当前为 `time-series-window@2.0.0`，使用平台输入/结果契约和自研编辑器；旧时序标注方式和 `energy-station-day` 标注方式已删除。V43 将旧时序项目归档并保留数据库记录；由于旧标注插件已删除，应用不再能查看其历史结果。结构化与半结构化方式分别为实体抽取和关系标注，使用平台自有格式及独立 Python 记录适配器。站点日 ZIP 仍通过输入适配器转换为时序窗口样本。前端依据 `categoryId` 显示对应大类下可用的标注方式。
 
 前端可信描述在 `src/services/labelingTemplates.mjs`，组件映射在 `TaskEditorHost.tsx`，领取工作区按可信 `editorKey` 选择。服务返回的键不作为远程 URL 或动态 import 表达式。
 
@@ -184,7 +188,7 @@
 - `POST /projects/{projectId}/exports`：提交 `finalSnapshotIds`、插件提供的 `format`、`includeOriginals: false`，并携带 `Idempotency-Key`。
 - `GET /exports/{exportId}`、`GET /exports/{exportId}/download`：查询作业与下载成功生成的 ZIP。
 
-图片分类使用 `classification-csv-zip`，时序窗口使用 `time-series-window-jsonl-zip`。现有原生 LS 成果继续沿用其源格式导出链路。
+图片分类使用 `classification-csv-zip`，时序窗口使用 `time-series-window-jsonl-zip`；结构化与半结构化分别使用本插件注册的 CSV/JSONL/Parquet 或 JSONL+侧车 ZIP 导出器。冻结于旧 Label Studio 结果格式的历史成果没有当前转换器支持；需要查看或导出时必须使用旧版本应用或另行实施一次性数据迁移。
 
 ## 接入一个新插件
 

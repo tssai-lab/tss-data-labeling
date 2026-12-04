@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / 'ls-source-adapter/record_codec.py'
+SOURCE = Path(__file__).resolve().parents[1] / 'record-data-adapter/record_codec.py'
 spec = importlib.util.spec_from_file_location('record_codec', SOURCE)
 codec = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(codec)
@@ -19,7 +19,19 @@ class RecordCodecTest(unittest.TestCase):
             Draft202012Validator.check_schema(schema)
             if path.name.endswith('result-v1.schema.json'):
                 validator = Draft202012Validator(schema)
-                validator.validate({'labelId': 'ok', 'nodes': [{'path': '/id', 'labelId': 'ok'}]})
+                if 'structured-entity-result' in schema['$id']:
+                    result = {
+                        'schemaVersion': 'structured-entity-result@1.0.0',
+                        'entities': [{'id': 'e1', 'path': '/name', 'start': 0, 'end': 1, 'labelId': 'person'}],
+                        'relations': [],
+                    }
+                else:
+                    result = {
+                        'schemaVersion': 'semi-structured-relation-result@1.0.0',
+                        'entities': [],
+                        'relations': [{'from': '/person', 'to': '/organization', 'labelId': 'works-for'}],
+                    }
+                validator.validate(result)
                 self.assertFalse(validator.is_valid({'unexpected': True}))
         self.assertEqual(4, len(list(folder.glob('*.schema.json'))))
 
@@ -101,13 +113,50 @@ class RecordCodecTest(unittest.TestCase):
 
     def test_result_rejects_foreign_labels_paths_entities_and_relations(self):
         record = {'text': '甲😀乙'}
-        valid = {'labelId': 'ok', 'nodes': [{'path': '/text', 'labelId': 'ok'}], 'entities': [{'id': 'a', 'path': '/text', 'start': 1, 'end': 3, 'labelId': 'ok'}, {'id': 'b', 'path': '/text', 'start': 3, 'end': 4, 'labelId': 'ok'}], 'relations': [{'from': 'a', 'to': 'b', 'labelId': 'ok'}]}
-        self.assertEqual([], codec.validate_result(record, valid, ['ok'], True, False, {})['issues'])
-        for invalid in [{'labelId': 'foreign'}, {'labelId': 'ok', 'nodes': [{'path': '/absent', 'labelId': 'ok'}]}, {'labelId': 'ok', 'entities': [{'id': 'a', 'path': '/text', 'start': 1, 'end': 2, 'labelId': 'ok'}]}, {'labelId': 'ok', 'relations': [{'from': 'a', 'to': 'absent', 'labelId': 'ok'}]}]:
+        valid = {
+            'schemaVersion': 'structured-entity-result@1.0.0',
+            'entities': [{'id': 'a', 'path': '/text', 'start': 1, 'end': 3, 'labelId': 'person'}],
+            'relations': [],
+        }
+        options = {
+            'require_record_label': False,
+            'allow_entities': True,
+            'result_schema_version': 'structured-entity-result@1.0.0',
+            'entity_labels': ['person'],
+        }
+        self.assertEqual([], codec.validate_result(record, valid, [], True, True, {}, **options)['issues'])
+        for invalid in [
+            {**valid, 'entities': [{'id': 'a', 'path': '/text', 'start': 1, 'end': 3, 'labelId': 'foreign'}]},
+            {**valid, 'entities': [{'id': 'a', 'path': '/absent', 'start': 1, 'end': 3, 'labelId': 'person'}]},
+            {**valid, 'entities': [{'id': 'a', 'path': '/text', 'start': 2, 'end': 3, 'labelId': 'person'}]},
+        ]:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                codec.validate_result(record, invalid, ['ok'], True, False, {})
+                codec.validate_result(record, invalid, [], True, True, {}, **options)
+
+        relation_record = {'person': '甲', 'organization': '乙'}
+        relation_options = {
+            'require_record_label': False,
+            'allow_entities': True,
+            'allow_relations': True,
+            'result_schema_version': 'semi-structured-relation-result@1.0.0',
+            'entity_labels': ['person'],
+        }
+        relation_result = {
+            'schemaVersion': 'semi-structured-relation-result@1.0.0',
+            'entities': [],
+            'relations': [{'from': '/person', 'to': '/organization', 'labelId': 'works-for'}],
+        }
+        self.assertEqual([], codec.validate_result(
+            relation_record, relation_result, ['works-for'], True, False, {}, **relation_options
+        )['issues'])
+        invalid_relation = {
+            **relation_result,
+            'relations': [{'from': '/person', 'to': '/missing', 'labelId': 'works-for'}],
+        }
         with self.assertRaises(ValueError):
-            codec.validate_result(record, valid, ['ok'], True, True, {})
+            codec.validate_result(
+                relation_record, invalid_relation, ['works-for'], True, False, {}, **relation_options
+            )
 
     def test_completion_and_rule_disposition(self):
         codec.validate_result({}, {}, ['ok'], False, True, {})

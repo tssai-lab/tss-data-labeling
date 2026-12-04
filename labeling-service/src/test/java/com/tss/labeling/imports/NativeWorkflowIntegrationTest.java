@@ -2,7 +2,6 @@ package com.tss.labeling.imports;
 
 import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -18,25 +17,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
-@EnabledIfSystemProperty(named="ls.test.python",matches=".+")
 class NativeWorkflowIntegrationTest {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties){
         ImportIntegrationTest.properties(properties);
         properties.add("labeling.exports.worker-enabled",()->false);
-        properties.add("labeling.ls-source.python",()->System.getProperty("ls.test.python","python"));
     }
     @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired ImportWorker imports;
     @Autowired com.tss.labeling.review.ExportWorker exportWorker;
     static final String API="/api/labeling/v1";
     static final String TIME_SERIES_PLUGIN = "time-series-window";
-    static final String TIME_SERIES_PLUGIN_VERSION = "1.0.0";
-    static final String TIME_SERIES_RESULT_FORMAT = "time-series-window-v1";
-    static final String TIME_SERIES_SPEC_VERSION = "time-series-window-v1";
-    static final String XML="""
-            <View><TimeSeries name="curve" value="$readings" valueType="json" timeColumn="t"><Channel column="a"/><Channel column="b"/></TimeSeries>
-            <Choices name="state" toName="curve" required="true"><Choice value="正常"/><Choice value="异常"/></Choices>
-            <TimeSeriesLabels name="events" toName="curve"><Label value="异常"/></TimeSeriesLabels></View>
-            """;
+    static final String TIME_SERIES_PLUGIN_VERSION = "2.0.0";
+    static final String TIME_SERIES_RESULT_FORMAT = "time-series-window-v2";
+    static final String TIME_SERIES_SPEC_VERSION = "time-series-window-v2";
     JsonNode postApi(String user,String path,Object body,int status) throws Exception {
         var response=mvc.perform(post(API+path).header("Authorization","Bearer "+user).header("Idempotency-Key",UUID.randomUUID().toString())
                 .contentType("application/json").content(json.writeValueAsString(body))).andReturn().getResponse();
@@ -62,30 +54,30 @@ class NativeWorkflowIntegrationTest {
         imports.runOnce();assertEquals("READY",getApi("owner","/imports/"+batch).path("status").asText());return batch;
     }
     JsonNode result(String label) {
-        return json.valueToTree(Map.of("schemaVersion", "1.0.0", "windows", List.of(
+        return json.valueToTree(Map.of("schemaVersion", "2.0.0", "windows", List.of(
                 Map.of("id", "window-1", "startTime", 1000L, "endTime", 2500L, "labelId", label))));
     }
 
     @Test void nativeTaskJsonUsesClaimReviewFinalizationAndPluginExports() throws Exception {
         String project=postApi("owner","/projects",Map.of("name","时序窗口闭环","taskType","TIME_SERIES",
                 "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
-        String batch=upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("data",Map.of(
-                "series",Map.of("time",List.of(1000,2500),"value",List.of(-3,0)),"station","站点甲")))),
+        String batch=upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(
+                Map.of("series",Map.of("time",List.of(1000,2500),"value",List.of(-3,0)),"station","站点甲"))),
                 "unused.csv","t,a,b\n0,1,2\n".getBytes(StandardCharsets.UTF_8)));
         assertEquals(1,getApi("owner","/imports/"+batch).path("validSampleCount").asInt());
         assertEquals(1,getApi("owner","/imports/"+batch).path("resourceCount").asInt());
         String sample=getApi("owner","/projects/"+project+"/input-samples").path("items").get(0).path("sampleId").asText();
         String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","TIME_SERIES","schemaVersion",TIME_SERIES_SPEC_VERSION,
                 "labels",List.of(Map.of("id","normal","name","正常"),Map.of("id","abnormal","name","异常"))),201).path("specVersionId").asText();
-        JsonNode task=getApi("owner","/projects/"+project+"/samples/"+sample+"/task?specVersionId="+spec);
-        assertEquals(-3,task.at("/task/data/series/value/0").asInt());
+        JsonNode task=getApi("owner","/projects/"+project+"/samples/"+sample+"/data");
+        assertEquals(-3,task.at("/series/value/0").asInt());
         JsonNode plan=postApi("owner","/projects/"+project+"/package-plans",Map.of("samples",List.of(Map.of("sampleId",sample)),"specVersionId",spec,"packageSize",10,"annotatorsPerSample",1),201);
         JsonNode published=postApi("owner","/package-plans/"+plan.path("planId").asText()+"/publish",Map.of("selectionHash",plan.path("selectionHash").asText()),200);
         String pkg=published.path("packages").get(0).path("packageId").asText();
         // The requester can annotate too: no role-based exclusion.
         String assignment=postApi("owner","/packages/"+pkg+"/claims",Map.of(),201).path("assignmentId").asText();
-        getApi("owner","/assignments/"+assignment+"/samples/"+sample+"/task");
-        mvc.perform(get(API+"/assignments/"+assignment+"/samples/"+sample+"/task").header("Authorization","Bearer outsider"))
+        getApi("owner","/assignments/"+assignment+"/samples/"+sample+"/data");
+        mvc.perform(get(API+"/assignments/"+assignment+"/samples/"+sample+"/data").header("Authorization","Bearer outsider"))
                 .andExpect(status().isNotFound());
         String draftPath="/assignments/"+assignment+"/drafts/"+sample;
         mvc.perform(put(API+draftPath).header("Authorization","Bearer owner").contentType("application/json")
@@ -133,7 +125,7 @@ class NativeWorkflowIntegrationTest {
         verifyPrelabel("TIME_SERIES", "qwen-timeseries", "qwenTimeseriesAgentId",
                 Map.of(),
                 Map.of("series", Map.of("time", List.of(0, 1, 2), "value", List.of(1, 9, 1))), Map.of(),
-                Map.of("schemaVersion", "1.0.0", "windows", List.of(
+                Map.of("schemaVersion", "2.0.0", "windows", List.of(
                         Map.of("id", "window-1", "startTime", 0, "endTime", 2, "labelId", "spike"))), null);
     }
 
@@ -145,12 +137,12 @@ class NativeWorkflowIntegrationTest {
                 .path("projectId").asText();
         var files = new HashMap<>(resources);
         if (expectedImage == null) {
-            files.put("tasks.json", json.writeValueAsBytes(List.of(Map.of("data", data))));
+            files.put("tasks.json", json.writeValueAsBytes(List.of(data)));
         }
         String batch = upload(project, files);
         if (expectedImage != null) {
             postApi("owner", "/projects/" + project + "/imports/" + batch + "/tasks",
-                    Map.of("tasks", List.of(Map.of("data", data))), 200);
+                    Map.of("tasks", List.of(data)), 200);
         }
         JsonNode listedSample = getApi("owner", "/projects/" + project + "/input-samples").at("/items/0");
         String sample = listedSample.path("sampleId").asText();
@@ -166,7 +158,7 @@ class NativeWorkflowIntegrationTest {
             assertEquals("pcb.png", getApi("owner", "/projects/" + project + "/input-samples")
                     .at("/items/0/metadata/displayName").asText());
             assertEquals("pcb.png", getApi("owner", "/projects/" + project + "/samples/" + sample
-                    + "/native-input").path("displayName").asText());
+                    + "/data").path("metadata").path("displayName").asText());
         }
         String specPath = "/projects/" + project + "/spec-versions";
         var specBody = new HashMap<String, Object>(Map.of("taskType", taskType, "schemaVersion", TIME_SERIES_SPEC_VERSION,
@@ -210,7 +202,7 @@ class NativeWorkflowIntegrationTest {
         var input = json.readTree(mvc.perform(get(samplePath + "/data").header("X-Worker-Key", credential)
                 .queryParam("generation", Long.toString(generation))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
-        assertEquals(json.valueToTree(data), input.at("/task/data"));
+        assertEquals(json.valueToTree(data.get("series")), input.path("series"));
         if (expectedImage != null) {
             String resource = input.at("/resources/0/resourceId").asText();
             var image = mvc.perform(get(samplePath + "/resources/" + resource).header("X-Worker-Key", credential)
@@ -233,57 +225,22 @@ class NativeWorkflowIntegrationTest {
         assertEquals(json.valueToTree(candidate), output.path("result"));
     }
 
-    @Test void csvIsAResourceUntilExplicitNativeTasksArePrepared() throws Exception {
+    @Test void csvIsAResourceUntilNativeWindowTasksArePrepared() throws Exception {
         String project=postApi("owner","/projects",Map.of("name","资源与任务分离","taskType","TIME_SERIES",
                 "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
         String batch=upload(project,Map.of("daily.csv","t,a,b\n0,1,2\n1,3,4\n".getBytes(StandardCharsets.UTF_8)));
         assertEquals(0,getApi("owner","/projects/"+project+"/input-samples").path("items").size());
         JsonNode resource=getApi("owner","/projects/"+project+"/input-resources").path("items").get(0);
         assertEquals("t",resource.at("/metadata/columns/0").asText());
-        postApi("owner","/projects/"+project+"/imports/"+batch+"/tasks",Map.of("tasks",List.of(Map.of("data",Map.of(
-                "series",Map.of("time",List.of(0,1000),"value",List.of(1,3)),"readings","daily.csv")))),200);
+        postApi("owner","/projects/"+project+"/imports/"+batch+"/tasks",Map.of("tasks",List.of(Map.of(
+                "series",Map.of("time",List.of(0,1000),"value",List.of(1,3)),"station","daily.csv"))),200);
         String sample=getApi("owner","/projects/"+project+"/input-samples").path("items").get(0).path("sampleId").asText();
         String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","TIME_SERIES","schemaVersion",TIME_SERIES_SPEC_VERSION,
-                "labels",List.of(Map.of("id","normal","name","正常")),
-                "editorConfig",Map.of("labelConfig",XML.replace("valueType=\"json\"","valueType=\"url\""))),201).path("specVersionId").asText();
-        JsonNode context=getApi("owner","/projects/"+project+"/samples/"+sample+"/task?specVersionId="+spec);
-        String url=context.path("resources").get(0).path("url").asText();
-        mvc.perform(get(url).header("Authorization","Bearer owner")).andExpect(status().isOk()).andExpect(content().string("t,a,b\n0,1,2\n1,3,4\n"));
-        mvc.perform(get(url).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
-    }
-
-    @Test void configurationWorkspaceUsesAuthenticatedHttpForCatalogValidationAndPreview() throws Exception {
-        mvc.perform(get(API+"/label-configs/templates")).andExpect(status().isUnauthorized());
-        JsonNode templates=getApi("owner","/label-configs/templates");
-        assertEquals(5,templates.path("templates").size());assertEquals(1,templates.path("groups").size());
-        for(JsonNode template:templates.path("templates"))assertEquals("community",template.path("type").asText());
-        String filtered=mvc.perform(get(API+"/label-configs/templates").queryParam("category","Time Series Analysis").header("Authorization","Bearer owner"))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertEquals(5,json.readTree(filtered).at("/data/templates").size());
-        var standalone=Map.of("labelConfig",XML,"taskType","TIME_SERIES");
-        assertTrue(postApi("owner","/label-configs/validate",standalone,200).path("valid").asBoolean());
-        JsonNode generated=postApi("owner","/label-configs/sample-task",standalone,200);
-        assertTrue(generated.path("isExample").asBoolean());assertEquals(100,generated.at("/sample_task/readings/t").size());
-        var csv=Map.of("labelConfig",XML.replace("valueType=\"json\"","valueType=\"url\""),"taskType","TIME_SERIES");
-        JsonNode generatedCsv=postApi("owner","/label-configs/sample-task",csv,200);
-        assertTrue(generatedCsv.at("/resources/0/content").asText().startsWith("t,a,b"));
-        mvc.perform(get(API+"/label-configs/preview-image").header("Authorization","Bearer owner")).andExpect(status().isOk()).andExpect(content().contentType("image/jpeg"));
-        String project=postApi("owner","/projects",Map.of("name","真实配置预览","taskType","TIME_SERIES",
-                "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
-        upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("data",Map.of(
-                "series",Map.of("time",List.of(0,1000),"value",List.of(-7,0)),
-                "readings",Map.of("t",List.of(0,1),"a",List.of(-7,0),"b",List.of(3,4))))))));
-        String sample=getApi("owner","/projects/"+project+"/input-samples").at("/items/0/sampleId").asText();
-        var request=Map.of("projectId",project,"sampleId",sample,"labelConfig",XML);
-        JsonNode actual=postApi("owner","/label-configs/sample-task",request,200);
-        assertFalse(actual.path("isExample").asBoolean());assertEquals(-7,actual.at("/sample_task/readings/a/0").asInt());
-        JsonNode summary=getApi("owner","/label-configs/data-summary?projectId="+project+"&sampleId="+sample);
-        assertTrue(summary.path("common_data_columns").toString().contains("readings"));
-        assertTrue(summary.path("common_data_columns").toString().contains("series"));
-        postApi("other","/label-configs/sample-task",request,404);
-        postApi("owner","/label-configs/validate",Map.of("projectId",project,"labelConfig",XML.replace("TimeSeries name=", "UnknownTag name=")),422);
-        postApi("owner","/label-configs/sample-task",Map.of("projectId",project,"sampleId",sample,"labelConfig",XML.replace("column=\"a\"","column=\"missing\"")),422);
-        assertEquals(0,getApi("owner","/projects/"+project).path("specVersions").size());
+                "labels",List.of(Map.of("id","normal","name","正常"))),201).path("specVersionId").asText();
+        JsonNode input=getApi("owner","/projects/"+project+"/samples/"+sample+"/data");
+        assertEquals(2,input.at("/series/time").size());
+        assertEquals(3,input.at("/series/value/1").asInt());
+        assertEquals(spec,getApi("owner","/projects/"+project).at("/specVersions/0/specVersionId").asText());
     }
 
     @Test void csvMappingGroupsRowsWithoutInventingEnergyFieldsAndDeduplicatesRetries() throws Exception {
@@ -293,35 +250,37 @@ class NativeWorkflowIntegrationTest {
         var mapping=Map.of("timeColumn","t","channelColumns",List.of("temperature"),"groupColumns",List.of("machine","day"),"timeType","number","timeUnit","s","units",Map.of("temperature","°C"),"fieldName","measurements");
         JsonNode first=postApi("owner","/projects/"+project+"/input-resources/"+resource+"/task-mapping",mapping,200);
         assertEquals(2,first.path("createdTaskCount").asInt());
-        assertTrue(first.path("suggestedConfig").asText().contains("$measurements"));
+        assertEquals(2,first.path("mappedTaskCount").asInt());
         JsonNode second=postApi("owner","/projects/"+project+"/input-resources/"+resource+"/task-mapping",mapping,200);
         assertEquals(0,second.path("createdTaskCount").asInt());
         JsonNode samples=getApi("owner","/projects/"+project+"/input-samples").path("items");
         assertEquals(2,samples.size());
         boolean sawMissing=false;
         for(JsonNode sample:samples) {
-            JsonNode task=getApi("owner","/projects/"+project+"/samples/"+sample.path("sampleId").asText()+"/native-input");
-            assertEquals(0,task.at("/task/data/measurements/t/0").asInt());
-            if(task.at("/task/data/machine").asText().equals("A")) {
-                assertTrue(task.at("/task/data/measurements/temperature/0").isNull());
-                assertEquals(-3,task.at("/task/data/measurements/temperature/1").asInt());sawMissing=true;
+            JsonNode task=getApi("owner","/projects/"+project+"/samples/"+sample.path("sampleId").asText()+"/data");
+            assertEquals(0,task.at("/series/time/0").asInt());
+            if(task.path("machine").asText().equals("A")) {
+                assertTrue(task.at("/series/value/0").isNull());
+                assertEquals(-3,task.at("/series/value/1").asInt());sawMissing=true;
             }
         }
         assertTrue(sawMissing);
     }
 
-    @Test void projectSummaryTracksNativeTimeSeriesFieldsAndDraftReplacementWithoutCountingResources() throws Exception {
+    @Test void nativeTimeSeriesInputAndDraftReplacementDoNotCountResourcesAsSamples() throws Exception {
         String project=postApi("owner","/projects",Map.of("name","项目摘要","taskType","TIME_SERIES",
                 "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
         var series=Map.of("time",List.of(1000,2500),"value",List.of(-2,3));
-        upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("data",Map.of("series",series,"extra","one")),Map.of("data",Map.of("series",series)))),"sidecar.csv","x,y\n1,2\n".getBytes(StandardCharsets.UTF_8)));
-        JsonNode summary=getApi("owner","/label-configs/data-summary?projectId="+project);
-        assertEquals("project",summary.path("scope").asText());assertEquals(2,summary.path("task_count").asInt());
-        assertEquals(2,summary.at("/all_data_columns/series").asInt());assertEquals(1,summary.at("/all_data_columns/extra").asInt());
-        assertEquals(json.readTree("[\"series\"]"),summary.path("common_data_columns"));
+        upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("series",series,"extra","one"),Map.of("series",series))),"sidecar.csv","x,y\n1,2\n".getBytes(StandardCharsets.UTF_8)));
+        JsonNode samples=getApi("owner","/projects/"+project+"/input-samples").path("items");
+        assertEquals(2,samples.size());
+        JsonNode nativeInput=getApi("owner","/projects/"+project+"/samples/"+samples.get(0).path("sampleId").asText()+"/data");
+        assertEquals(2,nativeInput.at("/series/time").size());
+        assertEquals(3,nativeInput.at("/series/value/1").asInt());
+        assertEquals(1,getApi("owner","/projects/"+project+"/input-resources").path("items").size());
         String spec=postApi("owner","/projects/"+project+"/spec-versions",Map.of("taskType","TIME_SERIES","schemaVersion",TIME_SERIES_SPEC_VERSION,
                 "labels",List.of(Map.of("id","normal","name","正常"),Map.of("id","abnormal","name","异常"))),201).path("specVersionId").asText();
-        String sample=getApi("owner","/projects/"+project+"/input-samples").at("/items/0/sampleId").asText();
+        String sample=samples.get(0).path("sampleId").asText();
         JsonNode plan=postApi("owner","/projects/"+project+"/package-plans",Map.of("specVersionId",spec,"samples",List.of(Map.of("sampleId",sample)),"packageSize",1),201);
         JsonNode published=postApi("owner","/package-plans/"+plan.path("planId").asText()+"/publish",Map.of("selectionHash",plan.path("selectionHash").asText()),200);
         String assignment=postApi("owner","/packages/"+published.at("/packages/0/packageId").asText()+"/claims",Map.of(),201).path("assignmentId").asText();
@@ -329,13 +288,7 @@ class NativeWorkflowIntegrationTest {
                 .content(json.writeValueAsString(Map.of("baseRevision",revision,"explicitDone",true,"resultFormat",TIME_SERIES_RESULT_FORMAT,"result",result(revision==0?"normal":"abnormal"))))).andExpect(status().isOk());
         JsonNode assignmentItems=getApi("owner","/assignments/"+assignment+"/items");
         assertEquals(2,assignmentItems.at("/items/0/draftRevision").asInt());
-        summary=getApi("owner","/label-configs/data-summary?projectId="+project);
-        assertEquals(0,summary.path("created_labels_drafts").size());
         postApi("owner","/assignments/"+assignment+"/submissions",Map.of("items",List.of(Map.of("sampleId",sample,"revision",2))),201);
-        summary=getApi("owner","/label-configs/data-summary?projectId="+project);
-        assertEquals(0,summary.path("created_labels_drafts").size());assertEquals(0,summary.path("created_labels").size());
-        assertEquals(0,summary.path("created_annotations").size());
-        mvc.perform(get(API+"/label-configs/data-summary").param("projectId",project).header("Authorization","Bearer other")).andExpect(status().isNotFound());
     }
 
     private record Done(String sample,String spec,String assignment,String submission){}
@@ -356,7 +309,7 @@ class NativeWorkflowIntegrationTest {
         String project=postApi("owner","/projects",Map.of("name","跨规范成果","taskType","TIME_SERIES",
                 "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
         var series=Map.of("time",List.of(1000,2500),"value",List.of(-2,3));
-        upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("data",Map.of("series",series,"name","one")),Map.of("data",Map.of("series",series,"name","two"))))));
+        upload(project,Map.of("tasks.json",json.writeValueAsBytes(List.of(Map.of("series",series,"name","one"),Map.of("series",series,"name","two")))));
         JsonNode samples=getApi("owner","/projects/"+project+"/input-samples").path("items");
         String first=samples.get(0).path("sampleId").asText(),second=samples.get(1).path("sampleId").asText();
         var labels=List.of(Map.of("id","normal","name","正常"),Map.of("id","abnormal","name","异常"));

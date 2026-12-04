@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.plugins.TaskCategoryRegistry;
-import com.tss.labeling.plugins.TimeSeriesCategoryPlugin;
+import com.tss.labeling.plugins.NativeTimeSeriesCategoryPlugin;
 import com.tss.labeling.plugins.TimeSeriesWindowPlugin;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -53,21 +53,20 @@ class TimeSeriesWindowImportTest {
         var parsed = importer.parse(batch, UUID.randomUUID());
         assertEquals(2, parsed.samples().size());
         assertEquals(0, parsed.errorCount());
-        assertEquals("label-studio-task-v1", parsed.samples().get(0).metadata().get("inputFormat"));
+        assertEquals("time-series-window-input-v2", parsed.samples().get(0).metadata().get("inputFormat"));
         var first = json.readTree(storage.sample(batch, parsed.samples().get(0).id()).toFile());
         var second = json.readTree(storage.sample(batch, parsed.samples().get(1).id()).toFile());
-        assertEquals(24, first.path("data").path("series").path("time").size());
-        assertEquals(24, first.path("data").path("series").path("value").size());
-        assertEquals("station-1", first.path("data").path("stationKey").asText());
-        assertTrue(second.path("data").path("series").path("value").get(3).isNull());
+        assertEquals(24, first.path("series").path("time").size());
+        assertEquals(24, first.path("series").path("value").size());
+        assertEquals("station-1", first.path("stationKey").asText());
+        assertTrue(second.path("series").path("value").get(3).isNull());
         assertFalse(first.has("annotations"));
         var categories = new TaskCategoryRegistry(java.util.List.of(
-                new TimeSeriesCategoryPlugin(null, null, null)));
-        var plugin = new TimeSeriesWindowPlugin(categories, new WorkflowStore(null, json),
-                null, importer, storage);
+                new NativeTimeSeriesCategoryPlugin(null, new WorkflowStore(null, json), storage)));
+        var plugin = new TimeSeriesWindowPlugin(categories, new WorkflowStore(null, json), importer, storage);
         plugin.validateImport(UUID.randomUUID(), parsed);
         Files.writeString(storage.sample(batch, parsed.samples().get(1).id()),
-                "{\"data\":{\"series\":{\"time\":[1,1],\"value\":[1,2]}}}");
+                "{\"series\":{\"time\":[1,1],\"value\":[1,2]}}");
         assertThrows(TimeSeriesWindowPlugin.ImportFailure.class,
                 () -> plugin.validateImport(UUID.randomUUID(), parsed));
     }
@@ -95,10 +94,10 @@ class TimeSeriesWindowImportTest {
         assertEquals(2000, parsed.samples().size());
         assertEquals(0, parsed.errorCount());
         var first = json.readTree(storage.sample(batch, parsed.samples().get(0).id()).toFile());
-        assertEquals(24, first.path("data").path("series").path("time").size());
+        assertEquals(24, first.path("series").path("time").size());
         var categories = new TaskCategoryRegistry(java.util.List.of(
-                new TimeSeriesCategoryPlugin(null, null, null)));
-        new TimeSeriesWindowPlugin(categories, new WorkflowStore(null, json),
-                null, importer, storage).validateImport(UUID.randomUUID(), parsed);
+                new NativeTimeSeriesCategoryPlugin(null, new WorkflowStore(null, json), storage)));
+        new TimeSeriesWindowPlugin(categories, new WorkflowStore(null, json), importer, storage)
+                .validateImport(UUID.randomUUID(), parsed);
     }
 }

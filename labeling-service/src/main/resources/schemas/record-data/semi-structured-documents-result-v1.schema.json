@@ -1,36 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:tss:semi-structured-documents-result@1.0.0",
+  "$id": "urn:tss:semi-structured-relation-result@1.0.0",
   "type": "object",
   "additionalProperties": false,
+  "required": ["schemaVersion", "entities", "relations"],
   "properties": {
-    "labelId": {
-      "type": "string"
+    "schemaVersion": {
+      "const": "semi-structured-relation-result@1.0.0"
     },
     "notes": {
       "type": "string",
       "maxLength": 10000
-    },
-    "nodes": {
-      "type": "array",
-      "maxItems": 1000,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "path",
-          "labelId"
-        ],
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "labelId": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      }
     },
     "entities": {
       "type": "array",

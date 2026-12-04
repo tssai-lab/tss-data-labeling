@@ -29,6 +29,10 @@ public class ArchiveParser {
     public ParsedArchive parse(UUID batch) throws IOException { return parse(batch, "IMAGE_CLASSIFICATION"); }
 
     public ParsedArchive parse(UUID batch,String taskType) throws IOException {
+        return parse(batch, taskType, "platform-task-input-v1");
+    }
+
+    public ParsedArchive parse(UUID batch, String taskType, String inputFormat) throws IOException {
         ZipSafety.check(storage.archive(batch), settings);
         List<ParsedSample> samples = new ArrayList<>();
         List<ParsedSample> resources = new ArrayList<>();
@@ -91,7 +95,7 @@ public class ArchiveParser {
                     boolean jsonResource=false;
                     if (nativeTask && lower.endsWith(".json")) {
                         try {
-                            var tasks=nativeInputs.tasks(temp);
+                            var tasks=nativeInputs.tasks(temp, inputFormat);
                             jsonResource=tasks.isEmpty();
                             int index=0;
                             for(var task:tasks) {
@@ -99,17 +103,20 @@ public class ArchiveParser {
                                 String source=path+"#task-"+index++;
                                 UUID id=UUID.nameUUIDFromBytes((batch+"\n"+source).getBytes(StandardCharsets.UTF_8));
                                 Path target=storage.sampleDirectory(batch).resolve(id+".bin");
-                                nativeInputs.writeTask(target,task);
+                                if ("time-series-window-input-v2".equals(inputFormat))
+                                    nativeInputs.writeTimeSeriesWindowTask(target, task);
+                                else nativeInputs.writeTask(target,task);
                                 long bytes=Files.size(target);
                                 samples.add(new ParsedSample(id,source,batch+"/samples/"+id+".bin",ImportStorage.sha256(target),
-                                        "application/json",nativeInputs.metadata(task,bytes)));
+                                        "application/json", "time-series-window-input-v2".equals(inputFormat)
+                                                ? nativeInputs.timeSeriesWindowMetadata(task, bytes) : nativeInputs.metadata(task,bytes,inputFormat)));
                             }
                         } catch(IOException exception) { throw new InvalidImage("INVALID_TASK_JSON",exception.getMessage()); }
                         if(!jsonResource)continue;
                     }
                     boolean csv=nativeTask && lower.endsWith(".csv");
                     boolean text=nativeTask && (lower.endsWith(".txt") || lower.endsWith(".md"));
-                    if (!png && !jpeg && !csv && !jsonResource && !text) throw new InvalidImage("UNSUPPORTED_FORMAT", "当前任务支持的输入为 PNG/JPEG/TIFF/WebP/BMP、CSV 或 LS 任务 JSON");
+                    if (!png && !jpeg && !csv && !jsonResource && !text) throw new InvalidImage("UNSUPPORTED_FORMAT", "当前任务支持的输入为图片、CSV 或 JSON");
                     Map<String, Object> metadata;
                     try { metadata=csv ? nativeInputs.csvMetadata(temp,length) : (jsonResource || text) ? Map.of("inputFormat","resource-file-v1","sizeBytes",length) : imageMetadata(temp, png ? "png" : "JPEG", length); }
                     catch(IOException exception) { throw new InvalidImage(csv?"INVALID_CSV":"INVALID_IMAGE",exception.getMessage()); }
