@@ -1,19 +1,19 @@
 # 结构化与半结构化数据插件
 
-> 2026-12-02 源码复核：本文件描述结构化/半结构化插件契约、后端能力和完整前端验收目标，不代表两类数据的端到端工作台已经交付。当前前端工作区未发现已接入的 RecordEditor，也未在项目创建页开放这两类数据；需完成前端注册、导入预览、编辑、保存、审核和导出页面后，才能按下文验收完整流程。后端接口和解析能力是否可用，以当前后端源码及独立测试结果为准。
+> 2026-12-03 源码复核：结构化实体抽取与半结构化关系标注已具备平台自己的大类插件、标注方式插件、前端编辑器和 Python 记录适配器；不使用 Label Studio XML、编辑器或 Task API。这里说明源码契约，不代表本次重新跑过完整测试、CI 或生产验收。
 
-更新：2026-12-02。依据《东南大学-数据标注平台产品需求文档 V1.0》4.1、4.2、4.8 和 AC-02/AC-03 整理两类数据的插件契约及验收目标。图像和时序使用当前插件；旧时序标注插件已删除，绑定旧插件的项目与结果仍保留在数据库中，但应用不再提供历史读取或编辑能力。
+更新：2026-12-03。结构化支持 CSV/XLSX/Parquet，并在字段或文本跨度上抽取人物、组织、地点、产品等实体；半结构化支持 JSON/JSONL/XML/YAML，并标注字段或实体之间的关系。两类任务使用独立的平台结果格式与编辑器。旧数据库记录保留原值；不会将历史 Label Studio 规范或旧输入行伪装成新契约。
 
 ## 插件契约
 
 | 类型 | 插件 ID@版本 | 编辑器键 | 输入 / 结果格式 |
 |---|---|---|---|
-| STRUCTURED | structured-records@1.0.0 | structured-records-editor | structured-records-input-v1 / structured-records-result-v1 |
-| SEMI_STRUCTURED | semi-structured-documents@1.0.0 | semi-structured-documents-editor | semi-structured-documents-input-v1 / semi-structured-documents-result-v1 |
+| STRUCTURED | structured-entity-extraction@1.0.0 | structured-entity-extraction-editor | structured-record-input-v1 / structured-entity-result-v1 |
+| SEMI_STRUCTURED | semi-structured-relation-annotation@1.0.0 | semi-structured-relation-annotation-editor | semi-structured-document-input-v1 / semi-structured-relation-result-v1 |
 
-后端实现 `TaskPlugin`，由 `BuiltInPlugins` 注册。前端注册和项目创建入口尚未完成，因此不能把后端注册视为用户已经可以选择并使用这两类工作台。历史项目仅在其冻结插件版本仍安装时按原契约读取；已删除的旧时序插件绑定项目仍保留在数据库中，但应用不再提供读取能力。
+数据大类也独立注册：`structured@1.0.0` 和 `semi-structured@1.0.0`。前端按冻结的 `editorKey` 加载实体抽取或关系标注编辑器；后端由 `BuiltInPlugins` 注册相同版本的可信插件。项目、权限、任务领取、草稿、审核和成果继续走平台公共流程；插件处理自己的输入解析、结果校验和导出。
 
-插件复用平台的导入续传、项目隔离、规范版本、任务打包、领取、CAS 草稿、整包提交、审核修订、成果快照及导出权限。表格和树形界面是独立可信组件，不执行上传的脚本。新类型当前使用人工发布；未登记这两类的 AI 模型。
+结构化插件在表格记录/字段中标注实体类型，默认可配置人物、组织、地点、产品等实体类别。半结构化插件以 JSON/XML/YAML 树和原文为输入，建立实体或字段节点之间的有向关系，并使用独立关系标签。两个插件共用平台任务流，但不共用结果 Schema。插件代码随平台构建发布，不执行用户上传的脚本。当前有平台 AI 执行基础设施；这两种新结果格式是否有可用 AI 模型，仍以实际注册的模型能力为准，不能据此推断已接入。
 
 ## 导入规则与操作
 
@@ -21,7 +21,7 @@
 2. 在数据管理中上传 ZIP。表格可包含 CSV/XLSX/Parquet，文档可包含 JSON/JSONL/XML/YAML/YML。
 3. 解析完成后查看错误报告，预览前 100 条记录。有效记录生成独立样本，错误行不生成样本；错误报告包含源文件及行号。不要把已报错的行数当作成功数。
 4. 在标注设置中填写标签（每行 `标识|名称`）、说明、JSON Schema 与可选字段映射，保存为新规范版本。
-5. 发布人工任务，领取后完成整条记录分类；按需选择字段/单元格/节点批量赋标签，文档可标文本实体与实体关系。
+5. 发布人工任务。结构化样本中选择文本跨度或字段并赋实体类型；半结构化样本中选择字段/节点作为关系两端，再选择关系类型。
 6. 保存每条记录，再提交完整任务包。需求方核查后固定成果，选择插件导出格式并下载 ZIP。
 
 格式约定：
@@ -43,14 +43,23 @@
 ```json
 {
   "taskType": "SEMI_STRUCTURED",
-  "templateId": "semi-structured-documents",
+  "templateId": "semi-structured-relation-annotation",
   "templateVersion": "1.0.0",
-  "schemaVersion": "semi-structured-documents-result-v1",
-  "labels": [{"id":"normal","name":"正常"},{"id":"person","name":"人名"}],
-  "instructions": "选择记录分类；按需标出客户姓名。",
+  "schemaVersion": "semi-structured-relation-result-v1",
+  "labels": [{"id":"works_for","name":"任职于"},{"id":"located_in","name":"位于"}],
+  "instructions": "识别文档中的实体或字段，并标出它们之间的关系。",
   "editorConfig": {
-    "fieldMapping": {"name":"/customer/name"},
-    "schema": {"type":"object","required":["name"],"properties":{"name":{"type":"string","minLength":1}}},
+    "entityLabels": [
+      {"id":"person","name":"人物"},
+      {"id":"organization","name":"组织"},
+      {"id":"location","name":"地点"},
+      {"id":"product","name":"产品"}
+    ],
+    "relationLabels": [
+      {"id":"works_for","name":"任职于"},
+      {"id":"located_in","name":"位于"}
+    ],
+    "schema": {"type":"object","properties":{"customer":{"type":"object"}}},
     "blockOnErrors": false
   }
 }
@@ -71,15 +80,17 @@ Schema 使用 JSON Schema Draft 2020-12；仅允许本地 `$ref`/`$dynamicRef`�
 
 ```json
 {
-  "labelId":"normal",
-  "nodes":[{"path":"/customer/name","labelId":"person"}],
-  "entities":[{"id":"e1","path":"/customer/name","start":0,"end":2,"labelId":"person"}],
-  "relations":[],
+  "schemaVersion":"1.0.0",
+  "entities":[
+    {"id":"e1","path":"/customer/name","start":0,"end":4,"labelId":"person"},
+    {"id":"e2","path":"/customer/company","start":0,"end":6,"labelId":"organization"}
+  ],
+  "relations":[{"id":"r1","from":"e1","to":"e2","labelId":"works_for"}],
   "notes":""
 }
 ```
 
-路径使用 RFC 6901 JSON Pointer（根节点为空，`~` 转义 `~0`，`/` 转义 `~1`）。实体范围为 UTF-16 码元、左闭右开，与浏览器文本选择一致，不能截断代理对。关系 `from/to` 必须指向本结果内已存在的不同实体；关系也使用规范标签。表格插件只允许行和节点标注，不接受实体关系结果。
+路径使用 RFC 6901 JSON Pointer（根节点为空，`~` 转义 `~0`，`/` 转义 `~1`）。实体范围为 UTF-16 码元、左闭右开，与浏览器文本选择一致，不能截断代理对。关系 `from/to` 必须指向本结果内已存在的不同实体；关系也使用规范标签。结构化结果保存实体抽取标记；半结构化结果保存实体/字段节点及关系，不把它们混成旧的通用分类结果。
 
 服务端在保存、提交、审核修订时重新验证标签、路径、实体边界、关系及完成条件。空对象只可作为未完成草稿；完成结果必须有整条记录标签。每种标注列表最多 1,000 项，备注最多 10,000 字符。校验失败返回 422，CAS 冲突返回 409。
 
@@ -100,8 +111,8 @@ Schema 使用 JSON Schema Draft 2020-12；仅允许本地 `$ref`/`$dynamicRef`�
 
 ## 发布与验证
 
-前后端分别上传其对应分支并配套发布，先确认两边目录及组件一致。V28 是新增迁移，不能修改既有 V1—V27。新增 openpyxl/et-xmlfile/pyarrow 的 Linux Python 3.11 wheels 已加入现有哈希锁与离线发布链路；发布前的 runtime_check 同时核对 XLSX、Parquet 和规则校验。
+前后端分别发布，先确认前端编辑器键、后端模板 ID/版本和 Schema 一致。记录数据通过独立目录 `record-data-adapter/record_worker.py` 执行；release bundle 和部署 workflow 需将该目录随服务打包。不要把记录输入格式写成 `label-studio-task-v1`。旧数据库记录原样保留，历史规范的删除/兼容须使用单独的版本迁移，不在本次把结果内容改写成新格式。
 
-后端：`RecordWorkflowIntegrationTest` 覆盖两个插件的导入、授权、规范、校验、CAS 草稿、提交、审核、冻结和全部导出；`test_record_codec.py` 覆盖各输入格式与异常。前端：插件注册、四种创建入口、字段路径、草稿归属和实际编辑器交互测试。
+后端源码包含两个插件、授权输入、规范校验、结果契约与专用适配进程；前端源码包含大类/模板注册及两个专用编辑器。测试和真实数据验收状态查看 [状态清单](09-status.md)；本次只更新文档，没有重跑测试。
 
 本地验证与 GitHub CI/目标服务器部署分别记录；本地通过不代表线上已经具备新入口。音频、视频和点云未在该文档一期数据范围内，本次未新增这些插件。

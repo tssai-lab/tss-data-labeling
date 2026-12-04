@@ -168,6 +168,17 @@ WHERE s.id=? AND p.deleted_at IS NULL AND (s.submitted_by=? OR p.owner_actor_id=
                             + " result FROM submission_item WHERE submission_id=? ORDER BY"
                             + " sample_id",id);
         for(var item:items)item.put("result",read((String)item.get("result")));
+        Map<String,Object> spec=one(
+                        """
+SELECT task_type AS "taskType",schema_version AS "schemaVersion",template_id AS "templateId",
+  template_version AS "templateVersion",input_schema_id AS "inputSchemaId",
+  result_schema_id AS "resultSchemaId",schema_digest AS "schemaDigest",
+  labels::text AS labels,instructions,editor_config::text AS "editorConfig"
+FROM spec_version WHERE id=?
+""",result.get("specVersionId"));
+        spec.put("labels",read((String)spec.get("labels")));
+        spec.put("editorConfig",read((String)spec.get("editorConfig")));
+        result.put("specification",spec);
         result.put("items",items);
         result.put("reviewStatus",reviewStatus(id));
         return json.valueToTree(result);

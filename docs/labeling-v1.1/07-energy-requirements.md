@@ -2,6 +2,8 @@
 
 整理：2026-11-20。本文合并原 14 的领域要求与原 15 的待确认项；数据核对记录保留原始日期与适用范围。通用插件接入查 [24-task-plugins.md](08-task-plugins.md)，API 查 [04-api.md](04-api.md)，完成状态查 [STATUS.md](09-status.md)。指南中的建议标签和质量目标在业务专家确认前不是冻结验收标准。
 
+**当前边界：**本文第 3 节及后续 Label Studio 格式映射内容属于早期调研和兼容格式讨论，不是当前项目规范或编辑器实现。平台已停用用户可编辑的 XML 配置入口，并移除了活跃源码中的 Label Studio SDK 与成果转换器。历史格式字段和数据库记录仍保留用于识别及留存，不代表当前应用支持旧格式转换；目录状态见[适配模块说明](../labeling-service/ls-source-adapter/README.md)。
+
 ## 1. 本次依据与核对结果
 
 数据包：`energy_kwh_anonymized_20260901-20261013_v1.0.0`。本机交付位置：`/home/leriger/20261110能耗脱敏数据集(1)/`。需求依据是包内README、data_dictionary、labeling_guide，不只参考CSV。原指南明确属于建议稿，业务标签、阈值和质量目标须经业务专家确认；不能把建议当作已有金标准。
@@ -42,7 +44,7 @@
 
 抽检、金标准、双人独立性和一致性统计是通用需求，不能写进能耗页面后只对这个数据包有效。金标准答案仅供有权的owner/质检流程，盲标与被评测Agent不得读取。
 
-## 3. 参考Label Studio的格式思路与本平台记录
+## 3. 历史格式调研：Label Studio 与本平台记录
 
 本节保留早期格式设计依据：当时未联网，也没有验证某一发行版的完整导出schema；核对了本地Git历史接口示例中的Label Studio分类结构：`from_name`、`to_name`、`type=choices`、`value.choices`，此前来源记录见 [历史调研](archive/06-research-evidence.md)。下面借鉴“控件/目标绑定＋类型化结果”的思路，属于本平台格式草案，不声称是Label Studio原生兼容JSON。当前保存契约以接口文档为准。
 

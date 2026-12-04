@@ -1,9 +1,8 @@
 package com.tss.labeling.imports;
 
 import com.fasterxml.jackson.databind.*;
-import com.tss.labeling.ls.SourceExportWorker;
+import com.tss.labeling.review.ExportWorker;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -14,6 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import javax.imageio.ImageIO;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
 import java.util.*;
 import java.util.zip.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,14 +22,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
-@EnabledIfSystemProperty(named="ls.test.python",matches=".+")
 class ImageFormatWorkflowIntegrationTest {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry properties) {
         ImportIntegrationTest.properties(properties);
-        properties.add("labeling.exports.worker-enabled",()->false);
-        properties.add("labeling.ls-source.python",()->System.getProperty("ls.test.python"));
     }
-    @Autowired ImportStorage storage;@Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired ImportWorker imports;@Autowired com.tss.labeling.ls.SourceExportService exportService;
+    @Autowired ImportStorage storage;@Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired ImportWorker imports;@Autowired ExportWorker exports;
     static final String API="/api/labeling/v1";
     JsonNode postApi(String path,Object body,int expected)throws Exception {
         var response=mvc.perform(post(API+path).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())
@@ -64,5 +61,74 @@ class ImageFormatWorkflowIntegrationTest {
             mvc.perform(get(url).header("Authorization","Bearer other")).andExpect(status().isNotFound());
             mvc.perform(get(url)).andExpect(status().isUnauthorized());
         }
+    }
+
+    @Test void realAirportImageCompletesHumanReviewAndOriginalExport() throws Exception {
+        String root = System.getProperty("labeling.acceptance.dataset-root");
+        org.junit.jupiter.api.Assumptions.assumeTrue(root != null && !root.isBlank(),
+                "Set labeling.acceptance.dataset-root to the local acceptance dataset directory");
+        byte[] original = entry(Path.of(root, "01-图像分类-航拍与格式验证.zip"), "airport/airport-01.jpg");
+        String project = postApi("/projects", Map.of("name", "真实机场图像验收", "taskType", "IMAGE_CLASSIFICATION",
+                "templateId", "image-classification", "templateVersion", "1.0.0"), 201).path("projectId").asText();
+        String batch = upload(project, Map.of("airport/airport-01.jpg", original));
+        var importedSample = getApi("/imports/" + batch + "/samples").path("items").get(0);
+        String sample = importedSample.path("sampleId").asText();
+        assertEquals(ImageTestFiles.sha(original), importedSample.path("contentSha256").asText());
+        var input = getApi("/projects/" + project + "/samples/" + sample + "/data");
+        assertEquals("image/jpeg", input.path("mediaType").asText());
+
+        String spec = postApi("/projects/" + project + "/spec-versions", Map.of("taskType", "IMAGE_CLASSIFICATION",
+                "schemaVersion", "1", "labels", List.of(Map.of("id", "normal", "name", "正常"))), 201)
+                .path("specVersionId").asText();
+        var plan = postApi("/projects/" + project + "/package-plans", Map.of("batchId", batch,
+                "specVersionId", spec, "packageSize", 1, "annotatorsPerSample", 1), 201);
+        var publication = postApi("/package-plans/" + plan.path("planId").asText() + "/publish",
+                Map.of("selectionHash", plan.path("selectionHash").asText()), 200);
+        String packageId = publication.path("packages").get(0).path("packageId").asText();
+        String assignment = postApi("/packages/" + packageId + "/claims", Map.of(), 201)
+                .path("assignmentId").asText();
+        var authorized = getApi("/assignments/" + assignment + "/samples/" + sample + "/data");
+        var result = Map.of("labelId", "normal");
+        var draft = new LinkedHashMap<String, Object>();
+        draft.put("baseRevision", 0); draft.put("explicitDone", true);
+        draft.put("resultFormat", "image-classification-v1"); draft.put("result", result);
+        mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sample)
+                        .header("Authorization", "Bearer owner").contentType("application/json")
+                        .content(json.writeValueAsBytes(draft)))
+                .andExpect(status().isOk());
+        String submission = postApi("/assignments/" + assignment + "/submissions",
+                Map.of("items", List.of(Map.of("sampleId", sample, "revision", 1))), 201)
+                .path("submissionId").asText();
+        postApi("/submissions/" + submission + "/review/decide", Map.of("action", "ACCEPT"), 200);
+        String snapshot = postApi("/projects/" + project + "/final-snapshots", Map.of("name", "机场图像成果",
+                "specVersionId", spec, "sampleIds", List.of(sample)), 201).path("finalSnapshotId").asText();
+        String export = postApi("/projects/" + project + "/exports", Map.of("format", "classification-csv-zip",
+                "includeOriginals", true, "finalSnapshotIds", List.of(snapshot)), 202).path("exportId").asText();
+        exports.runOnce();
+        assertEquals("SUCCEEDED", getApi("/exports/" + export).path("status").asText());
+        byte[] archive = mvc.perform(get(API + "/exports/" + export + "/download")
+                        .header("Authorization", "Bearer owner"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        var files = new HashMap<String, byte[]>();
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(archive), StandardCharsets.UTF_8)) {
+            for (var item = zip.getNextEntry(); item != null; item = zip.getNextEntry()) files.put(item.getName(), zip.readAllBytes());
+        }
+        assertTrue(files.containsKey("results.csv"));
+        var manifest = json.readTree(files.get("manifest.json"));
+        assertEquals(1, manifest.path("sampleCount").asInt());
+        assertEquals(1, manifest.path("originalFiles").size());
+        var originalEntry = manifest.path("originalFiles").get(0);
+        assertEquals(ImageTestFiles.sha(original), originalEntry.path("sha256").asText());
+        String originalPath = originalEntry.path("path").asText();
+        assertArrayEquals(original, files.get(originalPath));
+    }
+
+    private static byte[] entry(Path archivePath, String name) throws IOException {
+        try (var zip = new ZipInputStream(Files.newInputStream(archivePath), StandardCharsets.UTF_8)) {
+            for (var item = zip.getNextEntry(); item != null; item = zip.getNextEntry()) {
+                if (name.equals(item.getName())) return zip.readAllBytes();
+            }
+        }
+        throw new FileNotFoundException(name + " in " + archivePath);
     }
 }

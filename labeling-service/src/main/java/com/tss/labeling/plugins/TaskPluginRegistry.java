@@ -36,7 +36,12 @@ public class TaskPluginRegistry {
 
     public TaskPluginRegistry(List<TaskPlugin> plugins) {
         this(plugins, new TaskCapabilityRegistry(), new TaskCategoryRegistry(List.of(
-                new ImageCategoryPlugin(null, null), new TimeSeriesCategoryPlugin(null, null, null))));
+                new ImageCategoryPlugin(null, null), new NativeTimeSeriesCategoryPlugin(null, null, null),
+                new RecordDataCategoryPlugin("structured", "1.0.0", "结构化数据", "structured-record-input-v1",
+                        "structured-record-input@1.0.0", true, null, null),
+                new RecordDataCategoryPlugin("semi-structured", "1.0.0", "半结构化数据",
+                        "semi-structured-document-input-v1", "semi-structured-document-input@1.0.0",
+                        false, null, null))));
     }
     public List<Map<String, Object>> templates() {
         return versions.values().stream().map(plugin -> {
@@ -83,13 +88,26 @@ public class TaskPluginRegistry {
         return plugin;
     }
     public TaskPlugin frozen(Map<String, Object> spec) {
-        var plugin = resolve((String)spec.get("task_type"), (String)spec.get("template_id"), (String)spec.get("template_version"));
+        Object schemaVersion = value(spec, "schema_version", "schemaVersion");
+        if ("label-studio-v1".equals(schemaVersion))
+            throw error(410, "LEGACY_SPEC_UNAVAILABLE", "该历史标注规范已停用，请使用平台原生标注方式");
+        var plugin = resolve((String)value(spec, "task_type", "taskType"),
+                (String)value(spec, "template_id", "templateId"),
+                (String)value(spec, "template_version", "templateVersion"));
         var d = plugin.descriptor();
         for (var entry : Map.of("input_schema_id", d.inputSchemaId(), "result_schema_id", d.resultSchemaId(), "schema_digest", d.digest()).entrySet()) {
-            Object frozen = spec.get(entry.getKey());
+            Object frozen = value(spec, entry.getKey(), switch (entry.getKey()) {
+                case "input_schema_id" -> "inputSchemaId";
+                case "result_schema_id" -> "resultSchemaId";
+                default -> "schemaDigest";
+            });
             if (frozen != null && !entry.getValue().equals(frozen.toString().trim()))
                 throw error(422, "TEMPLATE_MISMATCH", "冻结插件契约不一致，禁止重新解释历史数据");
         }
         return plugin;
+    }
+
+    private Object value(Map<String, Object> source, String snakeCase, String camelCase) {
+        return source.containsKey(snakeCase) ? source.get(snakeCase) : source.get(camelCase);
     }
 }

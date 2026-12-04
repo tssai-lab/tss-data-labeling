@@ -8,7 +8,6 @@ import com.tss.labeling.identity.ActorService.ActorContext;
 import com.tss.labeling.imports.ImportService.SampleFile;
 import com.tss.labeling.imports.ImportStorage;
 import com.tss.labeling.imports.NativeTaskService;
-import com.tss.labeling.ls.TaskRegistry;
 import com.tss.labeling.review.OutcomeService;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,6 +24,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class AiService {
+    private static final String RETIRED_SCHEMA_VERSION = "label-studio-v1";
 
     private static final Set<String> TERMINAL = Set.of("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED");
     private static final String GENERIC_AI_ERROR = "AI 处理失败，请根据错误码排查或联系管理员。";
@@ -592,7 +592,7 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
                 "SELECT sample_id FROM round_item WHERE round_id=? AND sample_id=?",
                 execution.get("round_id"),
                 sampleId);
-        if (TaskRegistry.FORMAT.equals(validator.format((UUID) execution.get("spec_version_id")))) {
+        if (RETIRED_SCHEMA_VERSION.equals(validator.format((UUID) execution.get("spec_version_id")))) {
             return nativeTasks.inputWithResources((UUID) execution.get("project_id"), sampleId);
         }
         var spec=one("SELECT * FROM spec_version WHERE id=?",execution.get("spec_version_id"));

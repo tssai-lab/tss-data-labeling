@@ -52,8 +52,7 @@ public class TimeSeriesWindowImport {
             Map<?, ?> payload = (Map<?, ?>) input.get("payload");
             Map<?, ?> series = (Map<?, ?>) payload.get("series");
             var task = json.createObjectNode();
-            var data = task.putObject("data");
-            var window = data.putObject("series");
+            var window = task.putObject("series");
             var times = window.putArray("time");
             var readings = window.putArray("value");
             List<?> values = (List<?>) series.get("values");
@@ -64,22 +63,22 @@ public class TimeSeriesWindowImport {
                 if (value == null) readings.addNull();
                 else readings.add(((Number) value).doubleValue());
             }
-            data.put("stationKey", (String) payload.get("stationKey"));
-            data.put("enterpriseKey", (String) payload.get("enterpriseKey"));
-            data.put("stationLevel", (String) payload.get("stationLevel"));
-            data.put("dateLocal", (String) payload.get("dateLocal"));
+            task.put("stationKey", (String) payload.get("stationKey"));
+            task.put("enterpriseKey", (String) payload.get("enterpriseKey"));
+            task.put("stationLevel", (String) payload.get("stationLevel"));
             Object daily = payload.get("dailyKwh");
-            if (daily == null) data.putNull("dailyKwh");
-            else data.put("dailyKwh", ((Number) daily).doubleValue());
+            if (daily == null) task.putNull("dailyKwh");
+            else task.put("dailyKwh", ((Number) daily).doubleValue());
+            task.put("dateLocal", (String) payload.get("dateLocal"));
             Map<?, ?> origin = (Map<?, ?>) input.get("source");
             task.put("id", (String) origin.get("sourceTaskId"));
             task.putObject("meta")
                     .put("displayName", payload.get("stationKey") + " · " + payload.get("dateLocal"))
                     .put("datasetVersion", (String) origin.get("datasetVersion"));
             var target = storage.sampleDirectory(batch).resolve(source.id() + ".bin");
-            nativeInputs.writeTask(target, task);
+            nativeInputs.writeTimeSeriesWindowTask(target, task);
             long bytes = Files.size(target);
-            Map<String, Object> metadata = new LinkedHashMap<>(nativeInputs.metadata(task, bytes));
+            Map<String, Object> metadata = new LinkedHashMap<>(nativeInputs.timeSeriesWindowMetadata(task, bytes));
             metadata.put("sourceTaskId", origin.get("sourceTaskId"));
             metadata.put("datasetVersion", origin.get("datasetVersion"));
             samples.add(new ArchiveParser.ParsedSample(source.id(), source.sourcePath(),

@@ -81,11 +81,11 @@ public class TaskService {
         if (size < 1 || size > maxPackageSize)
             throw error(400, "INVALID_REQUEST", "包大小或标注人数超出限制");
         String op = "POST:/projects/" + project + "/package-plans", hash = hash(write(input));
-        JsonNode previous = replay(actor.actorId(), op, key, hash);
-        if (previous != null) return previous;
         Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id = ? AND project_id = ?", input.specVersionId(), project);
         plugins.writable(plugins.frozen(spec));
         if (!Objects.equals(spec.get("task_type"), p.get("task_type"))) throw error(409,"SPEC_MISMATCH","规范任务类型不匹配");
+        JsonNode previous = replay(actor.actorId(), op, key, hash);
+        if (previous != null) return previous;
         List<Map<String,Object>> rows;
         String selectionJson = null;
         if (input.batchId() != null) {
@@ -167,6 +167,8 @@ VALUES (?,?,?,?,?,?,?,?,?::jsonb,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb)
         UUID projectId = (UUID) plan.get("project_id");
         Map<String,Object> p = project(projectId, true);
         owner(actor,p); writable(p);
+        Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=? AND project_id=?", plan.get("spec_version_id"), projectId);
+        plugins.frozen(spec);
         String op = "POST:/package-plans/" + planId + "/publish", hash = hash(expectedHash);
         JsonNode previous = replay(actor.actorId(),op,key,hash);
         if (previous != null) return previous;
@@ -391,7 +393,7 @@ FROM spec_version s WHERE s.id=?
 """,a.get("spec_version_id"));
         spec.put("labels",read((String)spec.get("labels")));
         spec.put("editorConfig",read((String)spec.get("editorConfig")));
-        var binding = plugins.resolve((String)spec.get("taskType"),(String)spec.get("templateId"),(String)spec.get("templateVersion")).descriptor();
+        var binding = plugins.frozen(spec).descriptor();
         for(var row:rows) {
             if(row.get("result")!=null)row.put("result",read((String)row.get("result")));
             boolean structured = "application/json".equals(row.get("mediaType"));
@@ -436,6 +438,7 @@ FROM spec_version s WHERE s.id=?
         }
         var response=(com.fasterxml.jackson.databind.node.ObjectNode)page(rows,limit,"sampleId");
         spec.put("editorKey",binding.editorKey()); spec.put("inputFormat",binding.inputFormat());
+        spec.put("resultFormat",binding.resultFormat());
         response.set("specification",json.valueToTree(spec));
         response.put("assignmentId", assignment.toString());
         response.put("packageId", a.get("package_id").toString());
@@ -559,6 +562,7 @@ ORDER BY s.slot_no LIMIT 1
                         SELECT t.*, plan.project_id, plan.spec_version_id FROM task_package t
                         JOIN package_plan plan ON plan.id=t.plan_id WHERE t.id=? FOR UPDATE OF t
                         """, packageId);
+        plugins.frozen(one("SELECT * FROM spec_version WHERE id=? AND project_id=?", pkg.get("spec_version_id"), projectId));
         String op="POST:/packages/"+packageId+"/rounds", hash=hash(write(input));
         JsonNode previous = replay(actor.actorId(),op,key,hash);
         if(previous!=null)return previous;
@@ -822,9 +826,7 @@ WHERE r.package_plan_id=? OR t.plan_id=? ORDER BY "sequenceNo"
                         refs.get(id),id,project);
                 Map<String,Object> target = one("SELECT * FROM spec_version WHERE id=? AND project_id=?",spec,project);
                 String taskType=(String)target.get("task_type");
-                String expectedFormat="label-studio-v1".equals(target.get("schema_version"))
-                        ? "label-studio-v1"
-                        : plugins.frozen(target).descriptor().resultFormat();
+                String expectedFormat=plugins.frozen(target).descriptor().resultFormat();
                 if(reference==null || !taskType.equals(reference.get("task_type"))
                         || !expectedFormat.equals(reference.get("result_format")))
                     throw error(422,"INVALID_REFERENCE","参考结果不属于该样本、项目或兼容的任务类型");

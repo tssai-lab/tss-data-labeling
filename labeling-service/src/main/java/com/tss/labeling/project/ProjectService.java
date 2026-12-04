@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tss.labeling.identity.ActorService;
-import com.tss.labeling.ls.TaskRegistry;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -29,18 +28,18 @@ import java.util.regex.Pattern;
 
 @Service
 public class ProjectService {
+    private static final String RETIRED_SCHEMA_VERSION = "label-studio-v1";
 
     private static final Pattern TASK_TYPE_PATTERN = Pattern.compile("[A-Z][A-Z0-9_]{1,79}");
 
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
-    private final TaskRegistry registry;
     private final com.tss.labeling.plugins.TaskPluginRegistry plugins;
 
-    public ProjectService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper, TaskRegistry registry, com.tss.labeling.plugins.TaskPluginRegistry plugins) {
+    public ProjectService(JdbcTemplate jdbcTemplate, ObjectMapper objectMapper, com.tss.labeling.plugins.TaskPluginRegistry plugins) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
-        this.registry = registry; this.plugins = plugins;
+        this.plugins = plugins;
     }
 
     @Transactional
@@ -136,15 +135,13 @@ public class ProjectService {
         var plugin = plugins.forCreation(taskType,
                 request.templateId() == null && request.templateVersion() == null ? (String)currentPlugin.get("template_id") : request.templateId(),
                 request.templateId() == null && request.templateVersion() == null ? (String)currentPlugin.get("template_version") : request.templateVersion());
+        if (RETIRED_SCHEMA_VERSION.equals(request.schemaVersion()))
+            throw com.tss.labeling.common.WorkflowStore.error(410,"LEGACY_SPEC_UNAVAILABLE","该历史标注规范已停用，请使用平台原生标注方式");
         var previousPlugin = plugins.resolve(taskType,(String)currentPlugin.get("template_id"),(String)currentPlugin.get("template_version"));
         if ((!previousPlugin.descriptor().inputSchemaId().equals(plugin.descriptor().inputSchemaId()) || !previousPlugin.descriptor().inputFormat().equals(plugin.descriptor().inputFormat())) &&
                 Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT EXISTS(SELECT 1 FROM sample WHERE project_id=?) OR EXISTS(SELECT 1 FROM import_batch WHERE project_id=?)",Boolean.class,projectId,projectId)))
             throw com.tss.labeling.common.WorkflowStore.error(422,"PLUGIN_INPUT_MIGRATION_REQUIRED","插件输入格式不兼容，请新建项目或先迁移数据");
-        if (TaskRegistry.FORMAT.equals(plugin.descriptor().resultFormat()) && !TaskRegistry.FORMAT.equals(request.schemaVersion()))
-            throw com.tss.labeling.common.WorkflowStore.error(422,"TEMPLATE_MISMATCH","通用标注插件需要原生 LS 规范");
-        if (!TaskRegistry.FORMAT.equals(request.schemaVersion())) validateLabels(request.labels());
-        else if (request.labels() == null || !request.labels().isArray())
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        validateLabels(request.labels());
         JsonNode editorConfig = request.editorConfig();
         if (editorConfig == null) {
             editorConfig = objectMapper.createObjectNode();
@@ -183,7 +180,6 @@ FROM spec_version WHERE id = ? AND project_id = ?
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
 
-        if (TaskRegistry.FORMAT.equals(request.schemaVersion())) editorConfig = registry.freeze(taskType, request.schemaVersion(), editorConfig);
         if (Set.of("STRUCTURED", "SEMI_STRUCTURED").contains(taskType)
                 && !plugin.descriptor().resultFormat().equals(request.schemaVersion()))
             throw com.tss.labeling.common.WorkflowStore.error(422,"TEMPLATE_MISMATCH","记录插件的规范格式不匹配");
@@ -238,11 +234,14 @@ VALUES (?, ?, ?, ?, CAST(? AS jsonb), ?, CAST(? AS jsonb), ?)
         if (project == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
+        boolean hasDisabledLegacySpec = Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM spec_version WHERE project_id=? AND schema_version='label-studio-v1')",
+                Boolean.class, projectId));
         List<SpecVersionView> specs = jdbcTemplate.query(
                         """
 SELECT id, project_id, version_no, task_type, labels, instructions,
        editor_config, schema_version, template_id,template_version,input_schema_id,result_schema_id,schema_digest,created_at
-FROM spec_version WHERE project_id = ? ORDER BY version_no DESC
+FROM spec_version WHERE project_id = ? AND schema_version <> 'label-studio-v1' ORDER BY version_no DESC
 """, (result, rowNumber) -> specVersion(result), projectId);
         return new ProjectView(
                 project.id().toString(),
@@ -254,7 +253,7 @@ FROM spec_version WHERE project_id = ? ORDER BY version_no DESC
                 project.revision(),
                 project.createdAt(),
                 project.updatedAt(),
-                specs, project.templateId(), project.templateVersion()
+                specs, project.templateId(), project.templateVersion(), hasDisabledLegacySpec
         );
     }
 
@@ -470,7 +469,8 @@ ON CONFLICT (actor_id, operation, idempotency_key) DO NOTHING
             long revision,
             Instant createdAt,
             Instant updatedAt,
-            List<SpecVersionView> specVersions, String templateId, String templateVersion
+            List<SpecVersionView> specVersions, String templateId, String templateVersion,
+            boolean hasDisabledLegacySpec
     ) {
     }
 

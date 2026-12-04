@@ -4,30 +4,51 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.imports.*;
-import com.tss.labeling.ls.LsSourceAdapter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import static com.tss.labeling.common.WorkflowStore.error;
 
-/** Two trusted registrations share codecs, but retain independent versioned input/result contracts. */
+/** 两种平台原生记录插件共享解析器，同时保持独立的输入和结果契约。 */
 public class RecordDataPlugin implements TaskPlugin {
     private final Descriptor descriptor;
     private final RecordArchiveParser parser;
     private final WorkflowStore s;
-    private final LsSourceAdapter source;
+    private final RecordDataAdapter source;
+    private final TaskCategoryPlugin category;
+    private final String categoryId;
+    private final String categoryVersion;
     private final ImportStorage storage;
-    public RecordDataPlugin(Descriptor descriptor,RecordArchiveParser parser,WorkflowStore s,LsSourceAdapter source,ImportStorage storage) {
+    private final boolean entityResult;
+    private final boolean relationResult;
+    private final boolean requireRecordLabel;
+    public RecordDataPlugin(Descriptor descriptor,RecordArchiveParser parser,WorkflowStore s,
+            RecordDataAdapter source,ImportStorage storage,TaskCategoryRegistry categories,
+            String categoryId,String categoryVersion,boolean entityResult,boolean relationResult,
+            boolean requireRecordLabel) {
         this.descriptor=descriptor;this.parser=parser;this.s=s;this.source=source;this.storage=storage;
+        this.categoryId = categoryId;
+        this.categoryVersion = categoryVersion;
+        this.category = categoryId == null ? null : categories.resolve(categoryId, categoryVersion);
+        this.entityResult = entityResult;
+        this.relationResult = relationResult;
+        this.requireRecordLabel = requireRecordLabel;
     }
     private boolean structured() { return "STRUCTURED".equals(descriptor.taskType()); }
     public Descriptor descriptor() { return descriptor; }
+    public String categoryId() { return categoryId; }
+    public String categoryVersion() { return categoryVersion; }
     public ArchiveParser.ParsedArchive parseArchive(UUID batch,UUID project) throws IOException {
-        return parser.parse(batch,structured(),descriptor.inputFormat());
+        return category == null ? parser.parse(batch,structured(),descriptor.inputFormat())
+                : category.parseArchive(batch,descriptor.taskType());
     }
     public JsonNode freezeConfig(JsonNode config) {
-        source.recordOperation("recordsConfig",s.json.createObjectNode().set("config",config));
-        return config.deepCopy();
+        ObjectNode request=s.json.createObjectNode().put("structured",structured());
+        JsonNode validation = config == null ? null : config.path("validation");
+        request.set("config", validation != null && validation.isObject() ? validation :
+                (config == null ? s.json.createObjectNode() : config));
+        source.operation("recordsConfig",request);
+        return config == null ? s.json.createObjectNode() : config.deepCopy();
     }
     public JsonNode readInput(UUID project,UUID sample,String path) {
         var row=s.one("SELECT metadata::text AS input,content_sha256 FROM sample WHERE id=? AND project_id=?",sample,project);
@@ -39,10 +60,32 @@ public class RecordDataPlugin implements TaskPlugin {
     public void validateResult(UUID spec,UUID sample,Set<String> labels,JsonNode result,boolean done) {
         var definition=s.one("SELECT editor_config::text AS config,project_id FROM spec_version WHERE id=?",spec);
         var input=readInput((UUID)definition.get("project_id"),sample,"");
-        ObjectNode request=s.json.createObjectNode().put("structured",structured()).put("done",done);
-        request.set("config",s.read((String)definition.get("config")));
+        JsonNode editorConfig = s.read((String)definition.get("config"));
+        JsonNode validation = editorConfig.path("validation");
+        if (!validation.isObject()) validation = editorConfig;
+        JsonNode configuredEntityLabels = editorConfig.path("entityLabels");
+        JsonNode entityLabels;
+        if (configuredEntityLabels.isArray()) {
+            var ids = s.json.createArrayNode();
+            for (JsonNode label : configuredEntityLabels) {
+                String id = label.isObject() ? label.path("id").asText("") : label.asText("");
+                if (!id.isBlank()) ids.add(id);
+            }
+            entityLabels = ids;
+        } else {
+            entityLabels = s.json.valueToTree(labels);
+        }
+        ObjectNode request=s.json.createObjectNode().put("structured",structured()).put("done",done)
+                .put("allowStructuredEntities",entityResult)
+                .put("allowPathRelations",relationResult)
+                .put("allowLegacyNodes",requireRecordLabel)
+                .put("requireRecordLabel",requireRecordLabel)
+                .put("allowEmpty",editorConfig.path("completion").path("allowEmpty").asBoolean(false))
+                .put("resultSchemaVersion",descriptor.resultSchemaId());
+        request.set("config",validation);
         request.set("record",input.path("record"));request.set("result",result);request.set("labels",s.json.valueToTree(labels));
-        source.recordOperation("recordsValidate",request);
+        request.set("entityLabels",entityLabels);
+        source.operation("recordsValidate",request);
     }
     public Set<String> exportFormats() {
         return structured()?Set.of("structured-csv-zip","structured-jsonl-zip","structured-parquet-zip"):Set.of("documents-jsonl-sidecar-zip");
@@ -90,7 +133,7 @@ public class RecordDataPlugin implements TaskPlugin {
             if((long)annotations.length()+originals.length()>32L*1024*1024) throw error(422,"EXPORT_SIZE_LIMIT","记录导出内容超过单次大小限制，请缩小成果范围");
             if(structured()) {
                 var record=(ObjectNode)input.path("record").deepCopy();
-                record.set(names.get("label"),result.path("labelId"));
+                if (result.hasNonNull("labelId")) record.set(names.get("label"),result.path("labelId"));
                 for(String key:List.of("annotator","reviewer","updated_at","sampleId")) record.set(names.get(key),s.json.valueToTree(row.get(key)));
                 record.set(names.get("annotations"),result);exported.add(record);
             }
@@ -98,7 +141,7 @@ public class RecordDataPlugin implements TaskPlugin {
         sidecars.put("annotations.jsonl",annotations.toString().getBytes(StandardCharsets.UTF_8));
         if(!structured()) return new ExportData("documents.jsonl",originals.toString().getBytes(StandardCharsets.UTF_8),sidecars);
         sidecars.put("annotation-columns.json",s.write(names).getBytes(StandardCharsets.UTF_8));
-        if("structured-parquet-zip".equals(format)) return new ExportData("records.parquet",source.recordParquet(exported),sidecars);
+        if("structured-parquet-zip".equals(format)) return new ExportData("records.parquet",source.parquet(exported),sidecars);
         if("structured-jsonl-zip".equals(format)) {
             var lines=new StringBuilder();for(var record:exported) lines.append(s.write(record)).append('\n');
             return new ExportData("records.jsonl",lines.toString().getBytes(StandardCharsets.UTF_8),sidecars);

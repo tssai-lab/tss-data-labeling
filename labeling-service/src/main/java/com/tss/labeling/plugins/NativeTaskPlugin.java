@@ -2,7 +2,6 @@ package com.tss.labeling.plugins;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.imports.ArchiveParser;
-import com.tss.labeling.ls.NativeResultValidator;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -13,18 +12,28 @@ public class NativeTaskPlugin implements TaskPlugin {
     private final Descriptor descriptor;
     private final TaskCategoryPlugin category;
     private final WorkflowStore s;
-    private final NativeResultValidator validator;
-    public NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s,NativeResultValidator validator) {
-        this.descriptor=descriptor;this.category=categories.resolve("time-series", "1.0.0");this.s=s;this.validator=validator;
+    private final String categoryId;
+    private final String categoryVersion;
+    /** 兼容仍传入旧校验器参数的调用；原生结果由具体插件自行校验。 */
+    @Deprecated
+    public NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s,Object ignoredLegacyValidator) {
+        this(descriptor,categories,s);
+    }
+    protected NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s) {
+        this(descriptor,categories,s,"time-series","2.0.0");
+    }
+    protected NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s,
+            String categoryId,String categoryVersion) {
+        this.descriptor=descriptor;this.categoryId=categoryId;this.categoryVersion=categoryVersion;
+        this.category=categories.resolve(categoryId,categoryVersion);this.s=s;
     }
     public Descriptor descriptor() { return descriptor; }
-    public String categoryId() { return "time-series"; }
-    public String categoryVersion() { return "1.0.0"; }
+    public String categoryId() { return categoryId; }
+    public String categoryVersion() { return categoryVersion; }
     public ArchiveParser.ParsedArchive parseArchive(UUID batch,UUID project) throws IOException { return category.parseArchive(batch,descriptor.taskType()); }
     public JsonNode readInput(UUID project,UUID sample,String path) { return category.readInput(project,sample,path); }
     public void validateResult(UUID spec,UUID sample,Set<String> labels,JsonNode result,boolean done) {
-        var row=s.one("SELECT editor_config::text AS config FROM spec_version WHERE id=?",spec);
-        validator.validate(s.read((String)row.get("config")),result,done,sample);
+        throw error(422,"UNSUPPORTED_NATIVE_RESULT","原生插件必须实现自己的结果校验器");
     }
     public Set<String> exportFormats() { return Set.of(descriptor.id()+"-jsonl-zip"); }
     public ExportData export(String format,List<Map<String,Object>> rows) {

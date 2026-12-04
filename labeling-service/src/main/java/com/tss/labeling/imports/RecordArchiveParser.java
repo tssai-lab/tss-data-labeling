@@ -2,7 +2,6 @@ package com.tss.labeling.imports;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.tss.labeling.common.BusinessException;
-import com.tss.labeling.ls.LsSourceAdapter;
 import org.apache.commons.compress.archivers.zip.*;
 import org.springframework.stereotype.Component;
 import java.io.*;
@@ -18,8 +17,8 @@ public class RecordArchiveParser {
     private final ImportSettings settings;
     private final ImportStorage storage;
     private final ObjectMapper json;
-    private final LsSourceAdapter source;
-    public RecordArchiveParser(ImportSettings settings, ImportStorage storage, ObjectMapper json, LsSourceAdapter source) {
+    private final RecordDataAdapter source;
+    public RecordArchiveParser(ImportSettings settings, ImportStorage storage, ObjectMapper json, RecordDataAdapter source) {
         this.settings=settings; this.storage=storage; this.json=json; this.source=source;
     }
     public ArchiveParser.ParsedArchive parse(UUID batch, boolean structured, String inputFormat) throws IOException {
@@ -58,7 +57,7 @@ public class RecordArchiveParser {
                         }
                     }
                     if(length!=entry.getSize() || crc.getValue()!=entry.getCrc()) throw rejected("INVALID_ARCHIVE","条目长度或 CRC 校验失败");
-                    var parsed=source.parseRecords(temporary,name,structured);
+                    var parsed=source.parse(temporary,name,structured);
                     UUID resource=UUID.nameUUIDFromBytes((batch+"\nsource:"+name).getBytes(StandardCharsets.UTF_8));
                     String sourceHash=ImportStorage.sha256(temporary);
                     for(var failure:parsed.path("errors")) {
