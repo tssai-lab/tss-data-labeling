@@ -119,7 +119,7 @@ class RecordWorkflowIntegrationTest {
         getApi(dataPath);getApi("/assignments/"+assignment+"/samples/"+sample+"/record-validation");
         mvc.perform(get(API+dataPath).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
         var result=json.createObjectNode().put("schemaVersion",resultSchema).put("labelId","ok");
-        List<String> textPaths = table ? List.of("/note") : firstTextPaths(input.path("record"), "", 2);
+        List<String> textPaths = firstTextPaths(input.path("record"), "", table ? 1 : 2);
         var entities = new ArrayList<Map<String,Object>>();
         for (int i=0;i<textPaths.size();i++) entities.add(Map.of("id","e"+(i+1),"path",textPaths.get(i),"start",0,"end",1,"labelId","ok"));
         result.set("entities",json.valueToTree(entities.subList(0, table ? 1 : 2)));
