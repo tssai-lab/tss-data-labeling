@@ -171,7 +171,7 @@ test('preview authenticates without putting token into URL and rejects gateway H
   });
   await assert.rejects(
     api.sampleBlob('project', 'sample', new AbortController().signal),
-    /未返回 JPEG\/PNG/,
+    /未返回受支持的图片格式/,
   );
 });
 

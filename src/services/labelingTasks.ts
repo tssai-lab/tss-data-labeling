@@ -71,6 +71,10 @@ export type ClassificationResult = {
   labelIds?: string[];
   schemaVersion?: string;
   annotations?: import('./labelingEnergy.mjs').EnergyAnnotation[];
+  windows?: { id: string; startTime: number; endTime: number; labelId: string }[];
+  entities?: { id: string; path: string; start: number; end: number; labelId: string }[];
+  relations?: { from: string; to: string; labelId: string }[];
+  notes?: string;
 };
 export type WorkSample = TaskBinding & {
   sampleId: string;

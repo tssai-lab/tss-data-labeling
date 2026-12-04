@@ -473,7 +473,7 @@ export default function NativePublish({
                 <Typography.Text>标签：{specLabels.join('、')}</Typography.Text>
               )}
               <details>
-                <summary>查看完整标注配置</summary>
+                <summary>查看插件配置摘要</summary>
                 <pre
                   style={{
                     maxHeight: 260,
@@ -485,7 +485,18 @@ export default function NativePublish({
                     borderRadius: 6,
                   }}
                 >
-                  {version?.editorConfig.labelConfig || '暂无配置'}
+                  {JSON.stringify(
+                    {
+                      templateId: version?.templateId,
+                      templateVersion: version?.templateVersion,
+                      editorKey: version?.editorKey,
+                      inputSchemaId: version?.inputSchemaId,
+                      resultSchemaId: version?.resultSchemaId,
+                      editorConfig: version?.editorConfig,
+                    },
+                    null,
+                    2,
+                  )}
                 </pre>
               </details>
             </Space>

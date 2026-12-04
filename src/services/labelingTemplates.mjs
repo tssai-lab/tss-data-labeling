@@ -1,7 +1,9 @@
 // 随平台发布的可信声明，不加载远程代码或 Schema。
 export const taskCategoryPlugins = Object.freeze([
   Object.freeze({ categoryId: "image", categoryVersion: "1.0.0", name: "图像标注", inputFormat: "image", inputSchemaId: "image-classification-input@1.0.0" }),
-  Object.freeze({ categoryId: "time-series", categoryVersion: "1.0.0", name: "时序标注", inputFormat: "label-studio-task-v1", inputSchemaId: "time-series-input@1.0.0" }),
+  Object.freeze({ categoryId: "time-series", categoryVersion: "2.0.0", name: "时序标注", inputFormat: "time-series-window-input-v2", inputSchemaId: "time-series-window-input@2.0.0" }),
+  Object.freeze({ categoryId: "structured", categoryVersion: "1.0.0", name: "结构化标注", inputFormat: "structured-record-input-v1", inputSchemaId: "structured-record-input@1.0.0" }),
+  Object.freeze({ categoryId: "semi-structured", categoryVersion: "1.0.0", name: "半结构化标注", inputFormat: "semi-structured-document-input-v1", inputSchemaId: "semi-structured-document-input@1.0.0" }),
 ]);
 const builtInTemplates = [
   Object.freeze({
@@ -104,18 +106,44 @@ const nativeTemplates = [
     id: "time-series-window",
     name: "时序窗口标注",
     taskType: "TIME_SERIES",
-    inputSchemaId: "time-series-input@1.0.0",
-    resultSchemaId: "time-series-window-result@1.0.0",
+    inputSchemaId: "time-series-window-input@2.0.0",
+    resultSchemaId: "time-series-window-result@2.0.0",
     categoryId: "time-series",
-    categoryVersion: "1.0.0",
-    resultFormat: "time-series-window-v1",
+    categoryVersion: "2.0.0",
+    resultFormat: "time-series-window-v2",
     editorKey: "time-series-window-editor",
+    projectCreation: true,
+  },
+  {
+    id: "structured-entity-extraction",
+    name: "结构化实体抽取",
+    taskType: "STRUCTURED",
+    inputSchemaId: "structured-record-input@1.0.0",
+    resultSchemaId: "structured-entity-result@1.0.0",
+    categoryId: "structured",
+    categoryVersion: "1.0.0",
+    inputFormat: "structured-record-input-v1",
+    resultFormat: "structured-entity-result-v1",
+    editorKey: "structured-entity-extraction-editor",
+    projectCreation: true,
+  },
+  {
+    id: "semi-structured-relation-annotation",
+    name: "半结构化关系标注",
+    taskType: "SEMI_STRUCTURED",
+    inputSchemaId: "semi-structured-document-input@1.0.0",
+    resultSchemaId: "semi-structured-relation-result@1.0.0",
+    categoryId: "semi-structured",
+    categoryVersion: "1.0.0",
+    inputFormat: "semi-structured-document-input-v1",
+    resultFormat: "semi-structured-relation-result-v1",
+    editorKey: "semi-structured-relation-annotation-editor",
     projectCreation: true,
   },
 ].map((item) => ({
   ...item,
-  version: "1.0.0",
-  inputFormat: "label-studio-task-v1",
+  version: item.version || (item.id === "time-series-window" ? "2.0.0" : "1.0.0"),
+  inputFormat: item.inputFormat || "time-series-window-input-v2",
   enabled: true,
 }));
 const registry = createTaskPluginRegistry([
@@ -130,6 +158,8 @@ export function taskTypeFilterKey(taskType) {
     return "IMAGE";
   if (taskType === "TIME_SERIES" || taskType === "TIMESERIES_ANNOTATION")
     return "TIME_SERIES";
+  if (taskType === "STRUCTURED") return "STRUCTURED";
+  if (taskType === "SEMI_STRUCTURED") return "SEMI_STRUCTURED";
   return taskType;
 }
 
@@ -208,7 +238,11 @@ export function availableProjectTypes(catalogue, categories = []) {
         ? template.taskType === 'IMAGE_MULTILABEL'
           ? '为每张图片选择一个或多个分类标签；创建后配置标签和标注说明。'
           : '为每张图片选择一个分类标签；创建后配置标签和标注说明。'
-        : '创建后配置曲线、标签以及时间点或区间；能耗、温度等数据共用时序标注。',
+        : categoryTemplateId === 'time-series'
+          ? '创建后配置窗口标签和说明；能耗、温度等时间序列使用同一时序窗口编辑器。'
+          : categoryTemplateId === 'structured'
+            ? '导入 CSV、XLSX 或 Parquet 表格，在记录文本中标记人物、组织、地点、产品等实体。'
+            : '导入 JSON、JSONL、XML 或 YAML 文档，标记字段、实体之间的关系。',
     };
   });
 }

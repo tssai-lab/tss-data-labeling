@@ -1,11 +1,5 @@
 export default [
   {
-    path: '/labeling/templates',
-    component: './labeling/TemplateWorkspace',
-    layout: false,
-    hideInMenu: true,
-  },
-  {
     path: '/labeling/help',
     component: './labeling/Help',
     layout: false,

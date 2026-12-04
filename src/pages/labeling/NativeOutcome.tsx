@@ -26,7 +26,6 @@ import {
 } from '@/services/nativeLabeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import OutcomeDetails from './OutcomeDetails';
-import { isLegacyProjectSpec } from '@/services/projectCompatibility.mjs';
 import { fileSizeName, sampleName } from './resultDisplay';
 import styles from './outcome.less';
 
@@ -77,8 +76,7 @@ export default function NativeOutcome({
   const selected = snapshotId || orderedSnapshots[0]?.finalSnapshotId;
   const selectedSnapshot = snapshots.find((snapshot) => snapshot.finalSnapshotId === selected);
   const selectedSpec = project.specVersions.find((spec) => spec.specVersionId === selectedSnapshot?.specVersionId);
-  const pluginExport = selectedSpec ? isLegacyProjectSpec(selectedSpec, project.taskType)
-    : project.specVersions.length > 0 && project.specVersions.every((spec) => isLegacyProjectSpec(spec, project.taskType));
+  const pluginExport = Boolean(selectedSpec?.editorKey && selectedSpec?.resultSchemaId);
   const [outcomeSelection, setOutcomeSelection] = useState<React.Key[]>([]);
   const accepted = reviews
     .filter((row) => row.status === 'ACCEPTED')
@@ -95,13 +93,19 @@ export default function NativeOutcome({
       setJobs([]);
       return;
     }
+    if (!pluginExport) {
+      setFormats([]);
+      setJobs([]);
+      setError('该成果版本关联的标注规范已停用，当前不能生成导出文件。');
+      return;
+    }
     const abort = new AbortController();
     setError('');
     void Promise.all([
-      labelingJson<any>(`/final-snapshots/${selected}/${pluginExport ? 'plugin-export-formats' : 'export-formats'}`, {
+      labelingJson<any>(`/final-snapshots/${selected}/plugin-export-formats`, {
         signal: abort.signal,
       }),
-      collectPages<any>(pluginExport ? `/projects/${project.projectId}/exports?snapshotId=${selected}` : `/final-snapshots/${selected}/exports`, abort.signal),
+      collectPages<any>(`/projects/${project.projectId}/exports?snapshotId=${selected}`, abort.signal),
     ])
       .then(([value, list]) => {
         if (!abort.signal.aborted) {
@@ -113,7 +117,7 @@ export default function NativeOutcome({
               ? current
               : value.formats.find((item: any) => item.enabled)?.name || '',
           );
-          setJobs(list.map((job) => pluginExport && job.status === 'SUCCEEDED' ? { ...job, status: 'READY' } : job));
+          setJobs(list.map((job) => job.status === 'SUCCEEDED' ? { ...job, status: 'READY' } : job));
         }
       })
       .catch((e) => {
@@ -420,7 +424,7 @@ export default function NativeOutcome({
                 }))}
               />
               <Checkbox
-                checked={pluginExport ? includeOriginals : true}
+                checked={includeOriginals}
                 disabled={!pluginExport}
                 onChange={(event) => setIncludeOriginals(event.target.checked)}
               >
@@ -435,8 +439,8 @@ export default function NativeOutcome({
                 onClick={() =>
                   void run(async () => {
                     await post(
-                      pluginExport ? `/projects/${project.projectId}/exports` : `/final-snapshots/${selected}/exports`,
-                      pluginExport ? { format, includeOriginals, finalSnapshotIds: [selected] } : { format },
+                      `/projects/${project.projectId}/exports`,
+                      { format, includeOriginals, finalSnapshotIds: [selected] },
                       operationKey(),
                     );
                     setReload((value) => value + 1);
@@ -447,7 +451,7 @@ export default function NativeOutcome({
               </Button>
             </Space>
             <Typography.Paragraph type="secondary" style={{ marginTop: 10 }}>
-              {pluginExport ? '勾选后，原始样本会一并放入 ZIP 的 originals 目录，并在清单中记录来源路径和文件摘要。' : '当前标注模板会自动将原始资源与标注结果一并打包；JSON 文件中的资源路径对应压缩包内的原始文件。'}
+              勾选后，原始样本会一并放入 ZIP 的 originals 目录，并在清单中记录来源路径和文件摘要。
             </Typography.Paragraph>
             <Table
               rowKey="exportId"
@@ -489,9 +493,7 @@ export default function NativeOutcome({
                       onClick={() =>
                         void run(async () => {
                           const blob = await labelingBlob(
-                              pluginExport
-                                ? `/exports/${row.exportId}/download`
-                                : `/source-exports/${row.exportId}/file`,
+                              `/exports/${row.exportId}/download`,
                             ),
                             url = URL.createObjectURL(blob);
                           const anchor = document.createElement('a');

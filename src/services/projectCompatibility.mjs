@@ -1,7 +1,13 @@
 export function normalizeWorkspaceProject(project) {
+  const specVersions = project.specVersions || [];
   return {
     ...project,
-    specVersions: (project.specVersions || []).map((version) => ({
+    hasDisabledLegacySpec:
+      project.hasDisabledLegacySpec ??
+      specVersions.some((version) => version.schemaVersion === 'label-studio-v1'),
+    specVersions: specVersions.filter(
+      (version) => version.schemaVersion !== 'label-studio-v1',
+    ).map((version) => ({
       ...version,
       taskType: version.taskType || project.taskType,
       labels: version.labels || [],
@@ -15,7 +21,7 @@ export function isLegacyProjectSpec(version, taskType) {
   return Boolean(
     version &&
       version.schemaVersion !== 'label-studio-v1' &&
-      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIMESERIES_ANNOTATION'].includes(taskType),
+      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(taskType),
   );
 }
 

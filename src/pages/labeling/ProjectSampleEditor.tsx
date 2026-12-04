@@ -6,7 +6,6 @@ import {
   labelingJson,
   sampleBlob,
 } from '@/services/labeling';
-import type { EnergyInput, EnergyResult } from '@/services/labelingEnergy.mjs';
 import {
   categoryOf,
   type NativeProject,
@@ -15,9 +14,8 @@ import {
 import { isLegacyProjectSpec } from '@/services/projectCompatibility.mjs';
 import ClassificationImageEditor from './ClassificationImageEditor';
 import MultilabelImageEditor from './MultilabelImageEditor';
-import NativeEditor from './NativeEditor';
+import RecordDataEditor from './RecordDataEditor';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
-import { EnergyTaskEditor } from './TaskEditorHost';
 
 export default function ProjectSampleEditor({
   project,
@@ -36,7 +34,6 @@ export default function ProjectSampleEditor({
 }) {
   const legacy = isLegacyProjectSpec(version, project.taskType);
   const [image, setImage] = useState('');
-  const [energy, setEnergy] = useState<EnergyInput>();
   const [error, setError] = useState('');
   const [selectedLabel, setSelectedLabel] = useState(result?.labelId || '');
   const [selectedLabels, setSelectedLabels] = useState<string[]>(result?.labelIds || []);
@@ -51,7 +48,6 @@ export default function ProjectSampleEditor({
   }, [sampleId, version.specVersionId, initialLabel, initialLabels]);
   useEffect(() => {
     setImage('');
-    setEnergy(undefined);
     setError('');
     if (!legacy) return;
     const controller = new AbortController();
@@ -92,12 +88,6 @@ export default function ProjectSampleEditor({
           }
           throw fileError;
         }
-      } else {
-        const input = await labelingJson<EnergyInput>(
-          `/projects/${project.projectId}/samples/${sampleId}/data`,
-          { signal: controller.signal },
-        );
-        if (!controller.signal.aborted) setEnergy(input);
       }
     })().catch((reason) => {
       if (!controller.signal.aborted) setError(describeLabelingError(reason));
@@ -127,11 +117,33 @@ export default function ProjectSampleEditor({
       onGuard?.(() => true);
     };
   }, [legacy, project.taskType, sampleId]);
-  if (!legacy && version.templateId === 'time-series-window')
+  if (version.schemaVersion === 'label-studio-v1') {
+    return (
+      <Alert
+        showIcon
+        type="warning"
+        message="历史规范已停用"
+        description="该结果绑定已停用的 Label Studio XML 规范，不能在此查看或修订。历史结果仍保留在系统中。"
+      />
+    );
+  }
+  if (project.taskType === 'TIMESERIES_ANNOTATION') {
+    return (
+      <Alert
+        showIcon
+        type="warning"
+        message="旧时序任务已停用"
+        description="该历史任务绑定的是旧输入和结果格式，当前平台不再提供查看或修订编辑器。"
+      />
+    );
+  }
+  const templateId = version.templateId || '';
+  if (!legacy && templateId === 'time-series-window')
     return (
       <TimeSeriesWindowEditor
-        path={`/projects/${project.projectId}/samples/${sampleId}/task?specVersionId=${version.specVersionId}`}
+        path={`/projects/${project.projectId}/samples/${sampleId}/data`}
         result={result?.result}
+        resultSchemaVersion={version.templateVersion || '2.0.0'}
         labels={version.labels}
         readOnly={!onSave}
         instructions={version.instructions}
@@ -139,30 +151,24 @@ export default function ProjectSampleEditor({
         onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
       />
     );
+  if (!legacy && ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(templateId)) {
+    const structured = templateId === 'structured-entity-extraction';
+    return <RecordDataEditor
+      path={`/projects/${project.projectId}/samples/${sampleId}/data`}
+      mode={structured ? 'entity' : 'relation'}
+      result={result?.result}
+      resultSchemaId={version.resultSchemaId || ''}
+      entityLabels={version.editorConfig.entityLabels || []}
+      relationLabels={structured ? [] : version.labels}
+      instructions={version.instructions}
+      readOnly={!onSave}
+      allowEmpty={version.editorConfig.completion?.allowEmpty}
+      onGuard={onGuard}
+      onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
+    />;
+  }
   if (!legacy)
-    return (
-      <NativeEditor
-        compact
-        path={`/projects/${project.projectId}/samples/${sampleId}/task?specVersionId=${version.specVersionId}`}
-        sampleId={sampleId}
-        category={categoryOf(project)}
-        result={result?.result || []}
-        emptyReason={result?.emptyReason}
-        onGuard={onGuard}
-        reviewMode
-        onSave={
-          onSave
-            ? async (values, done, emptyReason) => {
-                if (!done) throw new Error('请完成修订后保存');
-                await onSave({
-                  result: values,
-                  ...(emptyReason ? { emptyReason } : {}),
-                });
-              }
-            : undefined
-        }
-      />
-    );
+    return <Alert showIcon type="warning" message="当前插件没有注册结果编辑器" />;
   if (error) return <Alert type="error" message={error} />;
   if (project.taskType === 'IMAGE_CLASSIFICATION' && initialLabel &&
       !version.labels.some((label) => label.id === initialLabel))
@@ -225,39 +231,5 @@ export default function ProjectSampleEditor({
           }}>保存修订结果</Button>}
       </div>
     ) : <Spin />;
-  return energy ? (
-    <EnergyTaskEditor
-      binding={version}
-      input={energy}
-      labels={version.labels}
-      draft={{
-        revision: 1,
-        explicitDone: true,
-        resultFormat: 'annotation-record-v1',
-        result:
-          result ||
-          ({ schemaVersion: '1.0.0', annotations: [] } as EnergyResult),
-      }}
-      readOnly={!onSave}
-      allowIncomplete={false}
-      onStateChange={(next) => {
-        state.current = next;
-      }}
-      onSave={async (value) => {
-        if (!onSave) throw new Error('当前结果只读');
-        await onSave(value.result);
-        state.current = { dirty: false, saving: false };
-        return {
-          assignmentId: '',
-          sampleId,
-          revision: value.baseRevision + 1,
-          explicitDone: true,
-          resultFormat: 'annotation-record-v1',
-          result: value.result,
-        };
-      }}
-    />
-  ) : (
-    <Spin />
-  );
+  return <Alert showIcon type="warning" message="该历史项目没有可用的原生结果编辑器" />;
 }

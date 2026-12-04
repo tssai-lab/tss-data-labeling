@@ -12,12 +12,12 @@ import {
 import { useEffect, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
-import NativeEditor from './NativeEditor';
 import { sampleName } from './resultDisplay';
 import SubmissionIdentity from './SubmissionIdentity';
 import LegacySubmission from './submission';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import RecordDataEditor from './RecordDataEditor';
 
 export default function NativeSubmission() {
   const { submissionId = '' } = useParams<{ submissionId: string }>();
@@ -53,7 +53,22 @@ export default function NativeSubmission() {
       });
     return () => abort.abort();
   }, [submissionId]);
-  if (submission && !['label-studio-v1', 'time-series-window-v1'].includes(submission.items[0]?.resultFormat))
+  if (submission?.items[0]?.resultFormat === 'label-studio-v1') {
+    return (
+      <WorkspaceLayout workbench focusMode>
+        <Alert
+          type="warning"
+          showIcon
+          message="历史提交已停用"
+          description="该提交使用已移除的 Label Studio 规范，当前页面不再提供查看。"
+        />
+      </WorkspaceLayout>
+    );
+  }
+  const firstFormat = submission?.items[0]?.resultFormat;
+  const timeSeriesResult = ['time-series-window-v1', 'time-series-window-v2'].includes(firstFormat);
+  const recordResult = ['structured-entity-result-v1', 'semi-structured-relation-result-v1'].includes(firstFormat);
+  if (submission && !timeSeriesResult && !recordResult)
     return <LegacySubmission />;
   const item = submission?.items.find((row: any) => row.sampleId === sampleId);
   const reviewed = review?.items.find((row: any) => row.sampleId === sampleId);
@@ -62,8 +77,9 @@ export default function NativeSubmission() {
   const path =
     submission &&
     (submission.submittedBy === me?.actorId
-      ? `/assignments/${submission.assignmentId}/samples/${sampleId}/task`
-      : `/projects/${submission.projectId}/samples/${sampleId}/task?specVersionId=${submission.specVersionId}`);
+      ? `/assignments/${submission.assignmentId}/samples/${sampleId}/data`
+      : `/projects/${submission.projectId}/samples/${sampleId}/data`);
+  const structuredResult = firstFormat === 'structured-entity-result-v1';
   return (
     <WorkspaceLayout workbench focusMode>
       <Space
@@ -171,23 +187,35 @@ export default function NativeSubmission() {
                 ]}
               />
             )}
-            {item && path && item.resultFormat === 'time-series-window-v1' ? (
+            {item && path && ['time-series-window-v1', 'time-series-window-v2'].includes(item.resultFormat) ? (
               <TimeSeriesWindowEditor
                 key={`${sampleId}:${corrected}`}
                 path={path}
                 result={envelope?.result}
+                resultSchemaVersion={
+                  submission.specification?.templateVersion ||
+                  (item.resultFormat === 'time-series-window-v1' ? '1.0.0' : '2.0.0')
+                }
+                labels={submission.specification?.labels || []}
+                readOnly
+              />
+            ) : item && path && ['structured-entity-result-v1', 'semi-structured-relation-result-v1'].includes(item.resultFormat) ? (
+              <RecordDataEditor
+                key={`${sampleId}:${corrected}`}
+                path={path}
+                mode={structuredResult ? 'entity' : 'relation'}
+                result={envelope?.result}
+                resultSchemaId={
+                  submission.specification?.resultSchemaId ||
+                  (structuredResult ? 'structured-entity-result@1.0.0' : 'semi-structured-relation-result@1.0.0')
+                }
+                entityLabels={submission.specification?.editorConfig?.entityLabels || []}
+                relationLabels={structuredResult ? [] : submission.specification?.labels || []}
+                instructions={submission.specification?.instructions}
                 readOnly
               />
             ) : item && path && (
-              <NativeEditor
-                compact
-                key={`${sampleId}:${corrected}`}
-                path={path}
-                sampleId={sampleId}
-                category="Time Series Analysis"
-                result={envelope?.result || []}
-                emptyReason={envelope?.emptyReason}
-              />
+              <Alert type="warning" message="当前结果格式没有注册原生查看器" />
             )}
           </>
         )}

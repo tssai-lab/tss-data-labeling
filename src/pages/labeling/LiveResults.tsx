@@ -59,6 +59,11 @@ export default function LiveResults({
   refresh: number;
   filterRequest?: { filter: ResultFilter; nonce: number };
 }) {
+  const hasNativeDataEditor = [
+    'time-series-window-editor',
+    'structured-entity-extraction-editor',
+    'semi-structured-relation-annotation-editor',
+  ].includes(spec.editorKey || '');
   const { modal } = App.useApp();
   const action = useOwnerAction(onBusyChange, writeBlocked);
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -492,7 +497,7 @@ export default function LiveResults({
         allowRevision={true}
         onScopePreview={() => setScopeOpen(true)}
         renderPreview={(row) =>
-          spec.taskType === 'TIMESERIES_ANNOTATION' ? (
+          hasNativeDataEditor ? (
             <StructuredPreview projectId={projectId} row={row} spec={spec} />
           ) : (
             <OriginalImage
@@ -681,7 +686,7 @@ export default function LiveResults({
         }}
       >
         <Space direction="vertical" style={{ width: '100%' }}>
-          {spec.taskType !== 'TIMESERIES_ANNOTATION' && (
+          {!hasNativeDataEditor && (
             <Select
               aria-label="修订分类"
               value={revisionLabel || undefined}
@@ -700,7 +705,7 @@ export default function LiveResults({
             disabled={action.busy}
           />
           {action.error && <Alert type="error" message={action.error} />}
-          {spec.taskType === 'TIMESERIES_ANNOTATION' && revisionRow && (
+          {hasNativeDataEditor && revisionRow && (
             <StructuredPreview
               projectId={projectId}
               row={revisionRow}
@@ -713,7 +718,7 @@ export default function LiveResults({
                   specVersionId: spec.specVersionId,
                   sampleId: revisionRow.sampleId,
                   baseReviewRevision: revisionRow.reviewRevision,
-                  resultFormat: 'annotation-record-v1',
+                  resultFormat: spec.resultFormat || 'time-series-window-v2',
                   result,
                   reason: revisionReason.trim(),
                 };
@@ -735,7 +740,7 @@ export default function LiveResults({
               }}
             />
           )}
-          {spec.taskType !== 'TIMESERIES_ANNOTATION' && (
+          {!hasNativeDataEditor && (
             <Button
               type="primary"
               disabled={

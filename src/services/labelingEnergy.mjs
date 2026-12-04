@@ -1,4 +1,4 @@
-// Internal, versioned trial format. Not Label Studio native JSON or an industry standard.
+// 平台内部版本化输入格式，不对应行业标准数据格式。
 export const energyLabels = Object.freeze([
   'normal',
   'idle_zero',

@@ -5,8 +5,8 @@ import { renderHooks, flushHooks } from '../../../scripts/qa/render-hook-compone
 
 test('historical plugin results use plugin formats, jobs and export API instead of the native converter', async () => {
   const calls=[];
-  const version={specVersionId:'frozen',versionNo:1,schemaVersion:'annotation-record-v1',labels:[],editorConfig:{}};
-  const props={ project:{projectId:'project',taskType:'TIMESERIES_ANNOTATION',status:'OPEN',specVersions:[version]}, version, onVersionChange(){}, reviews:[],snapshots:[{finalSnapshotId:'snapshot',specVersionId:'frozen',name:'确认成果',createdAt:'2026-11-19T00:00:00Z'}],run:async action=>action(),refresh(){},busy:false };
+  const version={specVersionId:'frozen',versionNo:1,schemaVersion:'time-series-window-v2',templateId:'time-series-window',templateVersion:'2.0.0',editorKey:'time-series-window-editor',resultSchemaId:'time-series-window-result@2.0.0',labels:[],editorConfig:{}};
+  const props={ project:{projectId:'project',taskType:'TIME_SERIES',templateId:'time-series-window',templateVersion:'2.0.0',status:'OPEN',specVersions:[version]}, version, onVersionChange(){}, reviews:[],snapshots:[{finalSnapshotId:'snapshot',specVersionId:'frozen',name:'确认成果',createdAt:'2026-11-19T00:00:00Z'}],run:async action=>action(),refresh(){},busy:false };
   const antd=Object.fromEntries(['Alert','Button','Card','Input','Modal','Select','Space','Table','Tag'].map(name=>[name,name]));
   antd.Typography={Paragraph:'Paragraph'};
   const r=renderHooks(new URL('./NativeOutcome.tsx',import.meta.url),props,{

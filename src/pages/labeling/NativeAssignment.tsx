@@ -27,15 +27,16 @@ import {
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import styles from './annotationWorkspace.less';
 import LegacyAssignment from './assignment';
-import NativeEditor from './NativeEditor';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import RecordDataEditor from './RecordDataEditor';
 
 export default function NativeAssignment() {
   const { assignmentId = '' } = useParams<{ assignmentId: string }>();
   const [work, setWork] = useState<any>(),
     [sampleId, setSampleId] = useState(''),
     [error, setError] = useState(''),
+    [legacyError, setLegacyError] = useState(''),
     [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0),
     [busy, setBusy] = useState(false),
@@ -46,13 +47,22 @@ export default function NativeAssignment() {
     saving = useRef(false),
     intentional = useRef(false),
     releaseText = useRef('');
-  const native =
-    work?.specification?.schemaVersion === 'label-studio-v1' ||
-    work?.specification?.editorKey === 'time-series-window-editor';
+  const editorKey = work?.specification?.editorKey;
+  const native = [
+    'time-series-window-editor',
+    'structured-entity-extraction-editor',
+    'semi-structured-relation-annotation-editor',
+  ].includes(editorKey);
+  const recordMode =
+    editorKey === 'structured-entity-extraction-editor' ? 'entity' : 'relation';
+  const entityLabels = work?.specification?.editorConfig?.entityLabels || [];
+  const relationLabels = recordMode === 'relation' ? work?.specification?.labels || [] : [];
+  const resultSchemaId = work?.specification?.resultSchemaId || '';
   useEffect(() => {
     const abort = new AbortController();
     setWork(undefined);
     setError('');
+    setLegacyError('');
     setShowReference(false);
     void (async () => {
       const first = await labelingJson<any>(
@@ -78,7 +88,11 @@ export default function NativeAssignment() {
         );
       }
     })().catch((e) => {
-      if (!abort.signal.aborted) setError(describeLabelingError(e));
+      if (!abort.signal.aborted) {
+        if ((e as { code?: string })?.code === 'LEGACY_SPEC_UNAVAILABLE')
+          setLegacyError(describeLabelingError(e));
+        else setError(describeLabelingError(e));
+      }
     });
     return () => abort.abort();
   }, [assignmentId, reload]);
@@ -92,15 +106,24 @@ export default function NativeAssignment() {
     });
     return unblock;
   }, [assignmentId, native, !!work]);
+  if (legacyError || work?.specification?.schemaVersion === 'label-studio-v1') {
+    return (
+      <WorkspaceLayout workbench focusMode>
+        <Alert
+          type="warning"
+          showIcon
+          message="历史标注任务已停用"
+          description="该任务绑定的平台旧标注规范已停用，当前无法读取、继续标注或提交。请联系项目负责人使用新的标注方式重新发布。"
+        />
+        {legacyError && <Alert type="info" showIcon message={legacyError} />}
+      </WorkspaceLayout>
+    );
+  }
   if (work && !native) return <LegacyAssignment />;
   const index =
     work?.items.findIndex((item: any) => item.sampleId === sampleId) ?? -1;
   const row = work?.items[index];
   const readOnly = work?.readOnly || work?.status === 'SUBMITTED';
-  const category =
-    work?.specification?.taskType === 'TIME_SERIES'
-      ? 'Time Series Analysis'
-      : 'Computer Vision';
   const envelope = row?.result;
   const completed =
     work?.items.filter((item: any) => item.explicitDone).length || 0;
@@ -342,31 +365,37 @@ export default function NativeAssignment() {
               </Space>
             )}
             {row &&
-              (showReference ? work.specification.editorKey === 'time-series-window-editor' ? (
+              (showReference ? editorKey === 'time-series-window-editor' ? (
                 <TimeSeriesWindowEditor
                   key="reference-window"
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/reference-task`}
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   result={row.referenceResult?.result?.result}
                   labels={work.specification.labels || []}
+                  resultSchemaVersion={work.specification.templateVersion || '2.0.0'}
+                  readOnly
+                  instructions="上一轮结果（只读参考）"
+                />
+              ) : editorKey === 'structured-entity-extraction-editor' || editorKey === 'semi-structured-relation-annotation-editor' ? (
+                <RecordDataEditor
+                  key="reference-record"
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
+                  mode={recordMode}
+                  result={row.referenceResult?.result?.result}
+                  resultSchemaId={row.referenceResult?.result?.result?.schemaVersion || resultSchemaId}
+                  entityLabels={entityLabels}
+                  relationLabels={relationLabels}
                   readOnly
                   instructions="上一轮结果（只读参考）"
                 />
               ) : (
-                <NativeEditor
-                  key="reference"
-                  compact
-                  navigation={sampleNavigation}
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/reference-task`}
-                  sampleId={sampleId}
-                  category={category}
-                  result={row.referenceResult?.result?.result || []}
-                />
-              ) : work.specification.editorKey === 'time-series-window-editor' ? (
+                <Alert type="warning" message="当前插件没有注册上一轮结果查看器" />
+              ) : editorKey === 'time-series-window-editor' ? (
                 <TimeSeriesWindowEditor
                   key={`${sampleId}:${reload}`}
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/task`}
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   result={envelope?.result}
                   labels={work.specification.labels || []}
+                  resultSchemaVersion={work.specification.templateVersion || '2.0.0'}
                   readOnly={readOnly}
                   navigation={sampleNavigation}
                   footerActions={
@@ -394,7 +423,64 @@ export default function NativeAssignment() {
                         body: JSON.stringify({
                           baseRevision: row.draftRevision || 0,
                           explicitDone: done,
-                          resultFormat: 'time-series-window-v1',
+                          resultFormat: work.specification.resultFormat || 'time-series-window-v2',
+                          result: { result: value },
+                        }),
+                      },
+                    );
+                    setWork((current: any) => ({
+                      ...current,
+                      status: 'IN_PROGRESS',
+                      revision: receipt.assignmentRevision,
+                      items: current.items.map((item: any) => item.sampleId === sampleId
+                        ? { ...item, draftRevision: receipt.revision, savedAt: receipt.savedAt,
+                            explicitDone: receipt.explicitDone, result: receipt.result,
+                            resultFormat: receipt.resultFormat }
+                        : item),
+                    }));
+                    const next = done && receipt.explicitDone && work.items[index + 1];
+                    if (next) { setSampleId(next.sampleId); setShowReference(false); }
+                    setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
+                  }}
+                />
+              ) : editorKey === 'structured-entity-extraction-editor' || editorKey === 'semi-structured-relation-annotation-editor' ? (
+                <RecordDataEditor
+                  key={`${sampleId}:${reload}`}
+                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
+                  mode={recordMode}
+                  result={envelope?.result}
+                  resultSchemaId={resultSchemaId}
+                  entityLabels={entityLabels}
+                  relationLabels={relationLabels}
+                  instructions={[
+                    work.specification.instructions,
+                    work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
+                  ].filter(Boolean).join('\n\n')}
+                  readOnly={readOnly}
+                  allowEmpty={work.specification.editorConfig?.completion?.allowEmpty}
+                  navigation={sampleNavigation}
+                  footerActions={
+                    !readOnly && (
+                      <Button
+                        disabled={busy || !work.items.length || completed !== work.items.length}
+                        loading={busy}
+                        onClick={submit}
+                      >
+                        提交整个任务包
+                      </Button>
+                    )
+                  }
+                  onGuard={(fn) => { guard.current = fn; }}
+                  onSave={readOnly ? undefined : async (value, done) => {
+                    const receipt = await labelingJson<any>(
+                      `/assignments/${assignmentId}/drafts/${sampleId}`,
+                      {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          baseRevision: row.draftRevision || 0,
+                          explicitDone: done,
+                          resultFormat: work.specification.resultFormat,
                           result: { result: value },
                         }),
                       },
@@ -415,96 +501,7 @@ export default function NativeAssignment() {
                   }}
                 />
               ) : (
-                <NativeEditor
-                  key="current"
-                  refreshKey={`${reload}`}
-                  compact
-                  navigation={sampleNavigation}
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/task`}
-                  sampleId={sampleId}
-                  instructions={[
-                    work.specification.instructions,
-                    work.roundInstructions &&
-                      `本轮说明：\n${work.roundInstructions}`,
-                  ]
-                    .filter(Boolean)
-                    .join('\n\n')}
-                  category={category}
-                  result={envelope?.result || []}
-                  emptyReason={envelope?.emptyReason}
-                  onGuard={(fn) => {
-                    guard.current = fn;
-                  }}
-                  footerActions={
-                    !readOnly && (
-                      <Button
-                        disabled={
-                          busy ||
-                          !work.items.length ||
-                          completed !== work.items.length
-                        }
-                        loading={busy}
-                        onClick={submit}
-                      >
-                        提交整个任务包
-                      </Button>
-                    )
-                  }
-                  onSave={
-                    readOnly
-                      ? undefined
-                      : async (values, done, emptyReason) => {
-                          const receipt = await labelingJson<any>(
-                            `/assignments/${assignmentId}/drafts/${sampleId}`,
-                            {
-                              method: 'PUT',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({
-                                baseRevision: row.draftRevision || 0,
-                                explicitDone: done,
-                                resultFormat: 'label-studio-v1',
-                                result: {
-                                  result: values,
-                                  ...(emptyReason ? { emptyReason } : {}),
-                                },
-                              }),
-                            },
-                          );
-                          setWork((current: any) => ({
-                            ...current,
-                            status: 'IN_PROGRESS',
-                            revision: receipt.assignmentRevision,
-                            items: current.items.map((item: any) =>
-                              item.sampleId === sampleId
-                                ? {
-                                    ...item,
-                                    draftRevision: receipt.revision,
-                                    savedAt: receipt.savedAt,
-                                    explicitDone: receipt.explicitDone,
-                                    result: receipt.result,
-                                    resultFormat: receipt.resultFormat,
-                                  }
-                                : item,
-                            ),
-                          }));
-                          const next =
-                            done &&
-                            receipt.explicitDone &&
-                            work.items[index + 1];
-                          if (next) {
-                            setSampleId(next.sampleId);
-                            setShowReference(false);
-                          }
-                          setNotice(
-                            next
-                              ? '样本已完成并保存，已进入下一张。'
-                              : done
-                                ? '当前样本已完成并保存。'
-                                : '草稿已保存。',
-                          );
-                        }
-                  }
-                />
+                <Alert type="warning" message="当前插件没有注册原生标注编辑器" />
               ))}
             {!row && <Alert type="info" message="当前任务包没有样本。" />}
           </>
