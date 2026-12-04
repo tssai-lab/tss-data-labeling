@@ -39,7 +39,7 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
         // 原始 CSV 可以先作为资源导入，之后再通过字段映射生成时序任务样本。
         if (archive.samples().isEmpty()) return;
         for (var sample : archive.samples()) {
-            Boolean alreadyImported = store.db.queryForObject(
+            Boolean alreadyImported = store.db == null ? false : store.db.queryForObject(
                     "SELECT EXISTS(SELECT 1 FROM sample WHERE project_id=? AND id=?)",
                     Boolean.class, project, sample.id());
             if (Boolean.TRUE.equals(alreadyImported))
