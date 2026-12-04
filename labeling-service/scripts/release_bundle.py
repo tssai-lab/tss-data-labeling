@@ -36,15 +36,15 @@ def build(jar, wheelhouse, revision, output):
     for name in ('worker.py', 'prelabel.py', 'online_model.py', 'energy_evidence.py'):
         files['model-inference/' + name] = inference / name
     files['deploy/tss-labeling-model-worker@.service'] = SERVICE / 'deploy/tss-labeling-model-worker@.service'
-    source = SERVICE / 'ls-source-adapter'
-    for path in sorted(source.rglob('*')):
-        relative = path.relative_to(source)
-        if any(part in ('__pycache__', '.test-jobs', 'tests', '.git') for part in relative.parts):
+    record_source = SERVICE / 'record-data-adapter'
+    for path in sorted(record_source.rglob('*')):
+        relative = path.relative_to(record_source)
+        if any(part in ('__pycache__', '.git') for part in relative.parts):
             continue
         if path.is_symlink():
             raise ValueError('Source symlinks are not release inputs')
-        if path.is_file() and path.suffix not in ('.pyc', '.log'):
-            files['ls-source-adapter/' + relative.as_posix()] = path
+        if path.is_file() and path.suffix == '.py':
+            files['record-data-adapter/' + relative.as_posix()] = path
     packages = {}
     for wheel in sorted(wheelhouse.glob('*.whl')):
         if wheel.is_symlink() or not (wheel.name.endswith('-any.whl') or 'manylinux' in wheel.name and wheel.name.endswith('_x86_64.whl')):
@@ -63,14 +63,14 @@ def build(jar, wheelhouse, revision, output):
         files['wheels/' + wheel.name] = wheel
     # Every directly pinned dependency must be present; transitive wheels are
     # pinned and hashed as well, so installation never consults a package index.
-    for line in (source / 'requirements.txt').read_text(encoding='utf-8').splitlines():
+    for line in (record_source / 'requirements.txt').read_text(encoding='utf-8').splitlines():
         if not line.strip() or line.lstrip().startswith('#'):
             continue
         name, version = line.strip().split('==')
         if packages.get(re.sub(r'[-_.]+', '-', name).lower(), (None,))[0] != version:
             raise ValueError('Missing pinned runtime dependency: ' + name)
     lock = ''.join(f'{name}=={version} --hash=sha256:{sha}\n' for name, (version, sha) in sorted(packages.items())).encode()
-    if lock != (source / 'requirements.lock').read_bytes():
+    if lock != (record_source / 'requirements.lock').read_bytes():
         raise ValueError('Wheel contents differ from the committed Linux/Python 3.11 dependency lock')
     generated = {'requirements.lock': lock}
     manifest = {'schemaVersion': 1, 'revision': revision, 'python': '3.11', 'platform': 'linux-x86_64', 'files': {}}

@@ -17,7 +17,7 @@ flock -w 120 9
 log '已取得部署锁，检查运行环境与当前服务'
 base=/opt/tss-labeling-service
 target=$base/tss-labeling-service.jar
-dropin=/etc/systemd/system/tss-labeling.service.d/30-ls-source.conf
+dropin=/etc/systemd/system/tss-labeling.service.d/30-record-data.conf
 worker_unit=/etc/systemd/system/tss-labeling-model-worker@.service
 [[ -d $base && ! -L $base && -f $target ]]
 if [[ -L $target ]]; then [[ $(readlink "$target") == "$base/current/service.jar" ]]; fi
@@ -40,7 +40,7 @@ log '创建独立 Python 环境'
 log '从发布包离线安装 Python 依赖'
 "$release/venv/bin/python" -m pip install --no-index --require-hashes --find-links "$release/wheels" -r "$release/requirements.lock"
 log '验证配置、结果与导出运行能力'
-"$release/venv/bin/python" "$release/release/runtime_check.py" --adapter-root "$release/ls-source-adapter"
+"$release/venv/bin/python" "$release/release/runtime_check.py" --record-adapter-root "$release/record-data-adapter"
 log '备份原应用和运行配置'
 backup=$(mktemp -d "$base/backups/${revision}.XXXXXX")
 cp -pL "$target" "$backup/service.jar"
@@ -50,7 +50,7 @@ if [[ -e $base/current || -L $base/current ]]; then
     old_current=$(readlink "$base/current")
     [[ $old_current == "$base/releases/"* && -d $old_current ]]
 fi
-if [[ -e $dropin ]]; then [[ -f $dropin && ! -L $dropin ]]; cp -p "$dropin" "$backup/ls-source.conf"; fi
+if [[ -e $dropin ]]; then [[ -f $dropin && ! -L $dropin ]]; cp -p "$dropin" "$backup/record-data.conf"; fi
 if [[ -e $worker_unit || -L $worker_unit ]]; then [[ -f $worker_unit && ! -L $worker_unit ]]; cp -p "$worker_unit" "$backup/model-worker-unit.service"; fi
 activated=false
 finish() {
@@ -68,7 +68,7 @@ finish() {
             elif [[ -L $base/current && $(readlink "$base/current") == "$release" ]]; then
                 rm -- "$base/current"
             fi
-            if [[ -f $backup/ls-source.conf ]]; then install -m 644 "$backup/ls-source.conf" "$dropin"; else rm -f -- "$dropin"; fi
+            if [[ -f $backup/record-data.conf ]]; then install -m 644 "$backup/record-data.conf" "$dropin"; else rm -f -- "$dropin"; fi
             if [[ -f $backup/model-worker-unit.service ]]; then
                 install -o root -g root -m 644 "$backup/model-worker-unit.service" "$worker_unit"
             else
@@ -98,14 +98,14 @@ log '数据库备份完成，切换新应用和运行配置'
 activated=true
 install -d -m 755 "$(dirname "$dropin")"
 cat > "$release/runtime.env" <<EOF
-LABELING_LS_SOURCE_PYTHON=$base/current/venv/bin/python
-LABELING_LS_SOURCE_ADAPTER_ROOT=$base/current/ls-source-adapter
+LABELING_RECORD_DATA_PYTHON=$base/current/venv/bin/python
+LABELING_RECORD_DATA_ADAPTER_ROOT=$base/current/record-data-adapter
 EOF
-cat > "$release/ls-source.conf" <<EOF
+cat > "$release/record-data.conf" <<EOF
 [Service]
 EnvironmentFile=$base/current/runtime.env
 EOF
-install -m 644 "$release/ls-source.conf" "$dropin"
+install -m 644 "$release/record-data.conf" "$dropin"
 install -o root -g root -m 644 "$release/deploy/tss-labeling-model-worker@.service" "$worker_unit"
 ln -s "$release" "$base/.current-$$"
 mv -Tf "$base/.current-$$" "$base/current"
