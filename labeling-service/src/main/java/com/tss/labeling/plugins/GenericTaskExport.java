@@ -31,10 +31,10 @@ public final class GenericTaskExport {
                 var tasks = rows.stream().map(GenericTaskExport::minimal).toList();
                 return new TaskPlugin.ExportData("tasks.min.json", JSON.writeValueAsBytes(Map.of("tasks", tasks)));
             }
-            var csv = new StringBuilder("sampleId,sourcePath,specVersionId,resultId,result,reviewRevision,sourceKind,inputHash\r\n");
+            var csv = new StringBuilder("sampleId,sourcePath,specVersionId,resultId,result,reviewRevision,sourceKind,inputHash,annotator,reviewer,updated_at,modelVersion\r\n");
             for (var row : rows) {
                 var line = new StringJoiner(",");
-                for (String key : List.of("sampleId", "sourcePath", "specVersionId", "resultId", "result", "reviewRevision", "sourceKind", "inputHash")) {
+                for (String key : List.of("sampleId", "sourcePath", "specVersionId", "resultId", "result", "reviewRevision", "sourceKind", "inputHash", "annotator", "reviewer", "updated_at", "modelVersion")) {
                     Object value = row.get(key);
                     line.add(cell(value == null ? "" : value.toString()));
                 }
@@ -48,7 +48,7 @@ public final class GenericTaskExport {
 
     private static ObjectNode minimal(Map<String, Object> row) {
         var task = JSON.createObjectNode();
-        for (String key : List.of("sampleId", "sourcePath", "result", "sourceKind")) {
+        for (String key : List.of("sampleId", "sourcePath", "specVersionId", "resultId", "result", "sourceKind", "annotator", "reviewer", "updated_at", "modelVersion")) {
             Object value = row.get(key);
             if (value != null) task.set(key, JSON.valueToTree(value));
         }

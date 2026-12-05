@@ -184,6 +184,17 @@ FROM spec_version WHERE id = ? AND project_id = ?
                 && !plugin.descriptor().resultFormat().equals(request.schemaVersion()))
             throw com.tss.labeling.common.WorkflowStore.error(422,"TEMPLATE_MISMATCH","记录插件的规范格式不匹配");
         editorConfig = plugin.freezeConfig(editorConfig);
+        // 项目行锁保证并发保存相同内容时也不会生成重复版本。
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+SELECT EXISTS(SELECT 1 FROM spec_version
+WHERE project_id=? AND task_type=? AND template_id=? AND template_version=?
+  AND schema_version=? AND labels=CAST(? AS jsonb) AND instructions=?
+  AND editor_config=CAST(? AS jsonb))
+""", Boolean.class, projectId, taskType, plugin.descriptor().id(),
+                plugin.descriptor().version(), request.schemaVersion().trim(),
+                toJson(request.labels()), blankToEmpty(request.instructions()), toJson(editorConfig))))
+            throw com.tss.labeling.common.WorkflowStore.error(409, "SPEC_CONTENT_UNCHANGED",
+                    "相同配置的标注规范已存在，请使用已有版本；修改配置后才能保存新版本");
         Integer versionNo = jdbcTemplate.queryForObject(
                         "SELECT COALESCE(MAX(version_no), 0) + 1 FROM spec_version WHERE project_id"
                             + " = ?",

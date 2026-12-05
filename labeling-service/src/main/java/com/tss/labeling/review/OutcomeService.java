@@ -141,7 +141,11 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
                             null);
         }
         Map<UUID,UUID> bindings = new TreeMap<>();
-        if (input.selections() != null) {
+        if (input.selections() == null && input.sampleIds() == null && input.specVersionId() == null && input.selectionId() == null) {
+            // 在项目锁内获取全局唯一确认指针，避免前端分页或过期状态影响成果范围。
+            for (var accepted : db.queryForList("SELECT sample_id,spec_version_id FROM sample_review WHERE project_id=? AND status='ACCEPTED' ORDER BY sample_id FOR UPDATE", project))
+                bindings.put((UUID) accepted.get("sample_id"), (UUID) accepted.get("spec_version_id"));
+        } else if (input.selections() != null) {
             if (input.sampleIds() != null || input.specVersionId() != null || input.selectionId() != null)
                 throw error(400,"INVALID_REQUEST","多规范成果不能同时提供单规范字段");
             for (FinalSelection selection : input.selections()) {
@@ -173,15 +177,6 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
                 snapshotId, project, headerSpec, input.name(), hash(write(bindings)), actor.actorId());
         for (UUID sampleId : ids) {
             UUID itemSpec = bindings.get(sampleId);
-            boolean active = Boolean.TRUE.equals(db.queryForObject(
-                                    """
-                                    SELECT EXISTS (
-                                      SELECT 1 FROM sample_work_claim c
-                                      JOIN publication_round r ON r.id=c.round_id
-                                      WHERE c.project_id=? AND c.sample_id=? AND r.status='OPEN'
-                                    )
-                                    """, Boolean.class, project, sampleId));
-            if (active) throw error(409,"SAMPLE_BUSY","所选样本仍在处理，不能固化最终成果");
             Map<String,Object> sample = one(
                             "SELECT source_path, content_sha256 FROM sample WHERE id=? AND"
                                 + " project_id=?", sampleId, project);

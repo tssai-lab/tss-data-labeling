@@ -257,7 +257,7 @@ WHERE a.id=? AND a.actor_id=?
                   WHEN r.reviewed = s.total AND r.correction = s.total THEN 'CORRECTION'
                   ELSE 'PARTIAL' END
                 FROM (SELECT count(*) AS total FROM submission_item WHERE submission_id=?) s
-                CROSS JOIN (SELECT count(*) AS reviewed,
+                CROSS JOIN (SELECT count(*) FILTER (WHERE action<>'PENDING') AS reviewed,
                       count(*) FILTER (WHERE action IN ('ACCEPT','MODIFY')) AS accepted,
                       count(*) FILTER (WHERE action = 'REJECT') AS rejected,
                       count(*) FILTER (WHERE action = 'CORRECTION') AS correction

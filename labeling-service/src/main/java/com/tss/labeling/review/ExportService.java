@@ -39,8 +39,9 @@ public class ExportService {
         for(var version:versions) {
             var plugin=plugins.frozen(version);
             String key=plugin.descriptor().id()+"@"+plugin.descriptor().version();
-            if(binding!=null && !binding.equals(key)) throw error(422,"EXPORT_PLUGIN_AMBIGUOUS","不同插件版本的成果请分别导出");
-            binding=key; formats.addAll(plugin.exportFormats());
+            if(binding==null) formats.addAll(plugin.exportFormats());
+            else formats.retainAll(plugin.exportFormats());
+            binding=key;
         }
         return s.json.valueToTree(Map.of("formats",formats.stream().sorted().map(format->Map.of("name",format,"title",format,"enabled",true)).toList()));
     }
@@ -76,18 +77,12 @@ public class ExportService {
         int count = 0;
         Map<UUID, String> content = new HashMap<>();
         for (UUID snapshot : input.finalSnapshotIds()) {
-            var spec =
-                    s.one(
-                            "SELECT v.* FROM final_snapshot f JOIN spec_version v ON"
-                                    + " v.id=f.spec_version_id WHERE f.id=? AND f.project_id=?",
-                            snapshot,
-                            project);
-            var frozen = plugins.frozen(spec);
-            if (!frozen.exportFormats().contains(input.format()))
-                throw error(422,"UNSUPPORTED_EXPORT_FORMAT","快照插件与导出格式不匹配");
-            if (exporter != null && (!frozen.descriptor().id().equals(exporter.descriptor().id()) || !frozen.descriptor().version().equals(exporter.descriptor().version())))
-                throw error(422,"EXPORT_PLUGIN_AMBIGUOUS","不同插件版本的成果请分别导出");
-            exporter = frozen;
+            s.one("SELECT id FROM final_snapshot WHERE id=? AND project_id=?", snapshot, project);
+            for (var spec : s.db.queryForList("SELECT DISTINCT v.* FROM final_snapshot_item f JOIN spec_version v ON v.id=f.spec_version_id WHERE f.snapshot_id=?", snapshot)) {
+                var frozen = plugins.frozen(spec);
+                if (!frozen.exportFormats().contains(input.format()))
+                    throw error(422,"UNSUPPORTED_EXPORT_FORMAT","成果中有插件不支持该导出格式");
+            }
             for (var row :
                     s.db.queryForList(
                             "SELECT sample_id,result::text AS"
@@ -188,10 +183,15 @@ public class ExportService {
             for (var snapshot : s.read(job.get("snapshot_ids").toString())) {
                 UUID snapshotId=UUID.fromString(snapshot.asText());
                 var frozen=s.one("SELECT id AS \"finalSnapshotId\",spec_version_id AS \"specVersionId\",name,scope_hash AS \"scopeHash\",created_at AS \"createdAt\" FROM final_snapshot WHERE id=?",snapshotId);
-                snapshots.add(frozen);UUID spec=(UUID)frozen.get("specVersionId");
-                if(!specifications.containsKey(spec)){
-                    var definition=s.one("SELECT id AS \"specVersionId\",version_no AS \"versionNo\",task_type AS \"taskType\",labels::text AS labels,instructions,editor_config::text AS \"editorConfig\",schema_version AS \"schemaVersion\",template_id AS \"templateId\",template_version AS \"templateVersion\",input_schema_id AS \"inputSchemaId\",result_schema_id AS \"resultSchemaId\",schema_digest AS \"schemaDigest\" FROM spec_version WHERE id=?",spec);
-                    definition.put("labels",s.read((String)definition.get("labels")));definition.put("editorConfig",s.read((String)definition.get("editorConfig")));specifications.put(spec,definition);
+                snapshots.add(frozen);
+                for (var specRow : s.db.queryForList("SELECT DISTINCT spec_version_id FROM final_snapshot_item WHERE snapshot_id=?", snapshotId)) {
+                    UUID spec = (UUID) specRow.get("spec_version_id");
+                    if (!specifications.containsKey(spec)) {
+                        var definition=s.one("SELECT id AS \"specVersionId\",version_no AS \"versionNo\",task_type AS \"taskType\",labels::text AS labels,instructions,editor_config::text AS \"editorConfig\",schema_version AS \"schemaVersion\",template_id AS \"templateId\",template_version AS \"templateVersion\",input_schema_id AS \"inputSchemaId\",result_schema_id AS \"resultSchemaId\",schema_digest AS \"schemaDigest\" FROM spec_version WHERE id=?",spec);
+                        definition.put("labels",s.read((String)definition.get("labels")));
+                        definition.put("editorConfig",s.read((String)definition.get("editorConfig")));
+                        specifications.put(spec,definition);
+                    }
                 }
                 for (var row :
                         s.db.queryForList(
@@ -237,27 +237,34 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id WHERE f.snapshot_id
                     rows.add(row);
                 }
             }
-            UUID firstSnapshot=UUID.fromString(s.read(job.get("snapshot_ids").toString()).get(0).asText());
-            var frozenPlugin=plugins.frozen(s.one("SELECT v.* FROM final_snapshot f JOIN spec_version v ON v.id=f.spec_version_id WHERE f.id=?",firstSnapshot));
-            var exported = frozenPlugin.export((String)job.get("format"),rows);
-            String filename = exported.filename();
-            byte[] data = exported.bytes();
-            for(var sidecar:exported.sidecars().entrySet()) {
-                if(!sidecar.getKey().matches("[A-Za-z0-9_.-]+") || sidecar.getKey().equals(filename)
-                        || Set.of("manifest.json",".","..").contains(sidecar.getKey())) throw new IOException("invalid plugin sidecar name");
-                originals.put(sidecar.getKey(),sidecar.getValue());
+            var exportFiles = new LinkedHashMap<String, byte[]>();
+            // 不同规范独立导出，避免相同标签编号在不同版本含义不同。
+            for (UUID spec : specifications.keySet()) {
+                var plugin = plugins.frozen(s.one("SELECT * FROM spec_version WHERE id=?", spec));
+                var group = rows.stream().filter(row -> spec.equals(row.get("specVersionId"))).toList();
+                var exported = plugin.export((String) job.get("format"), group);
+                String prefix = specifications.size() == 1 ? "" : "specifications/" + spec + "/";
+                var generated = new LinkedHashMap<String, byte[]>(exported.sidecars());
+                if (generated.putIfAbsent(exported.filename(), exported.bytes()) != null)
+                    throw new IOException("duplicate export filename");
+                for (var file : generated.entrySet()) {
+                    if (!file.getKey().matches("[A-Za-z0-9_.-]+") || Set.of("manifest.json", ".", "..").contains(file.getKey()))
+                        throw new IOException("invalid plugin filename");
+                    exportFiles.put(prefix + file.getKey(), file.getValue());
+                }
             }
-            long archiveContentBytes = data.length + originals.values().stream().mapToLong(value -> value.length).sum();
+            long archiveContentBytes = exportFiles.values().stream().mapToLong(value -> value.length).sum() + originals.values().stream().mapToLong(value -> value.length).sum();
             if (archiveContentBytes > 64L * 1024 * 1024) throw new IOException("export size limit");
             var files = new ArrayList<Map<String, Object>>();
-            files.add(Map.of("path", filename, "sha256", WorkflowStore.digest(data), "sizeBytes", data.length));
+            for (var file : exportFiles.entrySet()) files.add(Map.of("path",file.getKey(),"sha256",WorkflowStore.digest(file.getValue()),"sizeBytes",file.getValue().length));
             files.addAll(originalManifest);
-            for(var sidecar:exported.sidecars().entrySet()) files.add(Map.of("path",sidecar.getKey(),"sha256",WorkflowStore.digest(sidecar.getValue()),"sizeBytes",sidecar.getValue().length));
             byte[] manifest = s.write(Map.ofEntries(
                     Map.entry("schemaVersion", "1.0.0"),
                     Map.entry("exportId", id),
                     Map.entry("projectId", job.get("project_id")),
                     Map.entry("format", job.get("format")),
+                    Map.entry("exportedBy", job.get("created_by")),
+                    Map.entry("createdAt", String.valueOf(job.get("created_at"))),
                     Map.entry("finalSnapshotIds", s.read(job.get("snapshot_ids").toString())),
                     Map.entry("specifications", specifications.values()),
                     Map.entry("finalSnapshots", snapshots),
@@ -268,7 +275,7 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id WHERE f.snapshot_id
                     .getBytes(StandardCharsets.UTF_8);
             var bytes = new ByteArrayOutputStream();
             try (var zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
-                entry(zip, filename, data);
+                for (var file : exportFiles.entrySet()) entry(zip, file.getKey(), file.getValue());
                 for (var original : originals.entrySet()) entry(zip, original.getKey(), original.getValue());
                 entry(zip, "manifest.json", manifest);
             }

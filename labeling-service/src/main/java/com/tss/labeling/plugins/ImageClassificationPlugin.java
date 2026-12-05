@@ -37,10 +37,10 @@ public class ImageClassificationPlugin implements TaskPlugin {
         var generic = GenericTaskExport.export(format, rows);
         if (generic != null) return generic;
         if (!exportFormats().contains(format)) throw error(422,"UNSUPPORTED_EXPORT_FORMAT","图片插件不支持该导出格式");
-        var csv = new StringBuilder("\uFEFFsampleId,sourcePath,specVersionId,resultId,labelId,reviewRevision,sourceKind,submissionId,executionId,inputHash\r\n");
+        var csv = new StringBuilder("\uFEFFsampleId,sourcePath,specVersionId,resultId,labelId,reviewRevision,sourceKind,submissionId,executionId,inputHash,annotator,reviewer,updated_at,modelVersion\r\n");
         for (var row : rows) {
             var line = new StringJoiner(",");
-            for (String field : List.of("sampleId","sourcePath","specVersionId","resultId","labelId","reviewRevision","sourceKind","submissionId","executionId","inputHash")) {
+            for (String field : List.of("sampleId","sourcePath","specVersionId","resultId","labelId","reviewRevision","sourceKind","submissionId","executionId","inputHash","annotator","reviewer","updated_at","modelVersion")) {
                 Object value = "labelId".equals(field) ? ((JsonNode)row.get("result")).path("labelId").asText() : row.get(field);
                 String text = value == null ? "" : value.toString();
                 if (text.matches("^[\\s]*[=+@-].*")) text = "'" + text;

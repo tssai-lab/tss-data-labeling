@@ -32,10 +32,10 @@ public class ImageMultilabelPlugin extends ImageClassificationPlugin {
         if (generic != null) return generic;
         if (!"multilabel-csv-zip".equals(format))
             throw error(422, "UNSUPPORTED_EXPORT_FORMAT", "多标签插件不支持该导出格式");
-        var csv = new StringBuilder("\uFEFFsampleId,sourcePath,specVersionId,resultId,labelIds,reviewRevision,sourceKind,submissionId,executionId,inputHash\r\n");
+        var csv = new StringBuilder("\uFEFFsampleId,sourcePath,specVersionId,resultId,labelIds,reviewRevision,sourceKind,submissionId,executionId,inputHash,annotator,reviewer,updated_at,modelVersion\r\n");
         for (var row : rows) {
             var fields = new StringJoiner(",");
-            for (String field : List.of("sampleId", "sourcePath", "specVersionId", "resultId", "labelIds", "reviewRevision", "sourceKind", "submissionId", "executionId", "inputHash")) {
+            for (String field : List.of("sampleId", "sourcePath", "specVersionId", "resultId", "labelIds", "reviewRevision", "sourceKind", "submissionId", "executionId", "inputHash", "annotator", "reviewer", "updated_at", "modelVersion")) {
                 Object value = "labelIds".equals(field) ? ((JsonNode) row.get("result")).path("labelIds").toString() : row.get(field);
                 String text = value == null ? "" : value.toString();
                 if (text.matches("^[\\s]*[=+@-].*")) text = "'" + text;
