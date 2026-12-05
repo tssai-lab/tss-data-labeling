@@ -111,6 +111,17 @@ FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY d
         JsonNode supportedLabels = input.supportedLabels() == null ? json.createArrayNode() : input.supportedLabels();
         if (!capabilities.isObject() || !supportedLabels.isArray())
             throw error(422,"INVALID_AGENT_CONFIG","capabilities 必须是对象，supportedLabels 必须是数组");
+        if (capabilities.has("onlineTemplates")) {
+            var templates = capabilities.get("onlineTemplates");
+            if (!templates.isArray())
+                throw error(422, "INVALID_AGENT_CONFIG", "onlineTemplates 必须是模板版本数组");
+            for (JsonNode template : templates) {
+                String[] binding = template.asText("").split("@", -1);
+                if (!template.isTextual() || binding.length != 2 || binding[0].isBlank() || binding[1].isBlank())
+                    throw error(422, "INVALID_AGENT_CONFIG", "在线模板能力必须使用 templateId@templateVersion");
+                plugins.resolve(input.taskType(), binding[0], binding[1]);
+            }
+        }
         String op = "POST:/admin/agents", hash = hash(write(input));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;

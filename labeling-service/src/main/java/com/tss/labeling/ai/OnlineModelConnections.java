@@ -105,18 +105,38 @@ public class OnlineModelConnections {
             throw error(404, "RESOURCE_NOT_FOUND", "模型连接不存在");
     }
 
-    public Selection select(UUID id, String taskType) {
-        String worker = switch (taskType) {
-            case "IMAGE_CLASSIFICATION" -> imageWorker;
-            case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
-            default -> "";
-        };
-        if (worker.isBlank())
-            throw error(422, "ONLINE_WORKER_UNAVAILABLE", "当前任务类型未配置在线预标注 Worker");
+    public Selection select(UUID id, String taskType, String templateId, String templateVersion) {
         var rows = store.db.queryForList(
                 "SELECT configuration::text AS configuration FROM online_model_connection WHERE id=? AND enabled FOR SHARE", id);
         if (rows.isEmpty()) throw error(422, "MODEL_CONNECTION_UNAVAILABLE", "模型连接不存在或已停用");
-        return new Selection(UUID.fromString(worker), store.read((String) rows.get(0).get("configuration")));
+        var capable = store.db.queryForList("""
+                SELECT a.id
+                FROM ai_agent_config a
+                WHERE a.enabled AND a.task_type = ?
+                  AND jsonb_typeof(a.capabilities->'onlineTemplates') = 'array'
+                  AND jsonb_exists(a.capabilities->'onlineTemplates', ?)
+                ORDER BY (SELECT count(*) FROM ai_execution e
+                          WHERE e.agent_actor_id = a.actor_id AND e.status IN ('QUEUED','RUNNING')), a.id
+                LIMIT 1
+                """, taskType, templateId + "@" + templateVersion);
+        if (capable.isEmpty()) {
+            // Existing deployments may still have a compatible explicitly configured Worker.
+            String legacy = switch (taskType) {
+                case "IMAGE_CLASSIFICATION" -> imageWorker;
+                case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
+                default -> "";
+            };
+            if (!legacy.isBlank()) {
+                capable = store.db.queryForList("""
+                        SELECT id FROM ai_agent_config
+                        WHERE id = ? AND enabled AND task_type = ?
+                          AND NOT jsonb_exists(capabilities, 'onlineTemplates')
+                        """, UUID.fromString(legacy), taskType);
+            }
+        }
+        if (capable.isEmpty())
+            throw error(422, "ONLINE_WORKER_UNAVAILABLE", "没有已启用且支持当前标注插件版本的在线 Worker");
+        return new Selection((UUID) capable.get(0).get("id"), store.read((String) rows.get(0).get("configuration")));
     }
 
     void admin(ActorContext actor) {
