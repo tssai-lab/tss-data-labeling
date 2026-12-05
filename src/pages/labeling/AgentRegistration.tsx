@@ -13,6 +13,7 @@ export default function AgentRegistration() {
     [workerKey, setWorkerKey] = useState('');
   const [supportsReference, setReference] = useState(false),
     [description, setDescription] = useState('');
+  const [onlineImage, setOnlineImage] = useState(false);
   const [agent, setAgent] = useState<{ agentId: string; actorId: string }>();
   async function register() {
     const body = {
@@ -22,6 +23,9 @@ export default function AgentRegistration() {
       supportsReference,
       confidenceDescription: description.trim(),
       workerKey,
+      ...(taskType === 'IMAGE_CLASSIFICATION' && onlineImage
+        ? { capabilities: { onlineTemplates: ['image-classification@1.0.0'] } }
+        : {}),
     };
     const value = await action.run(
       'register-agent',
@@ -84,6 +88,15 @@ export default function AgentRegistration() {
         >
           支持固定候选参考
         </Checkbox>
+        {taskType === 'IMAGE_CLASSIFICATION' && (
+          <Checkbox
+            checked={onlineImage}
+            disabled={action.busy}
+            onChange={(e) => setOnlineImage(e.target.checked)}
+          >
+            Worker 支持在线图像分类
+          </Checkbox>
+        )}
         <Input.TextArea
           aria-label="Agent 置信度说明"
           placeholder="置信度含义，无法提供可信分数时说明使用未知值"
