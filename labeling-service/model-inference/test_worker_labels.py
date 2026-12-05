@@ -1,12 +1,14 @@
 import io
 import json
 from pathlib import Path
+from email.message import Message
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import prelabel
 from worker import Worker, binding_for
+import online_model
 
 
 IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
@@ -17,6 +19,53 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_native_classification_writes_plugin_result_and_rejects_unknown_label(self):
+        execution_id = uuid4()
+        sample_ids = [uuid4(), uuid4()]
+        root = f"/executions/{execution_id}"
+        lease = {"generation": 2}
+        connection = {"protocol": "openai-chat"}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "image"})
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(sample)} for sample in sample_ids]}
+            if endpoint.endswith("/data"):
+                self.assertEqual(query, lease)
+                return {"inputFormat": "image", "url":
+                        "/internal/labeling/v1" + endpoint.removesuffix("/data") + "/file?generation=2"}
+            return None
+
+        def image_response(method, endpoint, query):
+            self.assertEqual(method, "GET")
+            self.assertEqual(query, lease)
+            self.assertTrue(endpoint.endswith("/file"))
+            response = io.BytesIO(b"fixture image")
+            response.headers = Message()
+            response.headers["Content-Type"] = "image/png"
+            return response
+
+        worker.call = Mock(side_effect=respond)
+        worker.request = Mock(side_effect=image_response)
+        with patch.object(online_model, "predict", side_effect=[
+            {"labelId": "defect", "confidence": 0.8}, {"labelId": "unknown"},
+        ]) as predict:
+            worker.execute({"executionId": str(execution_id), **lease,
+                            "templateId": "image-classification", "templateVersion": "1.0.0",
+                            "labels": [{"id": "defect", "name": "缺陷"}],
+                            "specInstructions": "有裂纹标为缺陷", "onlineModel": connection})
+        model_connection, completion = predict.call_args_list[0].args
+        self.assertEqual(model_connection, connection)
+        content = completion["messages"][0]["content"]
+        self.assertEqual(json.loads(content[0]["text"])["guidelines"], "有裂纹标为缺陷")
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_ids[0]}",
+                                    dict(lease, status="SUCCEEDED", result={"labelId": "defect"}, confidence=0.8))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_ids[1]}",
+                                    dict(lease, status="FAILED", errorCode="MODEL_LABEL_UNMAPPED",
+                                         errorMessage="Model inference or candidate validation failed"))
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
     def test_worker_loads_managed_key_once_and_keeps_claim_payload_unchanged(self):
         worker = Worker("http://127.0.0.1:8083", "fixture-worker", {"mode": "image"})
         execution_id = uuid4()

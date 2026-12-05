@@ -1,6 +1,7 @@
 """Consume labeling executions using a fixed model configuration."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,12 @@ from uuid import UUID
 from xml.etree import ElementTree
 
 import prelabel
+import online_model
 from online_model import OnlineModelError
+
+
+IMAGE_CLASSIFICATION = ("image-classification", "1.0.0")
+MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -94,6 +100,53 @@ class Worker:
     def call(self, method, path, body=None, query=None, key=None):
         with self.request(method, path, body, query, key) as response:
             return None if response.status == 204 else json.load(response)
+
+    def classify_image(self, path, lease, execution):
+        connection = execution.get("onlineModel") or self.model.get("options", {}).get("onlineModel")
+        if not connection:
+            raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
+        labels = execution["labels"]
+        label_ids = [label["id"] for label in labels]
+        input_data = self.call("GET", path + "/data", query=lease)
+        expected_url = f"/internal/labeling/v1{path}/file?{urlencode(lease)}"
+        if input_data.get("inputFormat") != "image" or input_data.get("url") != expected_url:
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        with self.request("GET", path + "/file", query=lease) as response:
+            media_type = response.headers.get_content_type()
+            if media_type not in {"image/jpeg", "image/png"}:
+                raise OnlineModelError("MODEL_INPUT_INVALID")
+            binary = response.read(MAX_MODEL_IMAGE_BYTES + 1)
+        if not binary or len(binary) > MAX_MODEL_IMAGE_BYTES:
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        image = base64.b64encode(binary).decode("ascii")
+        prompt = {
+            "task": (
+                'Classify the image using the project guidelines. Return only JSON in the form '
+                '{"labelId":"<id from labels>","confidence":null}. Use the exact key "labelId" '
+                'and the selected label ID as its value. Leave confidence null if unavailable.'
+            ),
+            "guidelines": execution.get("specInstructions") or "",
+            "batchNotes": execution.get("instructions") or "",
+            "labels": [{"id": label["id"], "name": label["name"]} for label in labels],
+        }
+        completion = {
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": json.dumps(prompt, ensure_ascii=False)},
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{image}"}},
+            ]}],
+            "response_format": {"type": "json_object", "schema": {
+                "type": "object",
+                "required": ["labelId"],
+                "properties": {
+                    "labelId": {"type": "string", "enum": label_ids},
+                    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                },
+            }},
+        }
+        answer = online_model.predict(connection, completion)
+        if answer["labelId"] not in label_ids:
+            raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+        return {"labelId": answer["labelId"]}, answer.get("confidence")
 
     def infer(self, path, lease, execution):
         input_data = self.call("GET", path + "/data", query=lease)
@@ -204,17 +257,23 @@ class Worker:
                                 raise
                             execution = dict(execution, onlineModel=dict(connection, apiKey=credential["apiKey"]))
                             needs_credential = False
-                        prediction = self.infer(f"{path}/samples/{sample_id}", lease, execution)
-                        candidates = prediction.candidates
-                        for index, candidate in enumerate(candidates):
-                            candidate["id"] = f"prediction-{index}"
+                        sample_path = f"{path}/samples/{sample_id}"
+                        binding = (execution.get("templateId"), execution.get("templateVersion"))
+                        if binding == IMAGE_CLASSIFICATION:
+                            result, confidence = self.classify_image(sample_path, lease, execution)
+                        else:
+                            prediction = self.infer(sample_path, lease, execution)
+                            candidates = prediction.candidates
+                            for index, candidate in enumerate(candidates):
+                                candidate["id"] = f"prediction-{index}"
+                            result = {"result": candidates}
+                            if not candidates:
+                                result["emptyReason"] = "模型未生成有依据的标注候选"
+                            confidence = prediction.confidence
                         if lost.is_set():
                             return
-                        result = {"result": candidates}
-                        if not candidates:
-                            result["emptyReason"] = "模型未生成有依据的标注候选"
                         self.call("PUT", output_path, dict(lease, status="SUCCEEDED", result=result,
-                                                          confidence=prediction.confidence))
+                                                          confidence=confidence))
                     except OnlineModelError as error:
                         if lost.is_set():
                             return
