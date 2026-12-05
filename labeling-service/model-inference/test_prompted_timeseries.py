@@ -142,8 +142,35 @@ class PromptedTimeseriesTest(unittest.TestCase):
                     if value is None or type(value) is int:
                         self.assertEqual(online_model.predict(connection, completion)["confidence"], value)
                     else:
-                        with self.assertRaisesRegex(online_model.OnlineModelError, "^MODEL_OUTPUT_INVALID$"):
+                        with self.assertRaisesRegex(online_model.OnlineModelError, "^MODEL_OUTPUT_INVALID_CONFIDENCE$"):
                             online_model.predict(connection, completion)
+
+    def test_online_output_errors_identify_the_validation_step(self):
+        completion = {"messages": [{"content": "classify"}], "response_format": {
+            "schema": {"properties": {"labelId": {}}, "required": ["labelId"]},
+        }}
+        connection = {"protocol": "openai-chat", "model": "test-model",
+                      "endpoint": "https://models.example.test/predict"}
+        cases = [
+            (b"not JSON", "MODEL_RESPONSE_INVALID_JSON"),
+            (b'{"choices":[]}', "MODEL_RESPONSE_NO_ANSWER"),
+            (b'{"choices":[{"finish_reason":"length"}]}', "MODEL_OUTPUT_TRUNCATED"),
+        ]
+        for answer, code in [
+            ("not JSON", "MODEL_OUTPUT_INVALID_JSON"),
+            ("[]", "MODEL_OUTPUT_NOT_OBJECT"),
+            ('{"candidate":"red"}', "MODEL_OUTPUT_MISSING_LABEL_ID"),
+            ('{"labelId":"red","reason":"extra"}', "MODEL_OUTPUT_UNEXPECTED_FIELDS"),
+        ]:
+            response = {"choices": [{"message": {"content": answer}}]}
+            cases.append((json.dumps(response).encode(), code))
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
+                patch.object(online_model, "build_opener") as opener:
+            for response, code in cases:
+                with self.subTest(code=code):
+                    opener.return_value.open.return_value = BytesIO(response)
+                    with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                        online_model.predict(connection, completion)
 
     def test_online_rate_limit_is_reported_without_provider_response(self):
         url = "https://models.example.test/predict"

@@ -420,7 +420,9 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
             Object storedError = item.remove("storedError");
             if ("FAILED".equals(item.get("status"))) {
                 ProviderError provider = readProviderError(storedError);
-                item.put("errorMessage", provider == null ? GENERIC_AI_ERROR : describeProviderError(provider));
+                item.put("errorMessage", provider == null
+                        ? describeWorkerError(Objects.toString(item.get("errorCode"), ""))
+                        : describeProviderError(provider));
                 if (provider != null) item.put("providerError", provider);
             }
         }
@@ -783,6 +785,24 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         if (value == null || !value.matches(pattern)) return null;
         String lowercase = value.toLowerCase(Locale.ROOT);
         return lowercase.startsWith("sk-") || lowercase.startsWith("bearer") ? null : value;
+    }
+
+    private static String describeWorkerError(String code) {
+        return switch (code) {
+            case "MODEL_RESPONSE_INVALID_JSON" -> "模型服务返回的响应无法解析为 JSON。";
+            case "MODEL_RESPONSE_NO_ANSWER" -> "模型响应没有可读取的答案正文。";
+            case "MODEL_OUTPUT_INVALID_JSON" -> "模型的答案正文无法解析为 JSON。";
+            case "MODEL_OUTPUT_NOT_OBJECT" -> "模型的答案应为 JSON 对象。";
+            case "MODEL_OUTPUT_MISSING_LABEL_ID" -> "模型的答案缺少分类标签字段 labelId。";
+            case "MODEL_OUTPUT_MISSING_FIELDS" -> "模型的答案缺少当前标注格式要求的字段。";
+            case "MODEL_OUTPUT_UNEXPECTED_FIELDS" -> "模型的答案包含当前标注格式未允许的字段。";
+            case "MODEL_OUTPUT_INVALID_CONFIDENCE" -> "模型返回的置信度应为 0 到 1 的数值或 null。";
+            case "MODEL_LABEL_UNMAPPED" -> "模型返回的标签不在本轮标注规范的候选标签中。";
+            case "MODEL_OUTPUT_TOO_LARGE" -> "模型服务返回的响应超过 1 MiB 大小限制。";
+            case "MODEL_OUTPUT_TRUNCATED" -> "模型因达到输出长度限制而截断了答案。";
+            case "MODEL_OUTPUT_INVALID" -> "模型响应未通过格式校验，此记录没有保存具体失败原因。";
+            default -> GENERIC_AI_ERROR;
+        };
     }
 
     private static String describeProviderError(ProviderError error) {

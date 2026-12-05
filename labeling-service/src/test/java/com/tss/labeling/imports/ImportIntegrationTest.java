@@ -543,8 +543,20 @@ class ImportIntegrationTest {
             var retried = taskPost("/ai-executions/" + executionId + "/retries", "owner", UUID.randomUUID().toString(),
                     Map.of("baseRevision", finished.path("revision").asLong()), 201);
             assertEquals(connectionId, retried.path("connectionId").asText());
-            assertEquals(claim.path("onlineModel"), worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
-                    .path("onlineModel"));
+            var retryClaim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
+            assertEquals(claim.path("onlineModel"), retryClaim.path("onlineModel"));
+            String retryPath = "/executions/" + retryClaim.path("executionId").asText();
+            long retryGeneration = retryClaim.path("generation").asLong();
+            for (var item : items) {
+                worker("PUT", retryPath + "/outputs/" + item.get("sampleId"), credential,
+                        Map.of("generation", retryGeneration, "status", "FAILED",
+                                "errorCode", "MODEL_OUTPUT_MISSING_LABEL_ID", "errorMessage", "raw model reply"), 200);
+            }
+            worker("POST", retryPath + "/finish", credential, Map.of("generation", retryGeneration), 200);
+            var retryError = resultGet("/ai-executions/" + retryClaim.path("executionId").asText()
+                    + "/results", "owner", 200).path("items").get(0);
+            assertEquals("模型的答案缺少分类标签字段 labelId。", retryError.path("errorMessage").asText());
+            assertFalse(retryError.toString().contains("raw model reply"));
         } finally {
             org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", "");
         }
