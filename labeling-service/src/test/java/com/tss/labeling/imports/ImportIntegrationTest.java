@@ -479,10 +479,9 @@ class ImportIntegrationTest {
         String spec = draft.path("specVersionId").asText();
         String base = "/projects/" + project;
         String credential = UUID.randomUUID().toString();
-        String workerId = agent("IMAGE_CLASSIFICATION", credential);
-        var service = context.getBean(com.tss.labeling.ai.OnlineModelConnections.class);
+        String workerId = agent("IMAGE_CLASSIFICATION", credential,
+                Map.of("onlineTemplates", List.of("image-classification@1.0.0")));
         var ai = context.getBean(com.tss.labeling.ai.AiService.class);
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", workerId);
         try {
             var connectionBody = Map.of("protocol", "openai-chat", "model", "fixture-model",
                     "endpoint", "https://models.example.test/v1/chat/completions", "apiKeyEnv", "LABELING_MODEL_API_KEY_TEST");
@@ -548,7 +547,6 @@ class ImportIntegrationTest {
                     .path("onlineModel"));
         } finally {
             org.springframework.test.util.ReflectionTestUtils.invokeMethod(ai, "configureOnlineOnlyAgents", "");
-            org.springframework.test.util.ReflectionTestUtils.setField(service, "imageWorker", "");
         }
     }
 
@@ -1527,6 +1525,10 @@ class ImportIntegrationTest {
     }
 
     String agent(String taskType, String workerKey) throws Exception {
+        return agent(taskType, workerKey, Map.of());
+    }
+
+    String agent(String taskType, String workerKey, Map<String, Object> capabilities) throws Exception {
         resultGet("/me", "admin-test", 200);
         UUID admin =
                 db.queryForObject(
@@ -1546,6 +1548,8 @@ class ImportIntegrationTest {
                                 "test",
                                 "modelVersion",
                                 "1",
+                                "capabilities",
+                                capabilities,
                                 "workerKey",
                                 workerKey),
                         201)

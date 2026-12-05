@@ -48,13 +48,20 @@ public class PublicationGroupService {
         String op = "POST:/projects/" + project + "/publication-groups";
         JsonNode previous = store.replay(actor, op, key, input);
         if (previous != null) return previous;
-        var chosen = new LinkedHashMap<UUID, OnlineModelConnections.Selection>();
-        for (UUID agent : agents) chosen.put(agent, new OnlineModelConnections.Selection(agent, null));
-        for (UUID connection : connections) chosen.put(connection, onlineModels.select(connection, (String) p.get("task_type")));
         var scope = scopes.selection(actor, project, input.selectionId(), "PUBLISH", null);
         if (!scope.specVersionId().equals(input.specVersionId()))
             throw WorkflowStore.error(409, "SPEC_MISMATCH", "范围规范不一致");
         scopes.validate(project, input.specVersionId(), scope.items(), false, true);
+        var chosen = new LinkedHashMap<UUID, OnlineModelConnections.Selection>();
+        for (UUID agent : agents) chosen.put(agent, new OnlineModelConnections.Selection(agent, null));
+        if (!connections.isEmpty()) {
+            var spec = store.one("SELECT task_type, template_id, template_version FROM spec_version WHERE id=? AND project_id=?",
+                    input.specVersionId(), project);
+            for (UUID connection : connections) {
+                chosen.put(connection, onlineModels.select(connection, (String) spec.get("task_type"),
+                        (String) spec.get("template_id"), (String) spec.get("template_version")));
+            }
+        }
         var ids = scope.items().stream().map(ResultScopeService.Item::sampleId).toList();
         scopes.checkReopen(project, input.specVersionId(), ids, input.reopenAccepted());
         UUID group = UUID.randomUUID();

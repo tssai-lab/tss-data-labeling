@@ -126,7 +126,7 @@ sudo systemctl enable --now tss-labeling-model-worker@qwen-image.service
 
 部署配置一次后，标注管理员可以在「用户管理 → 在线模型连接」录入 API Key 并点击「测试并保存」。平台向模型发送一条合成样例，校验鉴权和返回格式，成功后加密保存。联合发布页会显示已启用连接。
 
-1. Java 标注服务用 `LABELING_ONLINE_IMAGE_AGENT_ID` 和 `LABELING_ONLINE_TIMESERIES_AGENT_ID` 指向各任务类型的执行身份。对应 Worker 使用该执行身份的 `LABELING_MODEL_WORKER_KEY`，模式分别为 `image` 和 `timeseries`。
+1. 注册在线执行身份时，在 Agent 的 `capabilities.onlineTemplates` 填写 Worker 已实现的精确插件版本，例如 `["image-classification@1.0.0"]`，并将该身份的凭据设置为 Worker 的 `LABELING_MODEL_WORKER_KEY`。发布时按冻结规范的任务类型和插件版本选取已启用的 Agent，优先分配给排队和运行任务较少的候选者。现有的 `LABELING_ONLINE_IMAGE_AGENT_ID`、`LABELING_ONLINE_TIMESERIES_AGENT_ID` 仅兼容尚未声明能力且任务类型匹配的旧 Agent。只有实际支持某个原生插件版本的 Worker 才应登记该能力。
 2. 给 Java 和对应 Worker 设置 `LABELING_ONLINE_MODEL_HOSTS`，内容为逗号分隔的已批准上游主机名。带网页凭据的连接使用 HTTPS 默认端口，探测和推理均禁用重定向。Java 另需通过服务环境设置 `LABELING_ONLINE_MODEL_ENCRYPTION_KEY`，值为 32 个随机字节的 Base64 编码，例如由 `openssl rand -base64 32` 在受控终端生成。各 Java 实例使用相同的密钥并安全保留，重启时继续使用该值。
 3. 网页默认通过 HTTPS 录入凭据。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。若需在指定的 HTTP 标注入口录入凭据，可在 Java 设置 `LABELING_MODEL_CREDENTIAL_HTTP_ORIGIN` 为该入口的完整来源，例如 `http://47.111.225.144:8001`，代理需保留原始 Host 和端口。凭据经该 HTTP 入口传输时为明文，存入数据库时照常加密。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
 4. 千问连接选择 `openai-chat`，填写供应商提供的完整 Chat Completions 地址、模型 ID（例如 `qwen3.6-plus`）和 API Key，关闭思考模式后测试保存。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
