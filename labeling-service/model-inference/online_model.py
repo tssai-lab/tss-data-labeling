@@ -127,21 +127,36 @@ def predict(connection, completion):
         code = "MODEL_TIMEOUT" if isinstance(reason, timeout) else "MODEL_UNAVAILABLE"
         raise OnlineModelError(code) from None
     except (ValueError, UnicodeError):
-        raise OnlineModelError("MODEL_OUTPUT_INVALID") from None
+        raise OnlineModelError("MODEL_RESPONSE_INVALID_JSON") from None
 
-    try:
-        if protocol == "openai-chat":
+    if protocol == "openai-chat":
+        try:
             choice = payload["choices"][0]
-            if choice.get("finish_reason") == "length":
-                raise OnlineModelError("MODEL_OUTPUT_TRUNCATED")
-            payload = json.loads(choice["message"]["content"])
-        required = set(schema["required"])
-        allowed = required | set(schema.get("properties", {}))
-        if not isinstance(payload, dict) or not required <= payload.keys() <= allowed:
-            raise OnlineModelError("MODEL_OUTPUT_INVALID")
-        confidence = payload.get("confidence")
-        if confidence is not None and (type(confidence) not in (int, float) or not 0 <= confidence <= 1):
-            raise OnlineModelError("MODEL_OUTPUT_INVALID")
-        return payload
-    except (AttributeError, KeyError, ValueError, TypeError, IndexError):
-        raise OnlineModelError("MODEL_OUTPUT_INVALID") from None
+            finish_reason = choice.get("finish_reason")
+        except (AttributeError, KeyError, TypeError, IndexError):
+            raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER") from None
+        if finish_reason == "length":
+            raise OnlineModelError("MODEL_OUTPUT_TRUNCATED")
+        message = choice.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str) or not content.strip():
+            raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER")
+        try:
+            payload = json.loads(content)
+        except ValueError:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_JSON") from None
+
+    if not isinstance(payload, dict):
+        raise OnlineModelError("MODEL_OUTPUT_NOT_OBJECT")
+    required = set(schema["required"])
+    missing = required - payload.keys()
+    if missing:
+        code = "MODEL_OUTPUT_MISSING_LABEL_ID" if "labelId" in missing else "MODEL_OUTPUT_MISSING_FIELDS"
+        raise OnlineModelError(code)
+    allowed = required | set(schema.get("properties", {}))
+    if payload.keys() - allowed:
+        raise OnlineModelError("MODEL_OUTPUT_UNEXPECTED_FIELDS")
+    confidence = payload.get("confidence")
+    if confidence is not None and (type(confidence) not in (int, float) or not 0 <= confidence <= 1):
+        raise OnlineModelError("MODEL_OUTPUT_INVALID_CONFIDENCE")
+    return payload
