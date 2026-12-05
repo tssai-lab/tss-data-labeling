@@ -568,6 +568,7 @@ export const ownerApi = {
       supportsReference: boolean;
       confidenceDescription: string;
       workerKey: string;
+      capabilities?: { onlineTemplates: string[] };
     },
     key: string,
   ) => post<{ agentId: string; actorId: string }>('/admin/agents', body, key),
