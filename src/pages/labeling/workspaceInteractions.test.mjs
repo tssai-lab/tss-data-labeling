@@ -68,7 +68,8 @@ test('publish selects and deselects only the filtered samples and sends an expli
           return { sampleCount: 2, packageSampleCounts: [2], totalWorkload: 2 };
         },
       },
-      '@/services/labelingOwner': { ownerApi: { agents: async () => [] } },
+      '@/services/nativeLabeling': { collectPages: async () => [] },
+    '@/services/labelingOwner': { ownerApi: { agents: async () => [] } },
     },
   );
   r.render();
@@ -128,6 +129,7 @@ test('AI publication can reopen an accepted sample when explicitly selected', as
         return { planId: 'plan', sampleCount: 1, packageSampleCounts: [1], totalWorkload: 1 };
       },
     },
+    '@/services/nativeLabeling': { collectPages: async () => [] },
     '@/services/labelingOwner': {
       ownerApi: {
         agents: async () => [{ agentId: 'agent', taskType: 'IMAGE_CLASSIFICATION', displayName: '演示模型', modelVersion: '1' }],
@@ -222,6 +224,8 @@ test('review uses project filenames, preserves the selected sample on refresh, a
   r.render();
   assert.equal(r.nodes('ProjectSampleEditor')[0].props.sampleId, 'a');
   permit = true;
+  r.nodes('TextArea')[0].props.onChange({ target: { value: '保留样本一的原因' } });
+  r.render();
   buttons(r, '下一张').props.onClick();
   r.render();
   assert.equal(r.nodes('ProjectSampleEditor')[0].props.sampleId, 'b');
@@ -236,5 +240,9 @@ test('review uses project filenames, preserves the selected sample on refresh, a
   r.render();
   assert.equal(r.nodes('ProjectSampleEditor')[0].props.sampleId, 'b');
   assert.equal(refreshed, 1);
+  assert.equal(r.nodes('TextArea')[0].props.value, '');
+  buttons(r, '上一张').props.onClick();
+  r.render();
+  assert.equal(r.nodes('TextArea')[0].props.value, '保留样本一的原因');
   r.dispose();
 });

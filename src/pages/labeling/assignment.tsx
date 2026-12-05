@@ -1,3 +1,4 @@
+import HistoryAnnotation from './HistoryAnnotation';
 import { LeftOutlined, RightOutlined, UnorderedListOutlined } from '@ant-design/icons';
 import { history, Link, useParams } from '@umijs/max';
 import {
@@ -168,7 +169,7 @@ function ClassificationAssignment() {
   let complete = false;
   if (work) {
     try {
-      submissionManifest(work.items, work.specification.labels, resultFormat);
+      submissionManifest(work.items, work.specification.labels, resultFormat, !!work.specification.editorConfig?.completion?.allowEmpty);
       complete = true;
     } catch {
       /* Not all samples are saved yet. */
@@ -497,7 +498,7 @@ function ClassificationAssignment() {
         actorId: identity.actorId,
         assignmentId,
         key: operationKey(),
-        items: submissionManifest(fresh.items, fresh.specification.labels, resultFormat),
+        items: submissionManifest(fresh.items, fresh.specification.labels, resultFormat, !!fresh.specification.editorConfig?.completion?.allowEmpty),
       };
       modal.confirm({
         title: pending ? '确认上一次整包提交结果' : '提交当前领取包？',
@@ -605,7 +606,9 @@ function ClassificationAssignment() {
             assignmentId={assignmentId}
             sample={selected}
             render={(url) => (
-              (multilabel ? <MultilabelTaskEditor
+              <>
+              <HistoryAnnotation assignmentId={assignmentId} sampleId={selected.sampleId} entries={selected.historicalResults} imageUrl={url} />
+              {multilabel ? <MultilabelTaskEditor
                 binding={work.specification}
                 key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}`}
                 ref={editorRef}
@@ -614,6 +617,7 @@ function ClassificationAssignment() {
                 specVersionId={work.specification.specVersionId}
                 imageUrl={url}
                 labels={work.specification.labels}
+                allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
                 instructions={work.specification.instructions}
                 draft={draft}
                 reference={selected.referenceResult ? { result: selected.referenceResult.result, sourceKind: selected.referenceResult.sourceKind } : null}
@@ -632,6 +636,7 @@ function ClassificationAssignment() {
                 specVersionId={work.specification.specVersionId}
                 imageUrl={url}
                 labels={work.specification.labels}
+                allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
                 instructions={work.specification.instructions}
                 draft={draft}
                 reference={selected.referenceResult ? { result: selected.referenceResult.result, sourceKind: selected.referenceResult.sourceKind } : null}
@@ -641,7 +646,8 @@ function ClassificationAssignment() {
                 onSave={save}
                 footerActions={!pending ? submissionAction : undefined}
                 onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
-              />)
+              />}
+              </>
             )}
           />
         )}

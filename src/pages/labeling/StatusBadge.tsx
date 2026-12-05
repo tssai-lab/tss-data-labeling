@@ -35,7 +35,7 @@ const labels: Record<string, string> = {
   SUBMITTED: '已交回',
   CLAIMED: '已领取',
   IN_PROGRESS: '标注中',
-  RELEASED: '已放弃',
+  RELEASED: '已释放',
   REVOKED: '已撤销',
   UPLOADING: '上传中',
   PROCESSING: '解析中',

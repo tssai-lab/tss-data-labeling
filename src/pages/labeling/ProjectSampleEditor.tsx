@@ -143,6 +143,7 @@ export default function ProjectSampleEditor({
       <TimeSeriesWindowEditor
         path={`/projects/${project.projectId}/samples/${sampleId}/data`}
         result={result?.result}
+        allowEmpty={!!version.editorConfig?.completion?.allowEmpty}
         resultSchemaVersion={version.templateVersion || '2.0.0'}
         labels={version.labels}
         readOnly={!onSave}
@@ -195,11 +196,11 @@ export default function ProjectSampleEditor({
             type="primary"
             style={{ marginTop: 12 }}
             loading={reviewSaving}
-            disabled={!selectedLabel || !state.current.dirty}
+            disabled={(!selectedLabel && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
             onClick={() => {
               state.current.saving = true;
               setReviewSaving(true);
-              void onSave({ labelId: selectedLabel })
+              void onSave(selectedLabel ? { labelId: selectedLabel } : {})
                 .then(() => { state.current.dirty = false; })
                 .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
                 .finally(() => { state.current.saving = false; setReviewSaving(false); });
@@ -220,11 +221,11 @@ export default function ProjectSampleEditor({
           } : undefined}
           disabled={reviewSaving} />
         {onSave && <Button type="primary" style={{ marginTop: 12 }} loading={reviewSaving}
-          disabled={!selectedLabels.length || !state.current.dirty}
+          disabled={(!selectedLabels.length && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
           onClick={() => {
             state.current.saving = true;
             setReviewSaving(true);
-            void onSave({ labelIds: [...selectedLabels].sort() })
+            void onSave(selectedLabels.length ? { labelIds: [...selectedLabels].sort() } : {})
               .then(() => { state.current.dirty = false; })
               .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
               .finally(() => { state.current.saving = false; setReviewSaving(false); });

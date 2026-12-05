@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { operationKey, post, type Label } from '@/services/labeling';
 import type {
@@ -30,6 +30,7 @@ export default function LegacyProjectSettings({
 }) {
   const [labels, setLabels] = useState<Label[]>([]);
   const [instructions, setInstructions] = useState('');
+  const [allowEmpty, setAllowEmpty] = useState(false);
   const [presetId, setPresetId] = useState<string>();
   const [sampleId, setSampleId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -43,6 +44,7 @@ export default function LegacyProjectSettings({
   useEffect(() => {
     setLabels((version?.labels || []).map((label) => ({ ...label })));
     setInstructions(version?.instructions || '');
+    setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setPresetId(undefined);
     setError('');
     dirty.current = false;
@@ -70,20 +72,23 @@ export default function LegacyProjectSettings({
     labels.length > 0 &&
     labels.every((label) => label.name.trim()) &&
     new Set(labels.map((label) => label.name.trim())).size === labels.length;
+  const unchanged = !!version &&
+    allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
+    instructions === (version.instructions || '') &&
+    JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
+      JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
   async function save(): Promise<void> {
-    if (locked || !valid || savingLock.current) return;
+    if (locked || !valid || unchanged || savingLock.current) return;
     savingLock.current = true;
     setSaving(true);
     setError('');
     try {
       const saved = await post<NativeSpec>(
         `/projects/${project.projectId}/spec-versions`,
-        legacyProjectSpecRequest(
-          version,
-          project.taskType,
-          labels,
-          instructions,
-        ),
+        {
+          ...legacyProjectSpecRequest(version, project.taskType, labels, instructions),
+          editorConfig: { ...version?.editorConfig, completion: { ...version?.editorConfig?.completion, allowEmpty } },
+        },
         operationKey(),
       );
       dirty.current = false;
@@ -285,15 +290,20 @@ export default function LegacyProjectSettings({
               setInstructions(event.target.value);
             }}
           />
+          <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => {
+            dirty.current = true;
+            setAllowEmpty(event.target.checked);
+          }}>允许提交无标注结果</Checkbox>
         </div>
         <Button
           type="primary"
-          disabled={locked || !valid}
+          disabled={locked || !valid || unchanged}
           loading={saving}
           onClick={() => void save()}
         >
           保存为新规范版本
         </Button>
+        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
         <section className={styles.specEditorSection}>
           <div className={styles.specSectionHeader}>
             <Typography.Text strong>标注界面预览</Typography.Text>

@@ -19,8 +19,7 @@ test('historical plugin results use plugin formats, jobs and export API instead 
   assert.ok(calls.includes('/projects/project/exports?snapshotId=snapshot'));
   assert.equal(r.nodes('Select').find(node=>node.props['aria-label']==='导出格式').props.value,'energy-jsonl-zip');
   const specPicker=r.nodes('Select').find(node=>node.props['aria-label']==='选择标注规范版本');
-  assert.equal(specPicker.props.value,'frozen');
-  assert.match(specPicker.props.options[0].label,/第 1 版/);
+  assert.equal(specPicker, undefined);
   const snapshots=r.nodes('Table').find(node=>node.props.rowKey==='finalSnapshotId');
   assert.match(snapshots.props.columns[0].render(null,props.snapshots[0]),/^成果版本 · /);
   const jobs=r.nodes('Table').find(node=>node.props.rowKey==='exportId');

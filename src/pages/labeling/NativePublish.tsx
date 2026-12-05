@@ -15,12 +15,14 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { operationKey, post } from '@/services/labeling';
 import { type LiveAgent, ownerApi } from '@/services/labelingOwner';
 import type { Plan } from '@/services/labelingTasks';
+import { collectPages } from '@/services/nativeLabeling';
 import type {
   NativeProject,
   NativeSample,
   NativeSpec,
 } from '@/services/nativeLabeling';
 import ui from './workspaceUi.less';
+import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 export type ReworkScope = {
   ids: string[];
   references: Record<string, string>;
@@ -75,25 +77,29 @@ export default function NativePublish({
   const [search, setSearch] = useState('');
   const [pageSize, setPageSize] = useState(10);
   const [reviewFilter, setReviewFilter] = useState('ALL');
-  const accepted = new Set(
-    reviews
-      .filter(
-        (r) =>
-          r.specVersionId === version?.specVersionId && r.status === 'ACCEPTED',
-      )
-      .map((r) => r.sampleId),
-  );
-  const reviewStatus = (sample: NativeSample) =>
-    accepted.has(sample.sampleId)
-      ? 'ACCEPTED'
-      : reviews.some(
-            (r) =>
-              r.specVersionId === version?.specVersionId &&
-              r.sampleId === sample.sampleId &&
-              r.status === 'NEEDS_REVISION',
-          )
-        ? 'NEEDS_REVISION'
-        : 'PENDING';
+  const [resultSpecs, setResultSpecs] = useState<Map<string, string[]> | null>(null);
+  const [statusError, setStatusError] = useState(false);
+  const versionIds = (project.specVersions || specVersions).map((spec) => spec.specVersionId).join(',');
+  useEffect(() => {
+    const abort = new AbortController();
+    const ids = versionIds ? versionIds.split(',') : [];
+    setResultSpecs(null);
+    setStatusError(false);
+    void Promise.all(ids.map((id) => collectPages<{ sampleId: string; hasResult: boolean }>(
+      `/projects/${project.projectId}/results?specVersionId=${encodeURIComponent(id)}`, abort.signal,
+    ))).then((pages) => {
+      if (abort.signal.aborted) return;
+      const map = new Map<string, string[]>();
+      pages.forEach((rows, index) => rows.filter((row) => row.hasResult).forEach((row) => {
+        map.set(row.sampleId, [...(map.get(row.sampleId) || []), ids[index]]);
+      }));
+      setResultSpecs(map);
+    }).catch(() => { if (!abort.signal.aborted) setStatusError(true); });
+    return () => abort.abort();
+  }, [project.projectId, versionIds, reviews]);
+  const reviewStatus = (sample: NativeSample): string => statusError ? 'ERROR' : resultSpecs === null ? 'LOADING' :
+    getProjectSampleStatus(resultSpecs.get(sample.sampleId) || [], reviews.filter((row) => row.sampleId === sample.sampleId));
+  const accepted = new Set(reviews.filter((row) => row.status === 'ACCEPTED').map((row) => row.sampleId));
   const visible = samples.filter(
     (sample) =>
       (!rework || rework.ids.includes(sample.sampleId)) &&
@@ -242,7 +248,8 @@ export default function NativePublish({
           onChange={setReviewFilter}
           options={[
             { value: 'ALL', label: '全部审核状态' },
-            { value: 'PENDING', label: '待处理' },
+            { value: 'NOT_ANNOTATED', label: '未标注' },
+            { value: 'UNREVIEWED', label: '待核查' },
             { value: 'NEEDS_REVISION', label: '需重标' },
             { value: 'ACCEPTED', label: '已确认' },
           ]}
@@ -299,12 +306,7 @@ export default function NativePublish({
             },
             {
               title: '审核状态',
-              render: (_, sample) =>
-                reviewStatus(sample) === 'ACCEPTED'
-                  ? '已确认'
-                  : reviewStatus(sample) === 'NEEDS_REVISION'
-                    ? '需重标'
-                    : '待处理',
+              render: (_, sample) => ({ ACCEPTED: '已确认', NEEDS_REVISION: '需重标', UNREVIEWED: '待核查', NOT_ANNOTATED: '未标注', LOADING: '读取中', ERROR: '读取失败' })[reviewStatus(sample) as 'ACCEPTED'],
             },
           ]}
         />

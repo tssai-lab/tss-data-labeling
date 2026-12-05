@@ -4,12 +4,42 @@ import { describeLabelingError, labelingJson } from '@/services/labeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import { sampleName } from './resultDisplay';
 
+type Label = { id: string; name: string };
+const reviewNames: Record<string, string> = {
+  PENDING: '待核查', ACCEPT: '已确认', MODIFY: '修订并确认',
+  REJECT: '待修正', CORRECTION: '待修正',
+};
+function resultText(value: any, labels: Label[]): string {
+  if (value == null) return '无';
+  const labelName = (id: string) => labels.find((label) => label.id === id)?.name || id;
+  if ('labelId' in value) return labelName(value.labelId);
+  if (Array.isArray(value.labelIds)) return value.labelIds.map(labelName).join('、') || '无标注';
+  const content = value.result || value;
+  if (Array.isArray(content.windows)) return content.windows.map((window: any) =>
+    `${window.startTime} ～ ${window.endTime}：${labelName(window.labelId)}`).join('；') || '无标注窗口';
+  if (Array.isArray(content.entities) || Array.isArray(content.relations)) {
+    const entities = (content.entities || []).map((entity: any) =>
+      `${entity.text || entity.path || entity.id}（${labelName(entity.labelId)}，${entity.start}～${entity.end}）`);
+    const relations = (content.relations || []).map((relation: any) =>
+      `${relation.from} → ${relation.to}：${labelName(relation.labelId)}`);
+    return [...entities, ...relations].join('；') || '无标注';
+  }
+  return Object.keys(content).length ? JSON.stringify(content) : '无标注';
+}
+function operationName(row: any): string {
+  if (row.action === 'CANCEL_ACCEPT') return '取消确认';
+  const verb: Record<string, string> = { ACCEPT: '确认采用原结果', MODIFY: '修订并确认', REJECT: '标记待修正', CORRECTION: '标记待修正' };
+  return `${row.action === 'REVIEW_DECIDE' ? '整包：' : ''}${verb[row.afterAction] || (row.action === 'REVIEW_DECIDE' ? '核查记录' : '历史核查记录')}`;
+}
+
 export default function ReviewAudit({
   submissionId,
   revision,
+  labels = [],
 }: {
   submissionId: string;
   revision: number;
+  labels?: Label[];
 }) {
   const [open, setOpen] = useState(false),
     [rows, setRows] = useState<any[]>([]);
@@ -94,13 +124,7 @@ export default function ReviewAudit({
           },
           {
             title: '操作',
-            render: (_, row) =>
-              (
-                ({
-                  REVIEW_ITEM: '样本核查',
-                  REVIEW_DECIDE: '整包核查',
-                }) as Record<string, string>
-              )[row.action] || '核查操作',
+            render: (_, row) => operationName(row),
           },
           {
             title: '时间',
@@ -116,14 +140,15 @@ export default function ReviewAudit({
         expandable={{
           expandedRowRender: (row) => (
             <div style={{ overflowWrap: 'anywhere' }}>
-              <p>操作前结果</p>
-              <pre style={{ whiteSpace: 'pre-wrap' }}>
-                {JSON.stringify(row.beforeResult, null, 2) || '无'}
-              </pre>
-              <p>操作后结果</p>
-              <pre style={{ whiteSpace: 'pre-wrap' }}>
-                {JSON.stringify(row.afterResult, null, 2) || '无'}
-              </pre>
+              <Table size="small" pagination={false} rowKey="field"
+                dataSource={[
+                  { field: '审核状态', before: reviewNames[row.beforeAction] || '历史记录未记录', after: reviewNames[row.afterAction] || '历史记录未记录' },
+                  { field: '标注结果', before: resultText(row.beforeResult, labels), after: resultText(row.afterResult, labels) },
+                ]}
+                columns={[{ title: '修改项', dataIndex: 'field' }, { title: '操作前', dataIndex: 'before' }, { title: '操作后', dataIndex: 'after' }]} />
+              <details><summary>查看原始记录</summary>
+                <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify({ before: row.beforeResult, after: row.afterResult }, null, 2)}</pre>
+              </details>
             </div>
           ),
         }}

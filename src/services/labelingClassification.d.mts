@@ -11,6 +11,7 @@ export function submissionManifest(
   items: WorkSample[],
   labels: Label[],
   format?: 'image-classification-v1' | 'image-multilabel-v1',
+  allowEmpty?: boolean,
 ): RevisionItem[];
 export function confirmedDraft(
   draft: Draft,
