@@ -65,6 +65,7 @@ type PrelabelOutput = {
   resultId: string | null;
   status: string;
   result: {
+    labelId?: string;
     result?: { from_name?: string; value?: Record<string, unknown> }[];
   } | null;
   confidence: number | null;
@@ -317,6 +318,7 @@ export default function ServerWorkspace() {
       : undefined;
   const activeSamples = aiSession?.samples;
   const activeParsedConfig = aiSession?.version.editorConfig?.parsedConfig;
+  const activeLabels = aiSession?.version.labels;
   useEffect(() => {
     if (!activeExecutionId || !activeSamples) return;
     const abort = new AbortController();
@@ -372,8 +374,9 @@ export default function ServerWorkspace() {
               resultId: output.resultId || undefined,
               label: succeeded
                 ? formatAiCandidateLabel(
-                    output.result?.result,
+                    output.result,
                     activeParsedConfig,
+                    activeLabels,
                   )
                 : '—',
               rationale: Array.isArray(rationale)
@@ -417,7 +420,7 @@ export default function ServerWorkspace() {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [activeExecutionId, activeSamples, activeParsedConfig]);
+  }, [activeExecutionId, activeSamples, activeParsedConfig, activeLabels]);
 
   const current = project?.projectId === projectId ? project : undefined;
   const filteredProjects = projects.filter((value) => {
@@ -711,7 +714,8 @@ export default function ServerWorkspace() {
                   !taskTypes.some(
                     (plugin) =>
                       plugin.categoryTemplateId === type &&
-                      plugin.templateId === method && plugin.enabled,
+                      plugin.templateId === method &&
+                      plugin.enabled,
                   ),
               }}
               onOk={() =>
@@ -720,7 +724,8 @@ export default function ServerWorkspace() {
                   const selectedPlugin = taskTypes.find(
                     (plugin) =>
                       plugin.categoryTemplateId === type &&
-                      plugin.templateId === method && plugin.enabled,
+                      plugin.templateId === method &&
+                      plugin.enabled,
                   );
                   if (!selectedPlugin)
                     throw Error('请选择可用的任务类型和标注方式');
@@ -790,10 +795,7 @@ export default function ServerWorkspace() {
                     onChange={(e) => setDescription(e.target.value)}
                   />
                 </Form.Item>
-                <Form.Item
-                  label="任务类型"
-                  required
-                >
+                <Form.Item label="任务类型" required>
                   <Select
                     aria-label="任务类别"
                     style={{ width: '100%' }}
@@ -803,17 +805,28 @@ export default function ServerWorkspace() {
                       setType(value);
                       setMethod('');
                     }}
-                    options={[...new Set(taskTypes.map((plugin) => plugin.categoryTemplateId))].map((category) => ({
+                    options={[
+                      ...new Set(
+                        taskTypes.map((plugin) => plugin.categoryTemplateId),
+                      ),
+                    ].map((category) => ({
                       value: category,
                       label: `${({ image: '图像标注', 'time-series': '时序标注', structured: '结构化标注', 'semi-structured': '半结构化标注' } as Record<string, string>)[category] || category}${taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled) ? '' : '（暂不可用）'}`,
-                      disabled: !taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled),
+                      disabled: !taskTypes.some(
+                        (plugin) =>
+                          plugin.categoryTemplateId === category &&
+                          plugin.enabled,
+                      ),
                     }))}
                   />
                 </Form.Item>
                 <Form.Item
                   label="标注方式"
                   required
-                  extra={taskTypes.find((plugin) => plugin.templateId === method)?.description}
+                  extra={
+                    taskTypes.find((plugin) => plugin.templateId === method)
+                      ?.description
+                  }
                 >
                   <Select
                     aria-label="标注方式"

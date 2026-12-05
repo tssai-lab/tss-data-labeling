@@ -15,11 +15,18 @@ test('resolves stored labels by the result control and the supplied spec version
   const renamedSpec = {
     ...savedSpec, classification: { labels_attrs: { label_a: { value: '缺陷' } } },
   };
-  assert.equal(formatAiCandidateLabel(regions, savedSpec), '异常、尖峰（12–12）');
-  assert.equal(formatAiCandidateLabel(regions, renamedSpec), '缺陷、尖峰（12–12）');
+  assert.equal(formatAiCandidateLabel({ result: regions }, savedSpec), '异常、尖峰（12–12）');
+  assert.equal(formatAiCandidateLabel({ result: regions }, renamedSpec), '缺陷、尖峰（12–12）');
 });
 
 test('preserves labels from older results and ignores rationale text', () => {
-  assert.equal(formatAiCandidateLabel([{ value: { choices: ['正常'] } }]), '正常');
-  assert.equal(formatAiCandidateLabel([{ value: { text: ['判断依据'] } }]), '未生成标注区域');
+  assert.equal(formatAiCandidateLabel({ result: [{ value: { choices: ['正常'] } }] }), '正常');
+  assert.equal(formatAiCandidateLabel({ result: [{ value: { text: ['判断依据'] } }] }), '未生成标注区域');
+});
+
+test('formats a native classification result using the frozen spec labels', () => {
+  assert.equal(formatAiCandidateLabel({ labelId: 'defect' }, {}, [
+    { id: 'defect', name: '缺陷' },
+  ]), '缺陷');
+  assert.equal(formatAiCandidateLabel({ labelId: 'unknown' }), 'unknown');
 });
