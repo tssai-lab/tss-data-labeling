@@ -75,8 +75,14 @@ export default function RecordDataSpecSettings({
     dirty.current = true;
     setLabels(next);
   };
+  const normalizedLabels = (items: Label[]) => items.map(({ id, name }) => ({ id, name: name.trim() }));
+  const unchanged = !!version && instructions === (version.instructions || '') &&
+    allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
+    JSON.stringify(normalizedLabels(labels)) === JSON.stringify(normalizedLabels(version.labels)) &&
+    JSON.stringify(normalizedLabels(entities)) ===
+      JSON.stringify(normalizedLabels(version.editorConfig?.entityLabels || entityPresets));
   const save = async () => {
-    if (locked || saving || !valid) return;
+    if (locked || saving || !valid || unchanged) return;
     setSaving(true);
     setError('');
     try {
@@ -150,7 +156,8 @@ export default function RecordDataSpecSettings({
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
           <Checkbox style={{ marginTop: 12 }} checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
         </Card>
-        {!locked && <Button type="primary" disabled={!valid || saving || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {!locked && <Button type="primary" disabled={!valid || saving || unchanged || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
         <Card title={structured ? '实体抽取界面预览' : '关系标注界面预览'}>
           <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 12 }}>
             <Typography.Text type="secondary">{selected ? selected.metadata.displayName || selected.sourcePath : '暂无可预览样本'}</Typography.Text>

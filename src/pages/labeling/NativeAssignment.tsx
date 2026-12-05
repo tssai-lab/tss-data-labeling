@@ -26,6 +26,7 @@ import {
 } from '@/services/labeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import styles from './annotationWorkspace.less';
+import HistoryAnnotation from './HistoryAnnotation';
 import LegacyAssignment from './assignment';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
@@ -39,8 +40,7 @@ export default function NativeAssignment() {
     [legacyError, setLegacyError] = useState(''),
     [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0),
-    [busy, setBusy] = useState(false),
-    [showReference, setShowReference] = useState(false);
+    [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false),
     [search, setSearch] = useState('');
   const guard = useRef<() => boolean>(() => true),
@@ -63,7 +63,6 @@ export default function NativeAssignment() {
     setWork(undefined);
     setError('');
     setLegacyError('');
-    setShowReference(false);
     void (async () => {
       const first = await labelingJson<any>(
         `/assignments/${assignmentId}/items?limit=100`,
@@ -145,8 +144,7 @@ export default function NativeAssignment() {
     }
     if (!saving.current && guard.current()) {
       setSampleId(id);
-      setShowReference(false);
-      setNotice('');
+        setNotice('');
       setError('');
       setListOpen(false);
     }
@@ -343,53 +341,9 @@ export default function NativeAssignment() {
           )
         ) : (
           <>
-            {row?.referenceResult && (
-              <Space wrap style={{ marginBottom: 12 }}>
-                {row.referenceResult.compatible === false ? (
-                  <Typography.Text type="secondary">
-                    上一轮规范不同，参考结果只读；新一轮从空白开始标注。
-                  </Typography.Text>
-                ) : (
-                  <Typography.Text type="secondary">
-                    新一轮从空白开始标注。
-                  </Typography.Text>
-                )}
-                <Button
-                  onClick={() => {
-                    if (guard.current()) setShowReference((value) => !value);
-                  }}
-                >
-                  {showReference ? '返回当前标注' : '查看上一轮结果'}
-                </Button>
-                {showReference && <Tag>上一轮结果（只读）</Tag>}
-              </Space>
-            )}
+            <HistoryAnnotation assignmentId={assignmentId} sampleId={sampleId} entries={row?.historicalResults} />
             {row &&
-              (showReference ? editorKey === 'time-series-window-editor' ? (
-                <TimeSeriesWindowEditor
-                  key="reference-window"
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                  result={row.referenceResult?.result?.result}
-                  labels={work.specification.labels || []}
-                  resultSchemaVersion={work.specification.templateVersion || '2.0.0'}
-                  readOnly
-                  instructions="上一轮结果（只读参考）"
-                />
-              ) : editorKey === 'structured-entity-extraction-editor' || editorKey === 'semi-structured-relation-annotation-editor' ? (
-                <RecordDataEditor
-                  key="reference-record"
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                  mode={recordMode}
-                  result={row.referenceResult?.result?.result}
-                  resultSchemaId={row.referenceResult?.result?.result?.schemaVersion || resultSchemaId}
-                  entityLabels={entityLabels}
-                  relationLabels={relationLabels}
-                  readOnly
-                  instructions="上一轮结果（只读参考）"
-                />
-              ) : (
-                <Alert type="warning" message="当前插件没有注册上一轮结果查看器" />
-              ) : editorKey === 'time-series-window-editor' ? (
+              (editorKey === 'time-series-window-editor' ? (
                 <TimeSeriesWindowEditor
                   key={`${sampleId}:${reload}`}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
@@ -409,6 +363,7 @@ export default function NativeAssignment() {
                       </Button>
                     )
                   }
+                  allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
                   instructions={[
                     work.specification.instructions,
                     work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
@@ -439,7 +394,7 @@ export default function NativeAssignment() {
                         : item),
                     }));
                     const next = done && receipt.explicitDone && work.items[index + 1];
-                    if (next) { setSampleId(next.sampleId); setShowReference(false); }
+                    if (next) { setSampleId(next.sampleId); }
                     setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
                   }}
                 />
@@ -452,12 +407,12 @@ export default function NativeAssignment() {
                   resultSchemaId={resultSchemaId}
                   entityLabels={entityLabels}
                   relationLabels={relationLabels}
+                  allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
                   instructions={[
                     work.specification.instructions,
                     work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
                   ].filter(Boolean).join('\n\n')}
                   readOnly={readOnly}
-                  allowEmpty={work.specification.editorConfig?.completion?.allowEmpty}
                   navigation={sampleNavigation}
                   footerActions={
                     !readOnly && (
@@ -496,7 +451,7 @@ export default function NativeAssignment() {
                         : item),
                     }));
                     const next = done && receipt.explicitDone && work.items[index + 1];
-                    if (next) { setSampleId(next.sampleId); setShowReference(false); }
+                    if (next) { setSampleId(next.sampleId); }
                     setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
                   }}
                 />

@@ -17,6 +17,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion,
   labels = [],
   readOnly = false,
+  allowEmpty = false,
   instructions,
   navigation,
   footerActions,
@@ -28,6 +29,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion?: string;
   labels?: readonly { id: string; name: string }[];
   readOnly?: boolean;
+  allowEmpty?: boolean;
   instructions?: string;
   navigation?: ReactNode;
   footerActions?: ReactNode;
@@ -96,7 +98,7 @@ export default function TimeSeriesWindowEditor({
   };
   const save = async (done: boolean) => {
     if (!onSave || readOnly || saving) return;
-    if (done && !windows.length) { setError('至少添加一个时间窗口后才能完成标注'); return; }
+    if (done && !windows.length && !allowEmpty) { setError('至少添加一个时间窗口后才能完成标注'); return; }
     setSaving(true);
     setError('');
     try {
@@ -157,7 +159,7 @@ export default function TimeSeriesWindowEditor({
           </div> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有添加窗口" />}
           {!readOnly && <Space style={{ marginTop: 16 }}>
             <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>
-            <Button type="primary" disabled={saving || windows.length === 0} loading={saving} onClick={() => void save(true)}>标注完成并保存</Button>
+            <Button type="primary" disabled={saving || (!allowEmpty && windows.length === 0)} loading={saving} onClick={() => void save(true)}>标注完成并保存</Button>
             {footerActions}
           </Space>}
         </>

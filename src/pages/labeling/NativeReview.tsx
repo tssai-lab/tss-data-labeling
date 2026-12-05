@@ -5,6 +5,7 @@ import {
   Card,
   Empty,
   Input,
+  Modal,
   Select,
   Space,
   Spin,
@@ -64,7 +65,6 @@ export default function NativeReview({
     [submission, setSubmission] = useState<any>(),
     [review, setReview] = useState<any>(),
     [sampleId, setSampleId] = useState(''),
-    [reason, setReason] = useState(''),
     [editing, setEditing] = useState(false),
     [error, setError] = useState(''),
     [reload, setReload] = useState(0);
@@ -76,6 +76,15 @@ export default function NativeReview({
   const run = (action: () => Promise<void>) =>
     guard.current() ? execute(action) : Promise.resolve();
   const selected = submissionId || submissions[0]?.submissionId;
+  const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({});
+  const reasonKey = `${selected}:${sampleId}`;
+  const reason = reasonDrafts[reasonKey] || '';
+  const setReason = (value: string) => setReasonDrafts((drafts) => ({ ...drafts, [reasonKey]: value }));
+  const clearReason = () => setReasonDrafts((drafts) => {
+    const next = { ...drafts };
+    delete next[reasonKey];
+    return next;
+  });
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
   useEffect(() => {
     if (!selected) return;
@@ -119,8 +128,12 @@ export default function NativeReview({
     row
       ? review?.items.find((value: any) => value.sampleId === row.sampleId)
       : undefined;
-  const statusFor = (row: any) =>
-    reviewFor(row)?.action || 'PENDING';
+  const statusFor = (row: any) => {
+    const state = reviewFor(row);
+    if (state?.sampleAccepted && !state?.acceptedByThisSubmission) return 'OTHER_ACCEPTED';
+    if (['ACCEPT', 'MODIFY'].includes(state?.action) && !state?.sampleAccepted) return 'PENDING';
+    return state?.action || 'PENDING';
+  };
   const supersededFor = (row: any) => !!reviewFor(row)?.superseded;
   const sampleAccepted = (row: any) => !!reviewFor(row)?.sampleAccepted;
   const acceptedByThisSubmission = (row: any) =>
@@ -134,6 +147,7 @@ export default function NativeReview({
     if (superseded) return '已由重标结果替代';
     return (
       ({
+        OTHER_ACCEPTED: '已采用其他结果',
         ACCEPT: '已确认',
         MODIFY: '修订并确认',
         REJECT: '需重标',
@@ -180,7 +194,6 @@ export default function NativeReview({
     if (id !== sampleId && !busy && guard.current()) {
       setSampleId(id);
       setEditing(false);
-      setReason('');
     }
   };
   const update = async (action: string, items: any[], values?: unknown[]) => {
@@ -199,6 +212,7 @@ export default function NativeReview({
         })),
       }),
     });
+    clearReason();
     setEditing(false);
     setReload((v) => v + 1);
     refresh();
@@ -293,7 +307,6 @@ export default function NativeReview({
                       setSubmissionId(id);
                       setEditing(false);
                       setSampleFilter('ALL');
-                      setReason('');
                     }
                   }}
                   options={submissions.map((row) => ({
@@ -444,6 +457,7 @@ export default function NativeReview({
                           onSave={
                             editing && !locked && canModifySample(item)
                               ? async (savedResult) => {
+                                  if (!reason.trim()) throw new Error('请填写本次修订原因');
                                   await labelingJson(
                                     `/submissions/${selected}/review/items`,
                                     {
@@ -464,6 +478,7 @@ export default function NativeReview({
                                       }),
                                     },
                                   );
+                                  clearReason();
                                   setEditing(false);
                                   setReload((v) => v + 1);
                                   refresh();
@@ -526,7 +541,7 @@ export default function NativeReview({
                               }
                             >
                               {statusLabel(
-                                reviewed?.action || submission.reviewStatus,
+                                statusFor(item),
                                 !!reviewed?.superseded,
                               )}
                             </Tag>
@@ -571,7 +586,7 @@ export default function NativeReview({
                           <span>核查结论</span>
                           <strong>
                             {statusLabel(
-                              reviewed?.action || submission.reviewStatus,
+                              statusFor(item),
                               !!reviewed?.superseded,
                             )}
                           </strong>
@@ -589,13 +604,6 @@ export default function NativeReview({
                           </div>
                         )}
                       </div>
-                      {!!reviewed?.reason && (
-                        <Alert
-                          style={{ marginTop: 10 }}
-                          message="已有核查说明"
-                          description={reviewed.reason}
-                        />
-                      )}
                       {reviewed?.superseded && (
                         <Alert
                           style={{ marginTop: 10 }}
@@ -620,19 +628,19 @@ export default function NativeReview({
                           showIcon
                           message={
                             reviewed?.acceptedByThisSubmission
-                              ? '该样本已确认。若需更换结果，请先标记待修正，再发布重标任务。'
+                              ? '该样本已确认。如需改选其他结果，请填写原因并取消确认。'
                               : '该样本已有其他标注结果确认，当前答案不能再次确认。'
                           }
                         />
                       )}
                       <Input.TextArea
-                        aria-label="核查说明"
+                        aria-label="本次操作原因"
                         className={ui.reviewReason}
                         maxLength={500}
                         value={reason}
                         disabled={locked || reviewLockedForSample(item)}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder="填写核查或重标说明"
+                        placeholder="本次操作原因：修订、待修正或取消确认时必填"
                       />
                       {item && (
                         <Space wrap className={ui.reviewActions}>
@@ -650,12 +658,22 @@ export default function NativeReview({
                           >
                             确认采用
                           </Button>
+                          {acceptedByThisSubmission(item) && (
+                            <Button disabled={locked || busy || !reason.trim()}
+                              onClick={() => Modal.confirm({
+                                title: '取消该结果的确认？',
+                                content: '样本将恢复待核查，可从已有提交中重新选择确认。已固定成果不变。',
+                                okText: '取消确认', cancelText: '返回',
+                                onOk: () => run(() => update('CANCEL_ACCEPT', [item])),
+                              })}>取消确认</Button>
+                          )}
                           <Button
                             danger
                             disabled={
                               locked ||
                               busy ||
                               !reason.trim() ||
+                              (sampleAccepted(item) && !acceptedByThisSubmission(item)) ||
                               reviewLockedForSample(item)
                             }
                             onClick={() =>
@@ -682,6 +700,7 @@ export default function NativeReview({
                                   { action: 'ACCEPT', reason },
                                   operationKey(),
                                 );
+                                clearReason();
                                 setReload((v) => v + 1);
                                 refresh();
                               })
@@ -722,6 +741,7 @@ export default function NativeReview({
                         key={selected}
                         submissionId={selected}
                         revision={reload}
+                        labels={[...(version?.labels || []), ...(version?.editorConfig?.entityLabels || [])]}
                       />
                     </Card>
                   </div>

@@ -22,7 +22,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
       specVersionId: props.specVersionId,
       dirty,
       saving: lock.current || saving,
-      valid: selected.length > 0 && selected.every((id) => props.labels.some((label) => label.id === id)),
+      valid: (selected.length > 0 || !!props.allowEmpty) && selected.every((id) => props.labels.some((label) => label.id === id)),
       explicitDone: dirty ? false : props.draft.explicitDone,
       revision: props.draft.revision,
     };
@@ -66,7 +66,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
           {!props.readOnly && <>
             <Button disabled={props.disabled || uncertain || saving || !selected.length} onClick={() => setSelected([])}>清空选择</Button>
             <Button disabled={props.disabled || uncertain || saving} loading={saving} onClick={() => { void save(false).catch(() => undefined); }}>保存草稿</Button>
-            <Button type="primary" disabled={props.disabled || uncertain || saving || !selected.length} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
+            <Button type="primary" disabled={props.disabled || uncertain || saving || (!selected.length && !props.allowEmpty)} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
           </>}
           {props.footerActions}
         </Space>

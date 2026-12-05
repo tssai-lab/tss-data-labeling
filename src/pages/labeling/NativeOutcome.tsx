@@ -42,10 +42,8 @@ function displaySnapshotName(snapshot: {
 
 export default function NativeOutcome({
   project,
-  version,
   reviews,
   snapshots,
-  onVersionChange,
   run,
   refresh,
   busy,
@@ -75,17 +73,8 @@ export default function NativeOutcome({
   );
   const selected = snapshotId || orderedSnapshots[0]?.finalSnapshotId;
   const selectedSnapshot = snapshots.find((snapshot) => snapshot.finalSnapshotId === selected);
-  const selectedSpec = project.specVersions.find((spec) => spec.specVersionId === selectedSnapshot?.specVersionId);
-  const pluginExport = Boolean(selectedSpec?.editorKey && selectedSpec?.resultSchemaId);
-  const [outcomeSelection, setOutcomeSelection] = useState<React.Key[]>([]);
-  const accepted = reviews
-    .filter((row) => row.status === 'ACCEPTED')
-    .map((row) => ({ ...row, key: `${row.sampleId}:${row.specVersionId}` }));
-  const confirmed = reviews.filter(
-    (review) =>
-      review.specVersionId === version?.specVersionId &&
-      review.status === 'ACCEPTED',
-  );
+  const pluginExport = Boolean(selectedSnapshot);
+  const confirmed = reviews.filter((review) => review.status === 'ACCEPTED');
   const pending = jobs.some((job) => job.status === 'QUEUED');
   useEffect(() => {
     if (!selected) {
@@ -135,21 +124,14 @@ export default function NativeOutcome({
       <div className={styles.columns}>
       <Card className={styles.panel} title="固定成果版本">
         <Typography.Paragraph>
-          选择标注规范版本，保存该版本中已确认的样本。相同样本和标注内容只保存一份成果，已有成果可直接改名。
+          汇总整个项目当前已确认的样本，每个样本只取一份最终结果。保存后固定成果内容，后续核查不改变已有成果。
         </Typography.Paragraph>
-        <label className={styles.nameField}>
-          <span>标注规范版本</span>
-          <Select
-            aria-label="选择标注规范版本"
-            className={styles.specSelect}
-            value={version?.specVersionId}
-            onChange={onVersionChange}
-            options={project.specVersions.map((spec) => ({
-              value: spec.specVersionId,
-              label: `第 ${spec.versionNo} 版 · ${reviews.filter((review) => review.specVersionId === spec.specVersionId && review.status === 'ACCEPTED').length} 个已确认样本`,
-            }))}
-          />
-        </label>
+        <Typography.Paragraph>当前可保存：{confirmed.length} 个已确认样本</Typography.Paragraph>
+        <details><summary>核对已确认样本</summary>
+          <Table rowKey="sampleId" size="small" dataSource={confirmed} pagination={{ pageSize: 5 }}
+            columns={[{ title: '样本', render: (_, row) => sampleName(row) },
+              { title: '来源规范', render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` }]} />
+        </details>
         <Space wrap className={`${styles.actionRow} ${styles.saveRow}`}>
           <label className={styles.nameField}>
             <span>成果版本名称</span>
@@ -166,7 +148,6 @@ export default function NativeOutcome({
             disabled={
               project.status === 'COMPLETED' ||
               !confirmed.length ||
-              !version ||
               !name.trim()
             }
             loading={busy}
@@ -176,8 +157,6 @@ export default function NativeOutcome({
                   `/projects/${project.projectId}/final-snapshots`,
                   {
                     name,
-                    specVersionId: version!.specVersionId,
-                    sampleIds: confirmed.map((row) => row.sampleId),
                   },
                   operationKey(),
                 );
@@ -190,76 +169,6 @@ export default function NativeOutcome({
           </Button>
         </Space>
         <p className={styles.fieldHelp}>结果内容相同的成果不能重复保存。如需调整名称，请使用列表中的“改名”。</p>
-        <details style={{ marginTop: 16 }}>
-          <summary>汇总不同规范的成果</summary>
-          <Typography.Paragraph type="secondary">
-            每个样本选择一份已确认结果。导出时按规范分组，分别保留标签和配置。
-          </Typography.Paragraph>
-          <Table<any>
-            rowKey="key"
-            size="small"
-            dataSource={accepted}
-            rowSelection={{
-              selectedRowKeys: outcomeSelection,
-              onChange: setOutcomeSelection,
-              hideSelectAll: true,
-              getCheckboxProps: (row) => ({
-                disabled:
-                  project.status === 'COMPLETED' ||
-                  accepted.some(
-                    (other) =>
-                      other.sampleId === row.sampleId &&
-                      other.key !== row.key &&
-                      outcomeSelection.includes(other.key),
-                  ),
-              }),
-            }}
-            columns={[
-              {
-                title: '样本',
-                render: (_, row) => (
-                  <span title={row.sampleId}>{sampleName(row)}</span>
-                ),
-                ellipsis: true,
-              },
-              {
-                title: '规范',
-                render: (_, row) =>
-                  `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版`,
-              },
-            ]}
-          />
-          <Button
-            disabled={
-              project.status === 'COMPLETED' ||
-              !outcomeSelection.length ||
-              !name.trim()
-            }
-            loading={busy}
-            onClick={() =>
-              void run(async () => {
-                const snapshot = await post<any>(
-                  `/projects/${project.projectId}/final-snapshots`,
-                  {
-                    name,
-                    selections: accepted
-                      .filter((row) => outcomeSelection.includes(row.key))
-                      .map((row) => ({
-                        sampleId: row.sampleId,
-                        specVersionId: row.specVersionId,
-                      })),
-                  },
-                  operationKey(),
-                );
-                setSnapshotId(snapshot.finalSnapshotId);
-                setOutcomeSelection([]);
-                refresh();
-              })
-            }
-          >
-            保存汇总成果（{outcomeSelection.length} 个样本）
-          </Button>
-        </details>
         <Table
           rowKey="finalSnapshotId"
           size="small"

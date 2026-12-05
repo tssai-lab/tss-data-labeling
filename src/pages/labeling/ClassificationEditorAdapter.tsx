@@ -32,6 +32,7 @@ export type EditorState = EditorIdentity & {
 };
 export type ClassificationEditorProps = EditorIdentity & {
   footerActions?: ReactNode;
+  allowEmpty?: boolean;
   imageUrl: string;
   labels: ReadonlyArray<{ id: string; name: string }>;
   instructions: string;
@@ -66,7 +67,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
       specVersionId: props.specVersionId,
       dirty,
       saving: lock.current || saving,
-      valid: props.labels.some((label) => label.id === selected),
+      valid: (!selected && !!props.allowEmpty) || props.labels.some((label) => label.id === selected),
       explicitDone: dirty ? false : props.draft.explicitDone,
       revision: props.draft.revision,
     };
@@ -80,7 +81,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
 
   async function save(done: boolean): Promise<void> {
     if (props.readOnly || props.disabled || lock.current || uncertain) throw new Error('当前任务不能保存，请先核对草稿状态');
-    if (done && !props.labels.some((label) => label.id === selected)) throw new Error('请先选择一个分类标签');
+    if (done && !getState().valid) throw new Error('请先选择一个分类标签');
     const input: SaveInput = {
       baseRevision: props.draft.revision,
       explicitDone: done,
@@ -117,7 +118,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
             {!props.readOnly && <>
               <Button disabled={props.disabled || uncertain || saving || !selected} onClick={() => setSelected('')}>清空选择</Button>
               <Button disabled={props.disabled || uncertain || saving} loading={saving} onClick={() => { void save(false).catch(() => undefined); }}>保存草稿</Button>
-              <Button type="primary" disabled={props.disabled || uncertain || saving || !selected} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
+              <Button type="primary" disabled={props.disabled || uncertain || saving || (!selected && !props.allowEmpty)} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
             </>}
             {props.footerActions}
           </Space>

@@ -87,3 +87,11 @@ test('ambiguous submission survives refresh with original key and immutable revi
     ),
   );
 });
+
+test('empty completion is accepted only when the frozen specification explicitly allows it', () => {
+  const item = { sampleId: 'empty', draftRevision: 1, explicitDone: true, resultFormat: 'image-classification-v1', result: {} };
+  assert.throws(() => submissionManifest([item], labels));
+  assert.deepEqual(submissionManifest([item], labels, 'image-classification-v1', true), [{ sampleId: 'empty', revision: 1 }]);
+  assert.throws(() => submissionManifest([{ ...item, result: { labelId: 'unknown' } }], labels, 'image-classification-v1', true));
+  assert.throws(() => submissionManifest([{ ...item, explicitDone: false }], labels, 'image-classification-v1', true));
+});

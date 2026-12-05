@@ -81,6 +81,7 @@ export type WorkSample = TaskBinding & {
   sourcePath: string;
   ordinal: number;
   mediaType: string;
+  historicalResults?: any[];
   referenceResultId?: string;
   referenceResult?: {
     resultFormat: string;
@@ -108,6 +109,7 @@ export type WorkPage = Page<WorkSample> &
       specVersionId: string;
       labels: Label[];
       instructions: string;
+      editorConfig?: { completion?: { allowEmpty?: boolean } };
     };
   };
 export type Draft = {

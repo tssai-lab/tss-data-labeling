@@ -8,11 +8,11 @@ const labels = [
   { id: 'stable-normal', name: '正常' },
   { id: 'none', name: '无目标' },
 ];
-test('only revision=0 may show reference; saved empty draft stays empty, never auto-completes', () => {
+test('historical results never prefill an unsaved or saved empty draft', () => {
   const reference = { result: { labelId: 'stable-normal' } };
   assert.deepEqual(
     initialClassification({ revision: 0, result: {} }, reference, labels),
-    { labelId: 'stable-normal', referenceShown: true },
+    { labelId: '', referenceShown: false },
   );
   assert.deepEqual(
     initialClassification({ revision: 2, result: {} }, reference, labels),

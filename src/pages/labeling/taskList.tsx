@@ -195,7 +195,7 @@ export default function TaskList() {
                       CLAIMED: '已领取',
                       IN_PROGRESS: '标注中',
                       SUBMITTED: '已交回',
-                      RELEASED: '已放弃',
+                      RELEASED: '已释放',
                       REVOKED: '已撤销',
                     } as Record<string, string>
                   )[value],
@@ -297,7 +297,7 @@ export default function TaskList() {
                               IN_PROGRESS: '标注中',
                               SUBMITTED: '已交回 · 待需求方审核',
                             } as Record<string, string>
-                          )[value] || value}
+                          )[value]}
                         </StatusBadge>
                       ),
                     },
@@ -412,15 +412,17 @@ export default function TaskList() {
         <Typography.Paragraph>
           放弃后会释放席位，已保存的草稿保留在本次领取记录中。请填写原因。
         </Typography.Paragraph>
-        <Input.TextArea
-          aria-label="放弃领取原因"
-          placeholder="填写放弃原因"
-          value={releaseReason}
-          maxLength={1000}
-          showCount
-          autoSize={{ minRows: 3, maxRows: 6 }}
-          onChange={(event) => setReleaseReason(event.target.value)}
-        />
+        <div style={{ paddingBottom: 24 }}>
+          <Input.TextArea
+            aria-label="放弃领取原因"
+            placeholder="填写放弃原因"
+            value={releaseReason}
+            maxLength={1000}
+            showCount
+            autoSize={{ minRows: 3, maxRows: 6 }}
+            onChange={(event) => setReleaseReason(event.target.value)}
+          />
+        </div>
       </Modal>
     </WorkspaceLayout>
   );

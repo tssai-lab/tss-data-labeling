@@ -53,8 +53,12 @@ export default function TimeSeriesWindowSpecSettings({
     new Set(labels.map((label) => label.id)).size === labels.length &&
     new Set(labels.map((label) => label.name.trim())).size === labels.length;
 
+  const unchanged = !!version && instructions === (version.instructions || '') &&
+    allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
+    JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
+      JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
   const save = async () => {
-    if (locked || saving || !valid) return;
+    if (locked || saving || !valid || unchanged) return;
     setSaving(true);
     setError('');
     try {
@@ -141,7 +145,8 @@ export default function TimeSeriesWindowSpecSettings({
           </Space>
         </section>
 
-        {!locked && <Button type="primary" disabled={!valid || saving} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {!locked && <Button type="primary" disabled={!valid || saving || unchanged} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
 
         <section>
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
