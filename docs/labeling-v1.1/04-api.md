@@ -1,12 +1,12 @@
 # 接口契约｜实际后端接口与边界
 
-更新：2026-12-03。统一前缀 `/api/labeling/v1`。本文件描述当前工作区的接口契约；时序窗口使用平台格式 `time-series-window-input-v2` / `time-series-window-v2`。结构化与半结构化使用 `structured-record-input-v1`、`semi-structured-document-input-v1` 和各自结果格式，由平台专用记录适配器处理，不使用 Label Studio XML。旧 `label-studio-task-v1` 只作为旧通用 JSON 导入时的兼容别名，不是当前时序插件格式；历史数据库行不被批量改写。CI、完整测试、服务器部署/迁移、真实模型质量和业务专家验收须分别核对，本文件不据此声称通过。
+更新：2026-12-05。统一前缀 `/api/labeling/v1`。本文件描述当前工作区的接口契约；时序窗口使用平台格式 `time-series-window-input-v2` / `time-series-window-v2`。结构化与半结构化使用 `structured-record-input-v1`、`semi-structured-document-input-v1` 和各自结果格式，由平台专用记录适配器处理，不使用 Label Studio XML。旧 `label-studio-task-v1` 只作为旧通用 JSON 导入时的兼容别名，不是当前时序插件格式；历史数据库行不被批量改写。CI、完整测试、服务器部署/迁移、真实模型质量和业务专家验收须分别核对，本文件不据此声称通过。
 
 ## 本轮实现入口速查
 
 | 功能 | 实际路径 | 说明 |
 |---|---|---|
-| 固定范围消费 | 原 `package-plans`、`ai-executions`、`final-snapshots` 加 `selectionId`；新增 `/projects/{id}/reviews` | 所有成员原子校验；规范、用途、答案、审核 revision、有效期与占用须一致 |
+| 固定范围消费 | `package-plans`、`ai-executions` 与显式范围 `final-snapshots` 支持 `selectionId`；新增 `/projects/{id}/reviews` | 所有成员原子校验；规范、用途、答案、审核 revision、有效期与占用须一致 |
 | 通用修订 | POST `/projects/{id}/results/{resultId}/revisions` | OWNER 不可变新候选；父结果保留；不自动确认 |
 | 历史 | GET `/projects/{id}/imports`、`/rounds`、`/ai-executions`、`/package-plans` | owner，items/nextCursor，UUID 升序；创建时间仅用于展示 |
 | 本人恢复 | GET `/me/submissions`、`/me/operation-receipts` | 后者按创建时间/operation/key 稳定分页，每行含 resourceId/operation/idempotencyKey/response/createdAt；cursor 为不透明字符串，仅本人；只返回已持久保存响应的操作 |
@@ -19,7 +19,7 @@
 
 兼容：旧 `sample-reviews`、显式 samples[]、旧 submissionId 参考字段、图片格式和授权 file 路径继续有效。新界面应使用明确 resultId + baseReviewRevision 的审核；不能把兼容接口当成逐答案 CAS 接口。`sample-reviews` 的 ACCEPT 已正确写为 ACCEPTED；事件 action 仍为 ACCEPT。规范归属会在读取人工修订前校验。
 
-### 历史：能耗首轮联调契约（已由时序窗口契约替代）
+### 当前四类插件契约
 
 以下技术字段和交互规则作为 A、B、C、D 首轮实现的共同基线；发生兼容性问题时由 A 协调并版本化调整。本轮已实现下列首轮技术契约；不代表真实交付包、模型或专家验收已经完成。先导入交付包 `sample/station_day_tasks_2k.csv`，一行对应一个站点日；完整小时/日表及历史基线另行接入。复用第15节路径，公共响应、认证、幂等和分页遵循第1节。
 
@@ -36,27 +36,13 @@
 
 项目创建时选择已启用模板；创建 `specVersionId` 时冻结模板 ID/版本、输入和结果 schema ID/摘要、标签与完成规则。`publication_round.spec_version_id` 绑定该规范，`round_item` 固定样本范围和可选参考结果；人工包的 assignment、草稿和 submission，以及 AI execution/结果应继续引用同一规范，并由服务端通过规范解析冻结的模板与 schema。已有图片分类项目保留原格式和语义；运行中或历史规范不可原地改模板，升级须创建新规范版本并说明兼容策略。当前 spec_version 保存模板 ID/版本、inputSchemaId、resultSchemaId、schemaDigest（内置注册描述摘要）；旧图片规范回填模板/schema ID，旧记录 schemaDigest 允许为 null。schemaDigest 不是业务标签专家认证，标签仍按该规范逐条校验。
 
-#### 固定导入与校验规则
+#### 现行输入与完成规则
 
-1. B 使用受控导入器读取归档内的 `sample/station_day_tasks_2k.csv`，忽略 `preview` 和其他文件作为样本来源；数据集版本来自归档 manifest。`task_id`、站点、企业、层级、日期、`h00`—`h23`、`daily_kwh` 列必须存在。空小时值转 `null`，零保留为数值 0；非空值须为有限非负数。日值空时为 `null`，非空值同样须为有限非负数。
-2. 空的 `label`、`label_detail`、`annotator`、`confidence`、`notes` 列是正常输入；任一行这些列有非空内容时拒绝该导入批次，提示不支持导入已有标注。缺必需列或值格式非法拒绝批次并报告文件、行号、字段和错误码；同一项目、数据集版本中重复 `task_id` 或重复站点日拒绝批次。导入失败不发布部分样本；同一批次重试使用原样本 ID，已存在的不同批次重复导入返回冲突，不静默生成重复样本。
-3. 导入数据映射：`task_id→sourceTaskId`、`station_key→stationKey`、`enterprise_key→enterpriseKey`、`station_level→stationLevel`、`date_local→dateLocal`、`h00`—`h23→series.values[0..23]`、`daily_kwh→dailyKwh`。`stationLevel` 仅接受 `enterprise` 或 `device`；日期须为有效 `YYYY-MM-DD`。`sourceTaskId` 和站点日按项目及数据集版本限定作用域。
-4. owner 使用 `GET /projects/{id}/samples/{sampleId}/data`，人工使用 `GET /assignments/{id}/samples/{sampleId}/data`，Worker 使用第15节内部路径。成功响应统一为 `data` 对象：`sampleId`、`inputFormat`、`schemaId`、`inputHash`、`source`、`payload`、`context`。`source` 含 `datasetVersion`、`sourceTaskId`、`sourceFile`、`sourceRow`；`payload` 含 `stationKey`、`enterpriseKey`、`stationLevel`、`dateLocal`、`timezone`、`dailyKwh` 和 `series`。payload.qualityReasons 在有缺测时为 ["MISSING_HOURLY_VALUES"]，否则为空数组；`context` 初期固定为 `{ "status": "NOT_PROVIDED", "availableHistoryDays": 0 }`，不伪造历史统计。三个路径数据结构相同，分别执行 owner、领取范围或 Worker 租约授权。
-5. 数据错误按统一错误包返回：缺列/非法值为 `422 INVALID_ENERGY_INPUT`，已有标签为 `422 EXISTING_ANNOTATIONS_UNSUPPORTED`，重复来源为 `409 DUPLICATE_ENERGY_SAMPLE`；错误详情包含 `file`、`row`、`field`，不暴露其他项目数据。异步导入在批次状态中保存同样的错误信息，不因上传成功显示解析成功。
+四类方式各自使用冻结的输入/结果契约；时序窗口输入为严格递增的毫秒时间轴与对应数值列，结果为 `schemaVersion=2.0.0` 的 `windows`。站点日 ZIP 是该插件的输入适配来源，旧日标签/异常点/区间 annotations 契约不再作为当前窗口任务接口。历史领域草案见 [能耗说明](07-energy-requirements.md)，不能按旧示例调用新插件。
 
-#### 固定结果和完成规则
+原生记录任务由平台记录适配器处理，图像方式使用图片输入。完成规则由冻结规范的 `completion.allowEmpty` 与插件共同校验，默认不允许空结果；草稿允许未完成，整包提交仍要求所有成员明确完成。参考结果不初始化本轮草稿。人工席位提交后需求方可立即审核，无需等其他席位结束。
 
-`annotations` 中 ID 在当前结果内唯一；`to_name` 固定为 `load_curve`。`primary_label` 使用 `choices` 且 `value.labelIds` 恰有一个规范内标签；`secondary_labels` 使用 `choices` 且不含重复或主标签；`point_labels` 使用 `timeseries_point`，其 `value` 带 `timestamp`、`channel=value_kwh` 和含一个标签的 `labelIds` 数组；`interval_labels` 使用 `timeseries_interval`，其 `value` 带 `start`、`end`、`channel=value_kwh` 和含一个标签的 `labelIds` 数组，区间为样本日内的 `[start,end)` 且起点小于终点。`notes` 和 `whole_day_reason` 为 `text`；人工自评 `self_reported_certainty` 为 `choices`，值为 `HIGH`、`MEDIUM`、`LOW` 或 `UNKNOWN`，与 AI confidence 分开。点、区间和标签的完整结构与 [14 的结果示例](07-energy-requirements.md) 一致。
-
-草稿允许没有主标签、`explicitDone=false`，但已有字段必须类型正确且不越界；正式完成必须 `explicitDone=true`，有且仅有一个规范内主标签，所有标注均合法。人工提交检查当前包的每条样本，其他包不阻塞；AI 每条成功结果执行相同完成检查，失败项不生成假标签。空小时和未知置信度本身不判为完成或未完成。正式业务标签含义、异常是否必须定位、备注/自评是否必填和 Agent 规则阈值由业务专家确认；本基线只固定最小技术完成条件，不将建议规则当作正式判定标准。
-
-#### 审核与交付衔接
-
-旧来源审核 `sample-reviews` 保留兼容；新接口使用9.2的明确结果 ID 和审核版本，修订产生不可变 OWNER 候选后须另行确认。阈值只生成策略；人工修订不会继承 AI 分数。
-
-A 负责模板、规范、权限、结果校验分派、迁移与审核；B 负责导入、授权样本读取、统计及导出；D 负责编辑器结果转换和真实 Agent，C 负责界面与接入。B/D 依本节和第15节直接开发，样例数据以 [14 的输入和结果示例](07-energy-requirements.md) 为基础；A 汇总实际联调产生的不兼容并维护契约版本。业务标签需确认时先用显式标注的试标规范联调，不冒称正式验收规范。
-
-迁移：当前源码包含 V1—V38、V40—V43（没有 V39）。V15—V23 增加 owner 工作流、原生输入和异步导出；V24 起绑定插件版本，后续迁移增加在线模型连接、单样本唯一确认、历史项目归档等能力。具体迁移见[数据库设计](03-database.md)。应用前必须核对目标环境 Flyway 历史、checksum 和数据状态，并按发布说明备份；本地迁移文件存在不代表服务器已经应用。不得使用 `repair`、`clean` 或 `CASCADE` 绕过不一致。
+迁移：当前源码包含 V1—V38、V40—V44（没有 V39）。V15—V23 增加 owner 工作流、原生输入和异步导出；V24 起绑定插件版本，后续迁移增加在线模型连接、单样本唯一确认、历史项目归档等能力。具体迁移见[数据库设计](03-database.md)。应用前必须核对目标环境 Flyway 历史、checksum 和数据状态，并按发布说明备份；本地迁移文件存在不代表服务器已经应用。不得使用 `repair`、`clean` 或 `CASCADE` 绕过不一致。
 
 ## 1. 通用协议、权限与字段
 
@@ -116,12 +102,13 @@ owner 的 DRAFT/OPEN 项目允许创建批次、上传、完成、重试和预�
 
 ### 3.2 创建、查询与批次字段
 
-创建请求使用 `Content-Type: application/json`。`filename` 为长度 1–255 的 ZIP 文件名，使用 `.zip` 后缀并且不含目录分隔符。`sizeBytes` 为正整数字节数，`sha256` 为整包原始字节的 64 位十六进制 SHA-256，大小受部署上限约束。
+创建请求使用 `Content-Type: application/json`。前端新上传增加 `previewBeforeImport=true`：图片先解析成资源，用户预览勾选后调用 `/projects/{projectId}/imports/{batchId}/tasks` 生成样本；省略时保留旧客户端行为。`filename` 为长度 1–255 的 ZIP 文件名，使用 `.zip` 后缀并且不含目录分隔符。`sizeBytes` 为正整数字节数，`sha256` 为整包原始字节的 64 位十六进制 SHA-256，大小受部署上限约束。
 
 ```json
 {
   "filename": "images.zip",
   "sizeBytes": 1024,
+  "previewBeforeImport": true,
   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }
 ```
@@ -272,7 +259,7 @@ TIFF/TIF、WebP、BMP 的 `mediaType`、`contentSha256` 和 `metadata.sizeBytes`
 
 多页 TIFF 为每页创建独立样本（图片分类）或资源（COMPUTER_VISION）。第一页 `sourcePath` 保持原文件路径，其余页为 `原文件路径#page-2`、`#page-3` 等；原生任务 JSON 可用同样的本地引用选择页面。`metadata` 包含 `originalSourcePath`、`originalMediaType`、`pageIndex`（从 0 开始）、`pageNumber`（从 1 开始）、`pageCount`、`width`、`height`、`previewMediaType`、`previewSizeBytes`、`previewSha256`。任一页损坏时整份图片按文件级错误处理；单页像素、展开页数以及原图副本和预览的累计大小均受导入限制约束。
 
-通用成果导出继续保留原始文件。LS 源码导出使用所标注页面的 PNG，并附带 `originals/` 原文件；JSON 任务 `meta.platformImageSources` 记录预览与原文件路径、源路径、页码和 SHA-256。COCO/YOLO 的坐标对应 PNG 页面的宽高。部署前需按发布流程执行追加迁移 `V36__support_tiff_webp_bmp_samples.sql`；现有数据不重写。
+当前成果由注册插件导出；勾选包含原始数据时附带对应的原文件与 SHA-256 清单。图片预览、源路径与 TIFF 页码保持关联。当前没有注册区域/掩码插件或 COCO/VOC/YOLO 导出，不适用旧 Label Studio 转换器的导出说明。部署前需按发布流程执行追加迁移 `V36__support_tiff_webp_bmp_samples.sql`；现有数据不重写。
 
 这些是可调的部署初始值，并非已验证的容量或性能承诺。大数据量应根据真实样本、内存和磁盘重新配置和测试。本轮 worker 有界串行处理；长批次解析会保持数据库事务和项目共享锁，应测量实际耗时后再安排生产部署。
 
@@ -566,11 +553,13 @@ POST /rounds/{id}/confidence-policies：仅AI轮次owner＋幂等键，body snap
 | 接口 | 权限/请求 | 响应 |
 |---|---|---|
 | GET /submissions/{id}/review | owner 或提交者 | submissionId、projectId、status（OPEN/ACCEPTED/REJECTED/CORRECTION/PARTIAL）、sampleCount、items[] |
-| PUT /submissions/{id}/review/items | owner；items[{sampleId,action,reason,result?}]，幂等键 | 审核视图；action ∈ ACCEPT/MODIFY/REJECT/CORRECTION，MODIFY 需 result |
+| PUT /submissions/{id}/review/items | owner；items[{sampleId,action,reason,result?}]，幂等键 | 审核视图；action ∈ ACCEPT/MODIFY/REJECT/CORRECTION/CANCEL_ACCEPT，MODIFY 需 result；另支持 CANCEL_ACCEPT |
 | POST /submissions/{id}/review/decide | owner；{action:ACCEPT/REJECT/CORRECTION,reason}，幂等键 | 整份接受/退回/待修正 |
 | GET /submissions/{id}/review/audit | owner 或提交者；limit/cursor | 只增审计记录（操作人、动作、样本、前后结果、理由、时间） |
 
-整体审核状态由逐样本结论推导：全部 ACCEPT/MODIFY 为 ACCEPTED，全部 REJECT 为 REJECTED，全部 CORRECTION 为 CORRECTION，混合或未审完为 PARTIAL，未审为 OPEN。
+修订、待修正与取消确认必须填写 reason；取消确认只允许对当前已采用的这份人工提交操作，恢复 PENDING 并保留审计。其他提交不能借取消确认撤销已采用结果。
+
+整体审核状态由逐样本结论推导：全部 ACCEPT/MODIFY 为 ACCEPTED，全部 REJECT 为 REJECTED，全部 CORRECTION 为 CORRECTION，混合或未审完为 PARTIAL，未审或仅有取消确认后 PENDING 条目时为 OPEN。
 
 ### 9.2 按明确结果版本审核、修订与固定范围成果（已实现）
 
@@ -596,7 +585,7 @@ POST `/projects/{id}/results/{resultId}/revisions`，owner + 幂等键：
 
 resultFormat 可省略并由冻结规范推导；提供时须匹配。返回200 `{resultId,parentResultId,sourceKind:"OWNER",reviewRevision}`。保留父答案，只增新候选和审计，当前审核改 PENDING、revision+1，需另行确认；父答案保留历史但不再是当前可审核版本。新候选不继承模型置信度。图片和能耗共用此接口。
 
-POST `/projects/{id}/final-snapshots`，owner + 幂等键：`{name,specVersionId,selectionId}`（FINALIZE），或兼容 `{name,specVersionId,sampleIds}`，二选一。201 返回完整快照。固定选择逐项校验 resultId/reviewRevision/当前采用指针；必须全为 ACCEPTED 且无活动占用。旧 sampleIds 模式仅表示在事务中固化当时的已确认答案，不提供浏览器所见版本的 CAS，新的界面应采用 selectionId。
+POST `/projects/{id}/final-snapshots`，owner + 幂等键：当前成果页面只提交 `{name}`，服务端在项目锁内汇总所有规范中的唯一已确认结果并固化。兼容显式范围 `{name,specVersionId,selectionId}`（FINALIZE）、`{name,specVersionId,sampleIds}` 或 `{name,selections:[{sampleId,specVersionId}]}`，这些范围模式不能混用。固定选择仍校验 resultId/reviewRevision/当前采用指针及范围条件；所有进入成果的条目必须为 ACCEPTED。当前默认全局模式允许固定已交回并确认的结果，不必等待其他席位结束。
 
 快照详情包含 finalSnapshotId/projectId/specVersionId/name/scopeHash/createdAt/sampleCount/items；item 包含 sampleId、稳定 resultId（新快照）、sourceKind、submissionId、executionId、result、reviewRevision、sourcePath、contentHash。sourceKind 支持 HUMAN/AI/OWNER/AGGREGATION；旧快照 resultId 可为空。已生成快照永不因后续修订或再次发布而变化。
 
@@ -609,7 +598,7 @@ POST `/projects/{id}/final-snapshots`，owner + 幂等键：`{name,specVersionId
 
 最终成果（只固化已确认结果，owner 执行）：
 
-- `POST /projects/{id}/final-snapshots`：{name,specVersionId,sampleIds[]}，幂等键。所有样本须已 ACCEPTED，否则 422 FINAL_RESULTS_INCOMPLETE；固化结果内容与来源。
+- `POST /projects/{id}/final-snapshots`：当前页面使用 `{name}` 汇总全项目已确认结果；显式范围兼容模式见9.2。无已确认样本拒绝，内容相同返回 `409 DUPLICATE_FINAL_SNAPSHOT`；可修改已有成果名称。
 - `GET /projects/{id}/final-snapshots`、`GET /final-snapshots/{id}`：读取成果范围与冻结结果。
 
 新批量确认及精确答案 CAS 使用9.2，不在旧 sample-reviews 中猜测 resultId 或选择最新答案。
@@ -638,19 +627,21 @@ POST `/projects/{id}/exports`，owner + 幂等键：
 {"finalSnapshotIds":["<成果UUID>"],"format":"classification-csv-zip","includeOriginals":false}
 ```
 
-支持 `classification-csv-zip` 和 `time-series-window-jsonl-zip`，202 `{exportId,projectId,format,status:"QUEUED",errorCode,sha256,createdAt,expiresAt,downloadUrl}`。仅消费该项目的不可变成果快照，1—100个不同快照、最多10000条输入；重叠样本不同结果/规范/审核版本409 OVERLAPPING_SNAPSHOTS，完全一致则去重。includeOriginals=true 或不支持格式422 UNSUPPORTED_EXPORT_FORMAT。
+支持格式由 `GET /final-snapshots/{id}/plugin-export-formats` 按冻结插件返回，跨规范取支持格式交集；不能凭格式名称推断已实现能力。202 返回 `{exportId,projectId,format,status:"QUEUED",errorCode,sha256,createdAt,expiresAt,downloadUrl}`。仅消费本项目不可变成果快照，1—100 个不同快照、最多 10000 条输入；重叠样本不同结果/规范/审核版本返回 `409 OVERLAPPING_SNAPSHOTS`，一致则去重。`includeOriginals=true` 支持附带对应原文件；不支持的格式返回 `422 UNSUPPORTED_EXPORT_FORMAT`。
 
 持久作业由 Worker 处理，服务重启仍可继续；GET `/exports/{id}` 只查询 QUEUED/SUCCEEDED/FAILED，不模拟推进。失败 errorCode=EXPORT_BUILD_FAILED。导出生成数据上限64MiB，归档存入专用数据库 export_job；后续大规模导出可迁移对象存储，目前不宣称支持无限任务。`labeling.exports.worker-enabled` 默认true，poll-delay-ms 默认1000。
 
 GET `/exports/{id}/download` 每次重新检查 owner，返回真正 `application/zip` 二进制和附件文件名，私有 no-store；未成功409 EXPORT_NOT_READY、7天过期410 EXPORT_EXPIRED、他人404。过期归档不再下载，数据回收需另定保留策略。元数据含 ZIP sha256，downloadUrl 只在成功时非空；它不是公开授权 URL。
 
-分类 ZIP 包含 `results.csv` 与 `manifest.json`；CSV 字段 sampleId/sourcePath/specVersionId/resultId/labelId/reviewRevision/sourceKind/submissionId/executionId/inputHash，文本单元格防公式注入。能耗 ZIP 包含 `results.jsonl` 与 manifest；JSONL 保留完整 annotations、时区、24点/日值、来源行、数据集版本、审核/输入摘要等，不压平点或区间。manifest 含 schemaVersion/exportId/projectId/format/finalSnapshotIds/sampleCount/files[path,sha256,sizeBytes]，另附 specifications（冻结标签、说明、模板/schema）及 finalSnapshots（名称、范围摘要、时间）。能耗 JSONL 每条还保留可用的来源参与者、模型版本、分数和修订父结果 provenance。新快照稳定 resultId；旧快照可能为空，保留来源字段，不伪造。
+图片分类专用格式输出 `results.csv`，通用 JSON/精简 JSON/CSV 与时序、结构化、半结构化格式由各自插件提供。每条导出保留样本、来源规范、结果、标注人、审核人及更新时间等可用追溯字段，CSV 文本单元格防公式注入。跨规范按 `specifications/{specVersionId}/` 分组，避免同标签 ID 在不同版本中含义不同；每组独立采用对应标签定义。
+
+manifest 包含 schemaVersion/exportId/projectId/format/finalSnapshotIds/sampleCount/files[path,sha256,sizeBytes]、specifications、finalSnapshots、exportedBy、createdAt。包含原文件时增加 originals 与 originalFiles 清单。已固定成果及其导出不因后续取消确认或修订改变。
 
 ## 12. 编辑器现有路径与新边界
 
 旧版试验接口曾使用 POST `/assignments/{id}/editor-sessions`、`/editor-sync` 和 `/editor-ui/{sessionId}/...`，依赖完整 Label Studio 服务及 V6 外部映射表。V6 表仍在当前迁移历史中，但上述服务端会话接口不是新建图像/时序任务的编辑路径；新路径由前端编辑器直接调用平台草稿/提交接口。
 
-新版编辑器直接由统一前端加载裁剪组件，通过第4—5节的本人样本/规范/草稿接口读写。转换后只发送平台 resultFormat/labelId；后端独立验证。保存是草稿，提交必须另行整包操作。不得把旧editor-sync与直接保存同时启用争写同一个草稿。
+四类编辑器由平台自行实现并通过统一前端加载，使用第4—5节的本人样本/规范/草稿接口。结果按各插件格式保存，后端独立验证。保存草稿、明确完成和整包提交分开处理；当前不使用 Label Studio 控件、XML、editor-sync 或外部会话承担新任务编辑。
 
 切换时停止创建外部会话并拒绝旧会话写入，保留历史；新客户端不请求editor-sessions/editor-sync。不要求浏览器持有LS Token。详见 [编辑器接入](06-editor-integration.md)。
 
@@ -728,10 +719,16 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 新增 `STRUCTURED`、`SEMI_STRUCTURED` 两类可信插件，沿用样本 `/data`、规范、草稿、提交、审核、成果和导出接口。新增记录校验只读接口及完整结果结构见 [记录插件接口与操作](10-record-data-plugins.md)。
 
 
-## VOC XML 与掩码 PNG 导出补充
+## 已退出当前产品路径的区域导出
 
-原生成果仍通过 `GET /final-snapshots/{id}/export-formats` 获取能力，通过 `POST /final-snapshots/{id}/exports` 创建作业。矩形框规范可选择 `VOC`，画笔规范可选择 `BRUSH_TO_PNG`；其他数据控件不启用对应能力。既有规范的 `exportFormats` 继续按冻结版本读取；新增能力需保存新规范后用于新任务，不改写历史规范与快照。
+旧版 VOC、掩码 PNG、COCO/YOLO 与 Label Studio 成果转换说明仅属于历史方案。当前没有注册对应区域标注方式，不提供旧 `/final-snapshots/{id}/export-formats` 和旧成果转换器作为可用接入路径。四类插件统一使用第11节和 `/plugin-export-formats` 查询实际能力；历史稿件见 archive，不据此宣称当前支持区域导出。
 
-- VOC：ZIP 含 `Annotations/*.xml`、`images/*.png` 与 `annotation-index.json`。图片保持原页宽高，标签采用规范中的 alias（没有 alias 时采用 value）。坐标沿用平台转换约定：从 0 开始的像素边界；最小边取 floor，最大边取 ceil，并裁剪至图像范围。旋转矩形导出包围它的轴对齐框，旋转信息通过成果原始结果保留，不能把 VOC 当作旋转框格式。
-- 掩码：每个画笔区域输出一张 8-bit 灰度 PNG，背景 0、前景 255，宽高与对应图片页面一致。`annotation-index.json` 中的 `labels` 给出类别映射，`images` 关联样本与图片，`items` 关联区域、标签和 mask 文件，保留来源及 TIFF 页码元数据。多类/多实例以独立掩码表示，不把类别编号混写成二值像素值。
-- 两种格式只读取固定成果中的已审核结果，继续执行成果所有者授权；原图及其摘要随 ZIP 一起保留。RLE 解码前验证头部、像素数量和游程边界，拒绝异常分配；显示图片和原始结果尺寸须一致。当前单幅掩码上限为 40,000,000 像素。
+## 手动标注验收补充接口（2026-12-05）
+
+- `POST /projects/{projectId}/spec-versions`：同项目中插件、Schema、标签、说明与冻结配置均相同，返回 `409 SPEC_CONTENT_UNCHANGED`。图片 `editorConfig.completion.allowEmpty` 默认 false，true 时可明确完成空对象结果；草稿不会自动完成。
+- `PUT /submissions/{submissionId}/review/items`：新增 `CANCEL_ACCEPT` 动作，原因必填。只能取消当前采用的该份提交，恢复为待核查；不能通过另一份结果撤销当前确认。修订 `MODIFY`、待修正 `REJECT/CORRECTION` 同样要求原因。
+- `GET /submissions/{submissionId}/review/audit`：新增 `actorName`、`beforeAction`、`afterAction`、样本名称；保留 `beforeResult` 与 `afterResult`，历史数据缺失字段可为 null。
+- `GET /assignments/{assignmentId}/items`：每个样本增加 `historicalResults`，仅提供领取时间之前、其他轮次的人工提交、冻结标签及规范信息；无历史则为空数组。当前标注不从历史结果初始化。
+- `POST /projects/{projectId}/final-snapshots`：只提供 `{ "name": "成果名称" }` 时，服务端汇总全项目唯一已确认结果并固定快照。原有显式范围字段继续兼容。
+- 跨规范成果导出按 `specifications/{specVersionId}/` 分组，manifest 列出各规范标签、文件 SHA-256、导出人和时间；每条结果保留来源规范。
+- `POST /projects/{projectId}/imports`：新增 `previewBeforeImport`（默认 false，前端新上传传 true）；图片先保存 input_resource，经 `/projects/{projectId}/imports/{batchId}/tasks` 明确选定图片后生成 sample，避免上传即全量导入。

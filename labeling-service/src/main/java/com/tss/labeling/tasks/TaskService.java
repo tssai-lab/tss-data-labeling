@@ -411,6 +411,24 @@ FROM spec_version s WHERE s.id=?
                                     + "/data"
                             : null);
             row.put("inputFormat", structured ? binding.inputFormat() : "image");
+            var history = db.queryForList("""
+SELECT si.submission_id AS "submissionId", si.result::text AS result,
+  sub.submitted_at::text AS "submittedAt", actor.display_name AS "annotatorName",
+  old_assignment.round_id AS "roundId", v.id AS "specVersionId",v.version_no AS "versionNo",
+  v.template_id AS "templateId",v.template_version AS "templateVersion",v.result_schema_id AS "resultSchemaId",
+  v.labels::text AS labels,v.editor_config::text AS "editorConfig",v.instructions
+FROM submission_item si JOIN submission sub ON sub.id=si.submission_id
+JOIN assignment old_assignment ON old_assignment.id=sub.assignment_id
+JOIN actor ON actor.id=sub.submitted_by JOIN spec_version v ON v.id=sub.spec_version_id
+WHERE sub.project_id=? AND si.sample_id=? AND old_assignment.round_id<>?
+  AND sub.submitted_at<=(SELECT claimed_at FROM assignment WHERE id=?)
+ORDER BY sub.submitted_at DESC,sub.id DESC
+""", a.get("project_id"), row.get("sampleId"), a.get("round_id"), assignment);
+            for (var entry : history) {
+                for (String field : List.of("result", "labels", "editorConfig"))
+                    entry.put(field, read((String)entry.get(field)));
+            }
+            row.put("historicalResults", history);
             Object candidate = row.remove("referenceCandidateId");
             if (candidate != null) {
                 row.put(

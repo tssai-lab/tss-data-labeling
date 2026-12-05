@@ -33,6 +33,9 @@ public class TaskResultValidator {
         if (format != null && !expected.equals(format)) throw error(422,"UNSUPPORTED_FORMAT","结果格式与冻结规范不一致");
         Set<String> labels = new HashSet<>();
         for (var label : s.read((String)row.get("labels"))) labels.add(label.path("id").asText());
+        boolean image = Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(row.get("task_type"));
+        boolean allowEmpty = s.read((String)row.get("editor_config")).path("completion").path("allowEmpty").asBoolean(false);
+        if (image && done && allowEmpty && result != null && result.isObject() && result.isEmpty()) return;
         plugin.validateResult(id, sample, labels, result, done);
     }
 }

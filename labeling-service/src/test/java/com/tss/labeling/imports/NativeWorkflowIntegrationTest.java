@@ -93,7 +93,7 @@ class NativeWorkflowIntegrationTest {
         // Review revisions preserve the original immutable submission.
         mvc.perform(put(API+"/submissions/"+submission+"/review/items").header("Authorization","Bearer owner")
                 .header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json")
-                .content(json.writeValueAsString(Map.of("items",List.of(Map.of("sampleId",sample,"action","MODIFY","result",result("normal")))))))
+                .content(json.writeValueAsString(Map.of("items",List.of(Map.of("sampleId",sample,"action","MODIFY","reason","修订窗口分类","result",result("normal")))))))
                 .andExpect(status().isOk());
         postApi("owner","/submissions/"+submission+"/review/decide",Map.of("action","ACCEPT"),200);
         String snapshot=postApi("owner","/projects/"+project+"/final-snapshots",Map.of("name","已确认成果","specVersionId",spec,"sampleIds",List.of(sample)),201).path("finalSnapshotId").asText();

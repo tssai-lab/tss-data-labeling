@@ -90,7 +90,8 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
                 || !value.path("windows").isArray() || value.path("windows").size() > 10000)
             throw com.tss.labeling.common.WorkflowStore.error(422, "INVALID_TIME_SERIES_WINDOW_RESULT", "时序窗口结果结构无效");
         var windows = value.path("windows");
-        if (done && windows.isEmpty())
+        if (done && windows.isEmpty() && !Boolean.TRUE.equals(store.db.queryForObject(
+                "SELECT COALESCE((editor_config#>>'{completion,allowEmpty}')::boolean,false) FROM spec_version WHERE id=?", Boolean.class, spec)))
             throw com.tss.labeling.common.WorkflowStore.error(422, "EMPTY_RESULT_NOT_ALLOWED", "完成标注至少需要一个时间窗口");
         UUID project = store.db.queryForObject("SELECT project_id FROM sample WHERE id=?", UUID.class, sample);
         var task = readInput(project, sample, "");

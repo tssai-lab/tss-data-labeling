@@ -1023,6 +1023,124 @@ class ImportIntegrationTest {
 
 }
 
+    JsonNode reviewOne(String submission, String sample, String action, String reason, int expected) throws Exception {
+        var response = mvc.perform(put(API + "/submissions/" + submission + "/review/items")
+                .header("Authorization", "Bearer owner").header("Idempotency-Key", UUID.randomUUID().toString())
+                .contentType("application/json").content(json.writeValueAsString(Map.of("items",
+                        List.of(Map.of("sampleId", sample, "action", action, "reason", reason))))))
+                .andReturn().getResponse();
+        assertEquals(expected, response.getStatus(), response.getContentAsString());
+        return json.readTree(response.getContentAsString()).path("data");
+    }
+
+    @Test void cancellationReopensAlternativesAndPreservesFrozenDelivery() throws Exception {
+        var fixture = fixture(2);
+        var first = complete(fixture, "cancel-first-" + UUID.randomUUID(), "normal");
+        String sample = first.at("/items/0/sampleId").asText();
+        String firstId = first.path("submissionId").asText();
+        reviewOne(firstId, sample, "ACCEPT", "", 200);
+        String snapshot = taskPost("/projects/" + fixture.project + "/final-snapshots", "owner", UUID.randomUUID().toString(), Map.of("name", "取消前成果"), 201).path("finalSnapshotId").asText();
+        var second = complete(fixture, "cancel-second-" + UUID.randomUUID(), "other");
+        String secondId = second.path("submissionId").asText();
+        reviewOne(secondId, sample, "ACCEPT", "", 409);
+        reviewOne(secondId, sample, "CANCEL_ACCEPT", "不能取消别人的确认", 409);
+        reviewOne(firstId, sample, "CANCEL_ACCEPT", "", 422);
+        reviewOne(firstId, sample, "CANCEL_ACCEPT", "重新比较两份结果", 200);
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM sample_review WHERE project_id=?::uuid AND sample_id=?::uuid AND status='ACCEPTED'", Integer.class, fixture.project, sample));
+        reviewOne(secondId, sample, "ACCEPT", "", 200);
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM sample_review WHERE project_id=?::uuid AND sample_id=?::uuid AND status='ACCEPTED'", Integer.class, fixture.project, sample));
+        assertEquals("normal", resultGet("/final-snapshots/" + snapshot, "owner", 200).at("/items/0/result/labelId").asText());
+        var audit = resultGet("/submissions/" + firstId + "/review/audit", "owner", 200);
+        assertTrue(audit.path("items").toString().contains("CANCEL_ACCEPT"));
+        assertTrue(audit.path("items").toString().contains("actorName"));
+        assertTrue(audit.path("items").toString().contains("PENDING"));
+
+        String remaining = first.at("/items/1/sampleId").asText();
+        String nextSpec = taskPost("/projects/" + fixture.project + "/spec-versions", "owner", UUID.randomUUID().toString(), Map.of(
+                "taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "image-classification-v1",
+                "labels", List.of(Map.of("id", "normal", "name", "合格"), Map.of("id", "other", "name", "不合格")), "instructions", "新规范"), 201).path("specVersionId").asText();
+        var plan = taskPost("/projects/" + fixture.project + "/package-plans", "owner", UUID.randomUUID().toString(), Map.of(
+                "specVersionId", nextSpec, "samples", List.of(Map.of("sampleId", remaining)), "packageSize", 1), 201);
+        var published = publishTask(plan);
+        String worker = "history-worker-" + UUID.randomUUID();
+        String assignment = taskPost("/packages/" + published.at("/packages/0/packageId").asText() + "/claims", worker, UUID.randomUUID().toString(), Map.of(), 201).path("assignmentId").asText();
+        var work = resultGet("/assignments/" + assignment + "/items", worker, 200);
+        assertEquals(2, work.at("/items/0/historicalResults").size());
+        assertTrue(work.at("/items/0/result").isNull());
+        saveDraft(assignment, remaining, worker, 0, true, "normal", 200);
+        String nextSubmission = taskPost("/assignments/" + assignment + "/submissions", worker, UUID.randomUUID().toString(), Map.of("items", List.of(Map.of("sampleId", remaining, "revision", 1))), 201).path("submissionId").asText();
+        reviewOne(nextSubmission, remaining, "ACCEPT", "", 200);
+        String allSnapshot = taskPost("/projects/" + fixture.project + "/final-snapshots", "owner", UUID.randomUUID().toString(), Map.of("name", "全局成果"), 201).path("finalSnapshotId").asText();
+        var all = resultGet("/final-snapshots/" + allSnapshot, "owner", 200);
+        assertEquals(2, all.path("sampleCount").asInt());
+        assertEquals(2, all.path("specVersionIds").size());
+        var job = taskPost("/projects/" + fixture.project + "/exports", "owner", UUID.randomUUID().toString(), Map.of("format", "JSON", "includeOriginals", true, "finalSnapshotIds", List.of(allSnapshot)), 202);
+        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
+        assertEquals("SUCCEEDED", resultGet("/exports/" + job.path("exportId").asText(), "owner", 200).path("status").asText());
+        byte[] archive = mvc.perform(get(API + "/exports/" + job.path("exportId").asText() + "/download").header("Authorization", "Bearer owner")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        var paths = new java.util.ArrayList<String>();
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(archive))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                paths.add(entry.getName());
+                if ("manifest.json".equals(entry.getName())) assertEquals(2, json.readTree(zip.readAllBytes()).path("specifications").size());
+            }
+        }
+        assertEquals(2, paths.stream().filter(path -> path.endsWith("/tasks.json")).count());
+        assertEquals(2, paths.stream().filter(path -> path.startsWith("originals/")).count());
+    }
+
+    @Test void previewImportRequiresExplicitImageSelection() throws Exception {
+        String project = project();
+        byte[] bytes = zip(Map.of("a.png", image("png"), "b.png", image("png")));
+        String batch = taskPost("/projects/" + project + "/imports", "owner", UUID.randomUUID().toString(), Map.of("filename", "preview.zip", "sizeBytes", bytes.length, "sha256", sha(bytes), "previewBeforeImport", true), 201).path("batchId").asText();
+        for (int offset = 0; offset < bytes.length; offset += 256)
+            chunk(batch, offset, Arrays.copyOfRange(bytes, offset, Math.min(offset + 256, bytes.length))).andExpect(status().isOk());
+        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
+        assertEquals(2, statusOf(batch).path("resourceCount").asInt());
+        taskPost("/projects/" + project + "/imports/" + batch + "/tasks", "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(Map.of("data", Map.of("image", "a.png")))), 200);
+        assertEquals(1, statusOf(batch).path("validSampleCount").asInt());
+        assertEquals("a.png", resultGet("/imports/" + batch + "/samples", "owner", 200).at("/items/0/sourcePath").asText());
+    }
+
+    @Test void frozenEmptyResultSettingControlsCompletionAndDuplicateSpecsAreRejected() throws Exception {
+        var fixture = fixture(1);
+        String firstWorker = "empty-disabled-" + UUID.randomUUID();
+        String firstAssignment = taskPost("/packages/" + fixture.plan.at("/packages/0/packageId").asText() + "/claims", firstWorker, UUID.randomUUID().toString(), Map.of(), 201).path("assignmentId").asText();
+        var oldItems = resultGet("/assignments/" + firstAssignment + "/items", firstWorker, 200).path("items");
+        String firstSample = oldItems.get(0).path("sampleId").asText();
+        mvc.perform(put(API + "/assignments/" + firstAssignment + "/drafts/" + firstSample)
+                .header("Authorization", "Bearer " + firstWorker).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("baseRevision", 0, "explicitDone", true,
+                        "resultFormat", "image-classification-v1", "result", Map.of()))))
+                .andExpect(status().isUnprocessableEntity());
+        var revisions = new java.util.ArrayList<Map<String,Object>>();
+        for (var item : oldItems) {
+            String sample = item.path("sampleId").asText();
+            saveDraft(firstAssignment, sample, firstWorker, 0, true, "normal", 200);
+            revisions.add(Map.of("sampleId", sample, "revision", 1));
+        }
+        taskPost("/assignments/" + firstAssignment + "/submissions", firstWorker, UUID.randomUUID().toString(), Map.of("items", revisions), 201);
+        var specBody = Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "image-classification-v1",
+                "labels", List.of(Map.of("id", "normal", "name", "正常")),
+                "editorConfig", Map.of("completion", Map.of("allowEmpty", true)));
+        String spec = taskPost("/projects/" + fixture.project + "/spec-versions", "owner", UUID.randomUUID().toString(), specBody, 201).path("specVersionId").asText();
+        taskPost("/projects/" + fixture.project + "/spec-versions", "owner", UUID.randomUUID().toString(), specBody, 409);
+        var plan = taskPost("/projects/" + fixture.project + "/package-plans", "owner", UUID.randomUUID().toString(), Map.of(
+                "specVersionId", spec, "samples", List.of(Map.of("sampleId", firstSample)), "packageSize", 1), 201);
+        var published = publishTask(plan);
+        String worker = "empty-enabled-" + UUID.randomUUID();
+        String assignment = taskPost("/packages/" + published.at("/packages/0/packageId").asText() + "/claims", worker, UUID.randomUUID().toString(), Map.of(), 201).path("assignmentId").asText();
+        mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + firstSample)
+                .header("Authorization", "Bearer " + worker).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("baseRevision", 0, "explicitDone", true,
+                        "resultFormat", "image-classification-v1", "result", Map.of()))))
+                .andExpect(status().isOk());
+        String submission = taskPost("/assignments/" + assignment + "/submissions", worker, UUID.randomUUID().toString(), Map.of("items", List.of(Map.of("sampleId", firstSample, "revision", 1))), 201).path("submissionId").asText();
+        assertTrue(resultGet("/submissions/" + submission, "owner", 200).at("/items/0/result").isEmpty());
+    }
+
     Fixture fixture(int people) throws Exception {
         String project = project();
         String batch = uploaded(project, zip(Map.of("a.png", image("png"), "b.png", image("png"))));

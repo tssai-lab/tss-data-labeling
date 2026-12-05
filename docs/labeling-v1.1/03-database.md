@@ -1,6 +1,6 @@
 # 数据库设计｜多轮人工任务与独立 AI 批次
 
-设计日期：2026-11-11；迁移状态更新：2026-12-02。本文设计的是多任务类型共用的数据模型；具体插件边界见第11节及[插件开发](08-task-plugins.md)、[能耗验收](07-energy-requirements.md)。部分章节保留目标设计，不是已执行的 SQL。本地源码包含 V1—V38、V40—V43（没有 V39）；实际表结构以迁移文件为准，目标环境是否应用以其 Flyway 历史为准。新增表、列、索引和权限须通过新的迁移实现，不得直接修改已执行迁移或生产数据。
+设计日期：2026-11-11；迁移状态更新：2026-12-05。本文设计的是多任务类型共用的数据模型；具体插件边界见第11节及[插件开发](08-task-plugins.md)、[能耗验收](07-energy-requirements.md)。部分章节保留目标设计，不是已执行的 SQL。本地源码包含 V1—V38、V40—V44（没有 V39）；实际表结构以迁移文件为准，目标环境是否应用以其 Flyway 历史为准。新增表、列、索引和权限须通过新的迁移实现，不得直接修改已执行迁移或生产数据。
 
 ## 1. 当前迁移与变更边界
 
@@ -196,7 +196,7 @@ Worker 在短事务原子认领租约并递增 generation，事务外调用模�
 
 `V36__support_tiff_webp_bmp_samples.sql` 追加 `image/tiff`、`image/webp`、`image/bmp` 到 `sample_media_type_check`，保留 PNG/JPEG、CSV 和任务 JSON。原文件摘要继续写入 `content_sha256`；新增格式的预览摘要、宽高、原文件路径和页码放在样本/资源 metadata。图片页有独立 UUID，原文件字节保留；不修改 V1—V35。发布前按既有流程核对 Flyway 历史并备份。
 
-## 后续迁移 V37—V43
+## 后续迁移 V37—V44
 
 | 迁移 | 当前源码中的变更 |
 |---|---|
@@ -207,5 +207,9 @@ Worker 在短事务原子认领租约并递增 generation，事务外调用模�
 | V41 | 为轮次引用结果建立查询索引。 |
 | V42 | 将旧 `COMPUTER_VISION` 项目归档并从常规项目查询中隐藏，数据库关联记录保留。 |
 | V43 | 将绑定旧 `time-series`、`energy-station-day` 标注插件的项目归档并保留旧结果与绑定；插件代码已删除，因此当前应用不再提供这些项目的历史读取或编辑能力。 |
+
+| V44 | `review_item` 增加 PENDING 以支持取消确认；`review_audit` 增加 `before_action`、`after_action`、`actor_name`，历史姓名由 actor 回填，缺失的前后动作不推测；`import_batch.preview_before_import` 标记先解析预览、后明确生成样本的图片导入方式，默认 false 兼容原客户端。 |
+
+取消确认只改变当前审核指针和对应提交的审核状态，原始提交、核查事件及已固定成果不变。当前成果默认在项目锁内汇总全局 `ACCEPTED` 指针，`final_snapshot.spec_version_id` 在跨规范时为空，各 `final_snapshot_item` 保留独立规范、来源及结果。
 
 上述是源码迁移内容，不证明某个本地或服务器数据库已经执行。升级前按 `RELEASE.md` 核对目标库的 Flyway 版本、checksum 和数据状态，并完成备份。

@@ -319,6 +319,7 @@ public class NativeTaskService {
         var projectBinding = one("SELECT template_id,template_version FROM project WHERE id=?", project);
         boolean timeSeriesWindow = "time-series-window".equals(projectBinding.get("template_id"))
                 && "2.0.0".equals(projectBinding.get("template_version"));
+        boolean image = List.of("image-classification", "image-multilabel").contains(projectBinding.get("template_id"));
         int created=0;
         for(JsonNode task:tasks) {
             if (!task.isObject()) throw error(422,"INVALID_TASKS","每个任务必须是 JSON 对象");
@@ -340,6 +341,15 @@ public class NativeTaskService {
                 }
             } else if (!task.path("data").isObject()) {
                 throw error(422,"INVALID_TASKS","平台任务需要 data 对象");
+            }
+            if (image) {
+                String source = task.path("data").path("image").asText();
+                var resource = one("SELECT * FROM input_resource WHERE project_id=? AND batch_id=? AND source_path=? AND media_type LIKE 'image/%'", project, batch, source);
+                created += db.update("""
+INSERT INTO sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
+VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
+""", resource.get("id"), project, batch, source, resource.get("storage_key"), resource.get("content_sha256"), resource.get("media_type"), resource.get("metadata").toString());
+                continue;
             }
             String taskHash;
             try{taskHash=ImportService.digest(json.writeValueAsBytes(task));}catch(IOException exc){throw new IllegalStateException(exc);}

@@ -17,7 +17,7 @@ import java.util.*;
 @Service
 public class ReviewService {
 
-    private static final Set<String> ITEM_ACTIONS = Set.of("ACCEPT", "MODIFY", "REJECT", "CORRECTION");
+    private static final Set<String> ITEM_ACTIONS = Set.of("ACCEPT", "MODIFY", "REJECT", "CORRECTION", "CANCEL_ACCEPT");
     private static final Set<String> DECISION_ACTIONS = Set.of("ACCEPT", "REJECT", "CORRECTION");
 
     private final JdbcTemplate db;
@@ -86,6 +86,8 @@ public class ReviewService {
             return previous;
         }
         if("ARCHIVED".equals(s.get("project_status")))throw error(409,"PROJECT_ARCHIVED","归档项目不可修改结果");
+        if (!"ACCEPT".equals(input.action()) && (input.reason() == null || input.reason().isBlank()))
+            throw error(422, "REVIEW_REASON_REQUIRED", "请填写本次操作原因");
         if (!DECISION_ACTIONS.contains(input.action())) {
             throw error(422, "INVALID_REQUEST", "整份决策仅支持接受/退回/待修正");
         }
@@ -111,7 +113,7 @@ public class ReviewService {
             }
             syncSampleReview(submissionId, sampleId, input.action(), input.reason(), actor.actorId());
             audit(s.get("project_id"), submissionId, actor.actorId(), "REVIEW_DECIDE", sampleId,
-                    before, "ACCEPT".equals(input.action()) ? before : null, input.reason());
+                    before, "ACCEPT".equals(input.action()) ? before : null, input.reason(), itemAction == null ? "PENDING" : itemAction, input.action());
         }
         JsonNode response = view(submissionId, s);
         remember(actor.actorId(), op, key, requestHash, submissionId, response);
@@ -133,10 +135,13 @@ public class ReviewService {
         }
         var rows = db.queryForList(
                         """
-SELECT id AS "auditId", actor_id AS "actorId", action, sample_id AS "sampleId",
+SELECT ra.id AS "auditId", ra.actor_id AS "actorId", ra.action, ra.sample_id AS "sampleId",
+  COALESCE(ra.actor_name,a.display_name) AS "actorName", ra.before_action AS "beforeAction", ra.after_action AS "afterAction",
+  sa.source_path AS "sourcePath",sa.metadata->>'displayName' AS "displayName",
   before_result::text AS "beforeResult", after_result::text AS "afterResult", reason,
-  created_at::text AS "createdAt"
-FROM review_audit WHERE submission_id=? AND id>? ORDER BY id LIMIT ?
+  ra.created_at::text AS "createdAt"
+FROM review_audit ra LEFT JOIN actor a ON a.id=ra.actor_id LEFT JOIN sample sa ON sa.id=ra.sample_id
+WHERE ra.submission_id=? AND ra.id>? ORDER BY ra.id LIMIT ?
 """, submissionId, after, limit + 1);
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
@@ -160,7 +165,20 @@ FROM review_audit WHERE submission_id=? AND id>? ORDER BY id LIMIT ?
                         "SELECT result_format, result::text AS result FROM submission_item WHERE"
                                 + " submission_id=? AND sample_id=?",
                 submissionId, sampleId);
-        String before = (String) row.get("result");
+        var prior = db.queryForList("SELECT action,result::text AS result FROM review_item WHERE submission_id=? AND sample_id=?", submissionId, sampleId);
+        String beforeAction = prior.isEmpty() ? "PENDING" : (String) prior.get(0).get("action");
+        String before = !prior.isEmpty() && "MODIFY".equals(beforeAction)
+                ? (String) prior.get(0).get("result") : (String) row.get("result");
+        if (Set.of("MODIFY", "REJECT", "CORRECTION", "CANCEL_ACCEPT").contains(action)
+                && (reason == null || reason.isBlank()))
+            throw error(422, "REVIEW_REASON_REQUIRED", "修订、标记待修正或取消确认时必须填写本次操作原因");
+        if ("CANCEL_ACCEPT".equals(action)) {
+            cancelAcceptance(actor, submissionId, (UUID) projectId, sampleId, reason);
+            upsert(submissionId, sampleId, "PENDING", null, null, reason, actor.actorId());
+            audit(projectId, submissionId, actor.actorId(), "CANCEL_ACCEPT", sampleId, before,
+                    (String) row.get("result"), reason, beforeAction, "PENDING");
+            return;
+        }
         String format = null;
         String after = null;
         if ("MODIFY".equals(action)) {
@@ -171,7 +189,19 @@ FROM review_audit WHERE submission_id=? AND id>? ORDER BY id LIMIT ?
         syncSampleReview(submissionId, sampleId, action, reason, actor.actorId());
         // 接受不改动答案，审计里用冻结答案作为 after，便于追溯“按原样接受”。
         String auditAfter = "ACCEPT".equals(action) ? before : after;
-        audit(projectId, submissionId, actor.actorId(), "REVIEW_ITEM", sampleId, before, auditAfter, reason);
+        audit(projectId, submissionId, actor.actorId(), "REVIEW_ITEM", sampleId, before, auditAfter, reason, beforeAction, action);
+    }
+
+    /** 取消的必须是当前采用的这一份提交，不能借其他答案撤销确认。 */
+    private void cancelAcceptance(ActorContext actor, UUID submission, UUID project, UUID sample, String reason) {
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class, project + ":" + sample);
+        var accepted = db.queryForList("SELECT * FROM sample_review WHERE project_id=? AND sample_id=? AND status='ACCEPTED' FOR UPDATE", project, sample);
+        if (accepted.isEmpty() || !submission.equals(accepted.get(0).get("submission_id")))
+            throw error(409, "ACCEPTED_RESULT_CHANGED", "当前确认结果已变化，请刷新后操作");
+        var previous = accepted.get(0);
+        db.update("UPDATE sample_review SET status='PENDING',source_kind=NULL,submission_id=NULL,execution_id=NULL,result_id=NULL,reviewed_by=?,reason=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND sample_id=? AND status='ACCEPTED'", actor.actorId(), reason, project, sample);
+        long revision = ((Number) previous.get("revision")).longValue();
+        db.update("INSERT INTO review_event(id,project_id,sample_id,spec_version_id,actor_id,action,source_kind,submission_id,reason,before_revision,after_revision) VALUES (?,?,?,?,?,'SUBMISSION_CANCEL_ACCEPT','HUMAN',?,?,?,?)", UUID.randomUUID(), project, sample, previous.get("spec_version_id"), actor.actorId(), submission, reason, revision, revision + 1);
     }
 
     /** 修改结果按提交绑定的冻结规范校验，支持已注册的图片与能耗格式。 */
@@ -199,12 +229,12 @@ ON CONFLICT (submission_id, sample_id) DO UPDATE SET
     }
 
     private void audit(Object projectId, UUID submissionId, UUID actorId, String action,
-            UUID sampleId, String before, String after, String reason) {
+            UUID sampleId, String before, String after, String reason, String beforeAction, String afterAction) {
         db.update(
                 """
-INSERT INTO review_audit(id, project_id, submission_id, actor_id, action, sample_id, before_result, after_result, reason)
-VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
-""", UUID.randomUUID(), projectId, submissionId, actorId, action, sampleId, before, after, reason);
+INSERT INTO review_audit(id, project_id, submission_id, actor_id, action, sample_id, before_result, after_result, reason, before_action, after_action, actor_name)
+VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, (SELECT display_name FROM actor WHERE id=?))
+""", UUID.randomUUID(), projectId, submissionId, actorId, action, sampleId, before, after, reason, beforeAction, afterAction, actorId);
     }
 
     /** 将提交审核同步为最终成果使用的逐样本审核状态。 */
@@ -249,6 +279,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?)
                 && Set.of("ACCEPT", "MODIFY").contains(action);
         if (accepted && currentAccepted && !continuingSameAcceptedSubmission)
             throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+        if (!accepted && currentAccepted && !sameAcceptedSubmission)
+            throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已采用其他结果，请到已确认结果处取消确认后再操作");
         boolean acceptedByAnotherSubmission = currentAccepted && !submissionId.equals(currentSubmission);
         long afterRevision = acceptedByAnotherSubmission ? beforeRevision : beforeRevision + 1;
 
@@ -287,7 +319,7 @@ ON CONFLICT (project_id,sample_id,spec_version_id) DO UPDATE SET
                 rs -> rs.next() ? rs.getLong(1) : 0L, submissionId);
         Map<String, Object> counts = one(
                         """
-                        SELECT count(*) AS reviewed,
+                        SELECT count(*) FILTER (WHERE action<>'PENDING') AS reviewed,
                           count(*) FILTER (WHERE action IN ('ACCEPT','MODIFY')) AS accepted,
                           count(*) FILTER (WHERE action = 'REJECT') AS rejected,
                           count(*) FILTER (WHERE action = 'CORRECTION') AS correction
@@ -313,7 +345,7 @@ ON CONFLICT (project_id,sample_id,spec_version_id) DO UPDATE SET
                         """
 SELECT si.sample_id AS "sampleId", ri.action, ri.result_format AS "resultFormat",
   ri.result::text AS result, ri.reason, ri.reviewed_by AS "reviewedBy",
-  ri.reviewed_at::text AS "reviewedAt",
+  ri.reviewed_at::text AS "reviewedAt", reviewer.display_name AS "reviewedByName",
   EXISTS(SELECT 1 FROM sample_review sr WHERE sr.project_id=sub.project_id
     AND sr.sample_id=si.sample_id AND sr.status='ACCEPTED') AS "sampleAccepted",
   EXISTS(SELECT 1 FROM sample_review sr WHERE sr.project_id=sub.project_id
@@ -322,6 +354,7 @@ SELECT si.sample_id AS "sampleId", ri.action, ri.result_format AS "resultFormat"
 FROM submission_item si
 JOIN submission sub ON sub.id=si.submission_id
 LEFT JOIN review_item ri ON ri.submission_id=si.submission_id AND ri.sample_id=si.sample_id
+LEFT JOIN actor reviewer ON reviewer.id=ri.reviewed_by
 WHERE si.submission_id=? ORDER BY si.sample_id
 """, submissionId);
         Set<UUID> superseded = supersededSamples(submissionId);
@@ -364,8 +397,8 @@ WHERE si.submission_id=? ORDER BY si.sample_id
                 )
                 SELECT DISTINCT d.sample_id AS "sampleId"
                 FROM descendants d
-                JOIN review_event e ON e.submission_id=d.submission_id AND e.sample_id=d.sample_id
-                WHERE e.action IN ('SUBMISSION_ACCEPT','SUBMISSION_MODIFY')
+                JOIN sample_review e ON e.submission_id=d.submission_id AND e.sample_id=d.sample_id
+                WHERE e.status='ACCEPTED'
                 """, submissionId, submissionId);
         Set<UUID> sampleIds = new HashSet<>();
         for (var row : rows) sampleIds.add((UUID) row.get("sampleId"));
