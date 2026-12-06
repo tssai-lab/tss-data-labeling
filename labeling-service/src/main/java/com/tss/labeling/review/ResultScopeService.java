@@ -65,6 +65,8 @@ public class ResultScopeService {
                     || item.baseReviewRevision() < 0
                     || !seen.add(item.sampleId()))
                 throw error(422, "INVALID_REQUEST", "样本、版本不能为空或重复");
+            s.db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                    project + ":" + item.sampleId());
             s.one("SELECT id FROM sample WHERE id=? AND project_id=?", item.sampleId(), project);
             Long current =
                     s.db.query(
@@ -94,11 +96,10 @@ public class ResultScopeService {
         if (!Boolean.FALSE.equals(reopen)) return;
         var accepted =
                 s.db.query(
-                        "SELECT sample_id FROM sample_review WHERE project_id=? AND"
-                            + " spec_version_id=? AND status='ACCEPTED'",
+                        "SELECT sample_id FROM sample_review WHERE project_id=?"
+                            + " AND status='ACCEPTED'",
                         (r, n) -> r.getObject(1, UUID.class),
-                        project,
-                        spec);
+                        project);
         if (accepted.stream().anyMatch(samples::contains))
             throw error(409, "ACCEPTED_REQUIRES_REOPEN", "范围含已确认样本，请明确允许重新处理");
     }

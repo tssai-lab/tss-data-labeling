@@ -1,11 +1,14 @@
 import io
 import json
 from pathlib import Path
+from email.message import Message
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import prelabel
 from worker import Worker, binding_for
+import online_model
 
 
 IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
@@ -16,6 +19,153 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_native_time_series_uses_original_time_axis_and_reports_invalid_bounds(self):
+        execution_id = uuid4()
+        good, bad = uuid4(), uuid4()
+        root = f"/executions/{execution_id}"
+        lease = {"generation": 2}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        times = [1700000000000, 1700003600000, 1700010800000]
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(good)}, {"sampleId": str(bad)}]}
+            if endpoint.endswith("/data"):
+                self.assertEqual(query, lease)
+                return {"inputFormat": "time-series-window-input-v2",
+                        "series": {"time": times, "value": [4.2, None, 9.3]}}
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        worker.request = Mock(side_effect=AssertionError("Unexpected file request"))
+        with patch.object(online_model, "predict", side_effect=[
+            {"windows": [{"startIndex": 1, "endIndex": 2, "labelId": "spike"}]},
+            {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
+        ]) as predict, patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
+            worker.execute({"executionId": str(execution_id), **lease, "templateId": "time-series-window",
+                            "templateVersion": "2.0.0", "onlineModel": {"protocol": "openai-chat"},
+                            "labels": [{"id": "spike", "name": "尖峰"}],
+                            "specInstructions": "区间内能耗突然升高时标记尖峰", "instructions": "重点看末尾"})
+        prompt = json.loads(predict.call_args_list[0].args[1]["messages"][0]["content"])
+        self.assertIn("from 0 through 2, inclusive", prompt["task"])
+        self.assertIn("startIndex=0 and endIndex=2", prompt["task"])
+        self.assertEqual(prompt["series"], {"time": times, "value": [4.2, None, 9.3]})
+        self.assertEqual(prompt["guidelines"], "区间内能耗突然升高时标记尖峰")
+        self.assertEqual(prompt["batchNotes"], "重点看末尾")
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{good}", dict(lease, status="SUCCEEDED",
+                                    result={"schemaVersion": "2.0.0", "windows": [
+                                        {"id": "prediction-0", "startTime": times[1], "endTime": times[2], "labelId": "spike"}]},
+                                    confidence=None))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{bad}", dict(lease, status="FAILED",
+                                    errorCode="MODEL_OUTPUT_WINDOW_INDEX_RANGE",
+                                    errorMessage="Model inference or candidate validation failed"))
+        detail = json.loads(diagnostics.getvalue().split(": ", 1)[1])
+        self.assertEqual(detail["samplePath"], f"{root}/samples/{bad}")
+        self.assertEqual(detail["startIndex"], {"type": "int", "value": 1})
+        self.assertEqual(detail["endIndex"], {"type": "int", "value": 3})
+        self.assertEqual(detail["lastIndex"], 2)
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
+    def test_native_time_series_distinguishes_order_from_type_and_omits_model_text(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        worker.call = Mock(return_value={"inputFormat": "time-series-window-input-v2",
+                                        "series": {"time": [0, 1000], "value": [1, 1]}})
+        execution = {"labels": [{"id": "spike", "name": "尖峰"}], "onlineModel": {"protocol": "openai-chat"}}
+        for start, end, code in [(1, 0, "MODEL_OUTPUT_WINDOW_INDEX_ORDER"),
+                                 ("untrusted model text", 1, "MODEL_OUTPUT_WINDOW_INDEX_TYPE")]:
+            with self.subTest(code=code), patch("sys.stderr", new_callable=io.StringIO) as diagnostics, \
+                    patch.object(online_model, "predict", return_value={
+                        "windows": [{"startIndex": start, "endIndex": end, "labelId": "spike"}]}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.annotate_time_series("/sample", {"generation": 1}, execution)
+                self.assertNotIn("untrusted model text", diagnostics.getvalue())
+
+    def test_native_time_series_empty_result_follows_frozen_completion_rule(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        worker.call = Mock(return_value={"inputFormat": "time-series-window-input-v2",
+                                        "series": {"time": [0, 1000], "value": [1, 1]}})
+        execution = {"labels": [{"id": "spike", "name": "尖峰"}], "onlineModel": {"protocol": "openai-chat"}}
+        with patch.object(online_model, "predict", return_value={"windows": []}):
+            with self.assertRaisesRegex(online_model.OnlineModelError, "^MODEL_OUTPUT_EMPTY_WINDOWS$"):
+                worker.annotate_time_series("/sample", {"generation": 1}, execution)
+            execution["editorConfig"] = {"completion": {"allowEmpty": True}}
+            self.assertEqual(worker.annotate_time_series("/sample", {"generation": 1}, execution),
+                             ({"schemaVersion": "2.0.0", "windows": []}, None))
+
+    def test_native_classification_writes_plugin_result_and_rejects_unknown_label(self):
+        execution_id = uuid4()
+        sample_ids = [uuid4(), uuid4()]
+        root = f"/executions/{execution_id}"
+        lease = {"generation": 2}
+        connection = {"protocol": "openai-chat"}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "image"})
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(sample)} for sample in sample_ids]}
+            if endpoint.endswith("/data"):
+                self.assertEqual(query, lease)
+                return {"inputFormat": "image", "url":
+                        "/internal/labeling/v1" + endpoint.removesuffix("/data") + "/file?generation=2"}
+            return None
+
+        def image_response(method, endpoint, query):
+            self.assertEqual(method, "GET")
+            self.assertEqual(query, lease)
+            self.assertTrue(endpoint.endswith("/file"))
+            response = io.BytesIO(b"fixture image")
+            response.headers = Message()
+            response.headers["Content-Type"] = "image/png"
+            return response
+
+        worker.call = Mock(side_effect=respond)
+        worker.request = Mock(side_effect=image_response)
+        with patch.object(online_model, "predict", side_effect=[
+            {"labelId": "defect", "confidence": 0.8}, {"labelId": "unknown"},
+        ]) as predict:
+            worker.execute({"executionId": str(execution_id), **lease,
+                            "templateId": "image-classification", "templateVersion": "1.0.0",
+                            "labels": [{"id": "defect", "name": "缺陷"}],
+                            "specInstructions": "有裂纹标为缺陷", "onlineModel": connection})
+        model_connection, completion = predict.call_args_list[0].args
+        self.assertEqual(model_connection, connection)
+        content = completion["messages"][0]["content"]
+        self.assertEqual(json.loads(content[0]["text"])["guidelines"], "有裂纹标为缺陷")
+        self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_ids[0]}",
+                                    dict(lease, status="SUCCEEDED", result={"labelId": "defect"}, confidence=0.8))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_ids[1]}",
+                                    dict(lease, status="FAILED", errorCode="MODEL_LABEL_UNMAPPED",
+                                         errorMessage="Model inference or candidate validation failed"))
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
+    def test_worker_loads_managed_key_once_and_keeps_claim_payload_unchanged(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture-worker", {"mode": "image"})
+        execution_id = uuid4()
+        path = f"/executions/{execution_id}"
+        execution = {"executionId": str(execution_id), "generation": 4,
+                     "onlineModel": {"managedCredential": True, "protocol": "openai-chat"}}
+        items = [{"sampleId": str(uuid4())} for _ in range(2)]
+        worker.infer = Mock(return_value=prelabel.Prediction([]))
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == path + "/items":
+                return {"items": items}
+            if endpoint == path + "/credential":
+                self.assertEqual(query, {"generation": 4})
+                return {"apiKey": "fixture-managed"}
+            self.assertNotIn("fixture-managed", json.dumps(body))
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        worker.execute(execution)
+        self.assertEqual(worker.infer.call_count, 2)
+        worker.call.assert_any_call("GET", path + "/credential", query={"generation": 4})
+        self.assertEqual(sum(call.args[1] == path + "/credential" for call in worker.call.call_args_list), 1)
+        self.assertNotIn("apiKey", execution["onlineModel"])
+        for call in worker.infer.call_args_list:
+            self.assertEqual(call.args[2]["onlineModel"]["apiKey"], "fixture-managed")
+
     def test_image_uses_display_labels_in_prompt_and_serializes_selected_alias(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {
             "mode": "image", "options": {"weights": "stub", "projector": "stub"},
@@ -37,11 +187,12 @@ class WorkerLabelsTest(unittest.TestCase):
         model = Mock()
         model.create_chat_completion.side_effect = respond
         with patch.object(prelabel, "prompted_model", return_value=model):
-            candidates = worker.infer("/sample", {"generation": 1}, {
+            prediction = worker.infer("/sample", {"generation": 1}, {
                 "editorConfig": {"labelConfig": IMAGE_CONFIG},
                 "specInstructions": "发现表面裂痕就标异常。",
             })
-        self.assertEqual(candidates[0]["value"]["choices"], ["label_31e67818e7804b2d5b7493f1196399a3"])
+        self.assertEqual(prediction.candidates[0]["value"]["choices"], ["label_31e67818e7804b2d5b7493f1196399a3"])
+        self.assertIsNone(prediction.confidence)
 
     def test_energy_daily_and_interval_controls_use_their_own_aliases(self):
         xml = Path(__file__).with_name("energy-prelabel.xml").read_text(encoding="utf-8")

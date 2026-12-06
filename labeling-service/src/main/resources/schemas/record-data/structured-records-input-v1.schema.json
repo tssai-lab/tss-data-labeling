@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:tss:structured-records-input@1.0.0",
+  "$id": "urn:tss:structured-record-input@1.0.0",
   "type": "object",
   "required": [
     "sampleId",
@@ -21,10 +21,10 @@
       "pattern": "^[a-f0-9]{64}$"
     },
     "inputFormat": {
-      "const": "structured-records-input-v1"
+      "const": "structured-record-input-v1"
     },
     "schemaId": {
-      "const": "structured-records-input@1.0.0"
+      "const": "structured-record-input@1.0.0"
     },
     "sourcePath": {
       "type": "string"

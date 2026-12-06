@@ -58,6 +58,7 @@ INSERT INTO import_batch(id, project_id, original_name, storage_key, size_bytes,
 VALUES (?, ?, ?, ?, ?, ?, ?)
 """, batch, project, body.filename(), batch + "/archive.zip", body.sizeBytes(), settings.chunkSizeBytes(), body.sha256().toLowerCase(Locale.ROOT));
         db.update("UPDATE import_batch SET template_id=?,template_version=? WHERE id=?",plugin.descriptor().id(),plugin.descriptor().version(),batch);
+        db.update("UPDATE import_batch SET preview_before_import=? WHERE id=?", body.previewBeforeImport(), batch);
         BatchView response = view(batch);
         remember(actor.actorId(), operation, key, hash, batch, response);
         return response;
@@ -177,6 +178,12 @@ updated_at = CURRENT_TIMESTAMP WHERE id = ?
             plugin=plugins.resolve(taskType,(String)binding.get("template_id"),(String)binding.get("template_version"));
             verifyArchive(batch, view(batch));
             parsed = plugin.parseArchive(batch, project);
+            if (Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(taskType)
+                    && Boolean.TRUE.equals(db.queryForObject("SELECT preview_before_import FROM import_batch WHERE id=?", Boolean.class, batch))) {
+                var files = new ArrayList<>(parsed.resources());
+                files.addAll(parsed.samples());
+                parsed = new ArchiveParser.ParsedArchive(List.of(), files, parsed.errors(), parsed.errorCount());
+            }
             plugin.validateImport(project, parsed);
         } catch (com.tss.labeling.plugins.TaskPlugin.ImportFailure exception) {
             db.update(

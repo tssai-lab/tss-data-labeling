@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.tss.labeling.common.*;
 import com.tss.labeling.identity.*;
 import com.tss.labeling.tasks.TaskInputService;
-import com.tss.labeling.ls.LsSourceAdapter;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
@@ -12,9 +11,9 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/labeling/v1")
 public class RecordValidationController {
-    private final TaskInputService inputs; private final WorkflowStore s; private final LsSourceAdapter source;
+    private final TaskInputService inputs; private final WorkflowStore s; private final com.tss.labeling.imports.RecordDataAdapter source;
     private final IdentityClient identity; private final ActorService actors;
-    public RecordValidationController(TaskInputService inputs,WorkflowStore s,LsSourceAdapter source,IdentityClient identity,ActorService actors) {
+    public RecordValidationController(TaskInputService inputs,WorkflowStore s,com.tss.labeling.imports.RecordDataAdapter source,IdentityClient identity,ActorService actors) {
         this.inputs=inputs;this.s=s;this.source=source;this.identity=identity;this.actors=actors;
     }
     @GetMapping("/projects/{project}/samples/{sample}/record-validation")
@@ -34,6 +33,6 @@ public class RecordValidationController {
     private ApiResponse<JsonNode> response(JsonNode input,String config,HttpServletRequest request) {
         if(!input.has("record")) throw WorkflowStore.error(422,"TEMPLATE_MISMATCH","该样本不是记录插件输入");
         var fields=s.json.createObjectNode();fields.set("record",input.path("record"));fields.set("config",s.read(config));
-        return ApiResponse.success(source.recordOperation("recordsIssues",fields),MeController.requestId(request));
+        return ApiResponse.success(source.operation("recordsIssues",fields),MeController.requestId(request));
     }
 }

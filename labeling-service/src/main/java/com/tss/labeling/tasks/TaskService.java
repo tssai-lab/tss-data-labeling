@@ -81,11 +81,11 @@ public class TaskService {
         if (size < 1 || size > maxPackageSize)
             throw error(400, "INVALID_REQUEST", "包大小或标注人数超出限制");
         String op = "POST:/projects/" + project + "/package-plans", hash = hash(write(input));
-        JsonNode previous = replay(actor.actorId(), op, key, hash);
-        if (previous != null) return previous;
         Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id = ? AND project_id = ?", input.specVersionId(), project);
         plugins.writable(plugins.frozen(spec));
         if (!Objects.equals(spec.get("task_type"), p.get("task_type"))) throw error(409,"SPEC_MISMATCH","规范任务类型不匹配");
+        JsonNode previous = replay(actor.actorId(), op, key, hash);
+        if (previous != null) return previous;
         List<Map<String,Object>> rows;
         String selectionJson = null;
         if (input.batchId() != null) {
@@ -167,6 +167,8 @@ VALUES (?,?,?,?,?,?,?,?,?::jsonb,?,?,?::jsonb,?::jsonb,?::jsonb,?::jsonb)
         UUID projectId = (UUID) plan.get("project_id");
         Map<String,Object> p = project(projectId, true);
         owner(actor,p); writable(p);
+        Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=? AND project_id=?", plan.get("spec_version_id"), projectId);
+        plugins.frozen(spec);
         String op = "POST:/package-plans/" + planId + "/publish", hash = hash(expectedHash);
         JsonNode previous = replay(actor.actorId(),op,key,hash);
         if (previous != null) return previous;
@@ -289,10 +291,12 @@ VALUES (?,?,?,?,?,?,?,'OPEN',?,?)
         List<Map<String,Object>> rows = db.queryForList(
                         """
 SELECT t.id AS "packageId", p.id AS "projectId", p.name AS "projectName", p.task_type AS "taskType",
+  s.instructions AS "instructions",
   t.sample_count AS "sampleCount", t.required_count AS "requiredCount", r.id AS "roundId", r.created_at AS "publishedAt",
   t.required_count - (SELECT count(*) FROM assignment a WHERE a.round_id=r.id
     AND a.status IN ('CLAIMED','IN_PROGRESS','SUBMITTED')) AS "remainingSlots"
 FROM task_package t JOIN publication_round r ON r.package_id=t.id AND r.status='OPEN'
+JOIN spec_version s ON s.id=r.spec_version_id
 JOIN package_plan plan ON plan.id=t.plan_id JOIN project p ON p.id=plan.project_id
 WHERE p.status='OPEN' AND p.visibility='PLATFORM' AND t.status='OPEN' AND plan.status='PUBLISHED'
   AND (? = '' OR p.task_type = ?)
@@ -360,7 +364,7 @@ SELECT a.id AS "assignmentId", a.package_id AS "packageId", a.round_id AS "round
   s.slot_no AS "slotNo", plan.spec_version_id AS "specVersionId", plan.project_id AS "projectId", p.name AS "projectName"
 FROM assignment a JOIN package_slot s ON s.id=a.slot_id JOIN task_package t ON t.id=a.package_id
 JOIN package_plan plan ON plan.id=t.plan_id JOIN project p ON p.id=plan.project_id
-WHERE a.actor_id=?
+WHERE a.actor_id=? AND p.deleted_at IS NULL
 """ + cursorClause + " ORDER BY a.claimed_at DESC, a.id DESC LIMIT ?",
                 arguments.toArray());
         return timePage(rows, limit, "assignmentId", "claimedAt");
@@ -382,6 +386,14 @@ LEFT JOIN annotation_draft d ON d.assignment_id=? AND d.sample_id=s.id
 WHERE i.package_id=? AND s.id>?
 ORDER BY s.id LIMIT ?
 """,a.get("round_id"),assignment,a.get("package_id"),cursor(cursor),limit+1);
+        Map<String,Object> spec = one(
+                        """
+SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, s.editor_config::text AS "editorConfig"
+FROM spec_version s WHERE s.id=?
+""",a.get("spec_version_id"));
+        spec.put("labels",read((String)spec.get("labels")));
+        spec.put("editorConfig",read((String)spec.get("editorConfig")));
+        var binding = plugins.frozen(spec).descriptor();
         for(var row:rows) {
             if(row.get("result")!=null)row.put("result",read((String)row.get("result")));
             boolean structured = "application/json".equals(row.get("mediaType"));
@@ -398,7 +410,25 @@ ORDER BY s.id LIMIT ?
                                     + row.get("sampleId")
                                     + "/data"
                             : null);
-            row.put("inputFormat", structured ? "energy-station-day-input-v1" : "image");
+            row.put("inputFormat", structured ? binding.inputFormat() : "image");
+            var history = db.queryForList("""
+SELECT si.submission_id AS "submissionId", si.result::text AS result,
+  sub.submitted_at::text AS "submittedAt", actor.display_name AS "annotatorName",
+  old_assignment.round_id AS "roundId", v.id AS "specVersionId",v.version_no AS "versionNo",
+  v.template_id AS "templateId",v.template_version AS "templateVersion",v.result_schema_id AS "resultSchemaId",
+  v.labels::text AS labels,v.editor_config::text AS "editorConfig",v.instructions
+FROM submission_item si JOIN submission sub ON sub.id=si.submission_id
+JOIN assignment old_assignment ON old_assignment.id=sub.assignment_id
+JOIN actor ON actor.id=sub.submitted_by JOIN spec_version v ON v.id=sub.spec_version_id
+WHERE sub.project_id=? AND si.sample_id=? AND old_assignment.round_id<>?
+  AND sub.submitted_at<=(SELECT claimed_at FROM assignment WHERE id=?)
+ORDER BY sub.submitted_at DESC,sub.id DESC
+""", a.get("project_id"), row.get("sampleId"), a.get("round_id"), assignment);
+            for (var entry : history) {
+                for (String field : List.of("result", "labels", "editorConfig"))
+                    entry.put(field, read((String)entry.get(field)));
+            }
+            row.put("historicalResults", history);
             Object candidate = row.remove("referenceCandidateId");
             if (candidate != null) {
                 row.put(
@@ -425,19 +455,17 @@ ORDER BY s.id LIMIT ?
             }
         }
         var response=(com.fasterxml.jackson.databind.node.ObjectNode)page(rows,limit,"sampleId");
-        Map<String,Object> spec = one(
-                        """
-SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, s.editor_config::text AS "editorConfig"
-FROM spec_version s WHERE s.id=?
-""",a.get("spec_version_id"));
-        spec.put("labels",read((String)spec.get("labels")));
-        spec.put("editorConfig",read((String)spec.get("editorConfig")));
-        var binding = plugins.resolve((String)spec.get("taskType"),(String)spec.get("templateId"),(String)spec.get("templateVersion")).descriptor();
         spec.put("editorKey",binding.editorKey()); spec.put("inputFormat",binding.inputFormat());
+        spec.put("resultFormat",binding.resultFormat());
         response.set("specification",json.valueToTree(spec));
         response.put("assignmentId", assignment.toString());
         response.put("packageId", a.get("package_id").toString());
         response.put("roundId", a.get("round_id").toString());
+        String roundInstructions = db.queryForObject(
+                "SELECT instructions FROM publication_round WHERE id=?",
+                String.class,
+                a.get("round_id"));
+        if (roundInstructions != null) response.put("roundInstructions", roundInstructions);
         response.put("status", a.get("status").toString());
         response.put("readOnly", !List.of("CLAIMED", "IN_PROGRESS").contains(a.get("status")));
         return response;
@@ -552,6 +580,7 @@ ORDER BY s.slot_no LIMIT 1
                         SELECT t.*, plan.project_id, plan.spec_version_id FROM task_package t
                         JOIN package_plan plan ON plan.id=t.plan_id WHERE t.id=? FOR UPDATE OF t
                         """, packageId);
+        plugins.frozen(one("SELECT * FROM spec_version WHERE id=? AND project_id=?", pkg.get("spec_version_id"), projectId));
         String op="POST:/packages/"+packageId+"/rounds", hash=hash(write(input));
         JsonNode previous = replay(actor.actorId(),op,key,hash);
         if(previous!=null)return previous;
@@ -815,9 +844,7 @@ WHERE r.package_plan_id=? OR t.plan_id=? ORDER BY "sequenceNo"
                         refs.get(id),id,project);
                 Map<String,Object> target = one("SELECT * FROM spec_version WHERE id=? AND project_id=?",spec,project);
                 String taskType=(String)target.get("task_type");
-                String expectedFormat="label-studio-v1".equals(target.get("schema_version"))
-                        ? "label-studio-v1"
-                        : plugins.frozen(target).descriptor().resultFormat();
+                String expectedFormat=plugins.frozen(target).descriptor().resultFormat();
                 if(reference==null || !taskType.equals(reference.get("task_type"))
                         || !expectedFormat.equals(reference.get("result_format")))
                     throw error(422,"INVALID_REFERENCE","参考结果不属于该样本、项目或兼容的任务类型");

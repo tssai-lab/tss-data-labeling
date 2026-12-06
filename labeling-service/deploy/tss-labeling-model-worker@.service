@@ -1,0 +1,20 @@
+[Unit]
+Description=TSS labeling model worker (%i)
+After=network-online.target tss-labeling.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tsslabeling
+Group=tsslabeling
+WorkingDirectory=/opt/tss-labeling-service/current/model-inference
+Environment=PATH=/opt/tss-labeling-service/current/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+EnvironmentFile=/etc/tss-labeling-service/model-workers/%i.env
+ExecStart=/usr/bin/env python /opt/tss-labeling-service/current/model-inference/worker.py /etc/tss-labeling-service/model-workers/%i.json
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

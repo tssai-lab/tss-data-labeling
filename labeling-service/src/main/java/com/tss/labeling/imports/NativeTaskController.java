@@ -23,6 +23,11 @@ public class NativeTaskController {
             @PathVariable UUID project,@RequestParam(defaultValue="50")int limit,@RequestParam(required=false)String cursor,HttpServletRequest req){
         return response(service.resources(actor(auth),project,limit,cursor),req);
     }
+    @DeleteMapping("/projects/{project}/input-resources/{resource}")
+    public ApiResponse<JsonNode> deleteInputResource(@RequestHeader(value="Authorization",required=false)String auth,
+            @PathVariable UUID project,@PathVariable UUID resource,HttpServletRequest req){
+        return response(service.deleteInputResource(actor(auth),project,resource),req);
+    }
     @GetMapping("/projects/{project}/input-resources/{resource}/file")
     public ResponseEntity<Resource> inputResource(@RequestHeader(value="Authorization",required=false)String auth,
             @PathVariable UUID project,@PathVariable UUID resource){

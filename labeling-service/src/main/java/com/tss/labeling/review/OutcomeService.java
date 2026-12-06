@@ -87,8 +87,17 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
 
     @Transactional
     public JsonNode createFinalSnapshot(ActorContext actor, UUID project, FinalInput input, String key) {
+        return freezeSnapshot(actor, project, input, key, false);
+    }
+
+    @Transactional
+    public JsonNode freezeForExport(ActorContext actor, UUID project, FinalInput input, String key) {
+        return freezeSnapshot(actor, project, input, key, true);
+    }
+
+    private JsonNode freezeSnapshot(ActorContext actor, UUID project, FinalInput input, String key, boolean reuse) {
         lockOwner(actor,project);
-        String op = "POST:/projects/" + project + "/final-snapshots", hash = hash(write(input));
+        String op = "POST:/projects/" + project + (reuse ? "/deliveries/snapshot" : "/final-snapshots"), hash = hash(write(input));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
         mutable(project);
@@ -141,7 +150,11 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
                             null);
         }
         Map<UUID,UUID> bindings = new TreeMap<>();
-        if (input.selections() != null) {
+        if (input.selections() == null && input.sampleIds() == null && input.specVersionId() == null && input.selectionId() == null) {
+            // 在项目锁内获取全局唯一确认指针，避免前端分页或过期状态影响成果范围。
+            for (var accepted : db.queryForList("SELECT sample_id,spec_version_id FROM sample_review WHERE project_id=? AND status='ACCEPTED' ORDER BY sample_id FOR UPDATE", project))
+                bindings.put((UUID) accepted.get("sample_id"), (UUID) accepted.get("spec_version_id"));
+        } else if (input.selections() != null) {
             if (input.sampleIds() != null || input.specVersionId() != null || input.selectionId() != null)
                 throw error(400,"INVALID_REQUEST","多规范成果不能同时提供单规范字段");
             for (FinalSelection selection : input.selections()) {
@@ -173,15 +186,6 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
                 snapshotId, project, headerSpec, input.name(), hash(write(bindings)), actor.actorId());
         for (UUID sampleId : ids) {
             UUID itemSpec = bindings.get(sampleId);
-            boolean active = Boolean.TRUE.equals(db.queryForObject(
-                                    """
-                                    SELECT EXISTS (
-                                      SELECT 1 FROM sample_work_claim c
-                                      JOIN publication_round r ON r.id=c.round_id
-                                      WHERE c.project_id=? AND c.sample_id=? AND r.status='OPEN'
-                                    )
-                                    """, Boolean.class, project, sampleId));
-            if (active) throw error(409,"SAMPLE_BUSY","所选样本仍在处理，不能固化最终成果");
             Map<String,Object> sample = one(
                             "SELECT source_path, content_sha256 FROM sample WHERE id=? AND"
                                 + " project_id=?", sampleId, project);
@@ -201,7 +205,7 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
             JsonNode result = read((String) candidate.get("content"));
             var provenance = new LinkedHashMap<String,Object>();
             provenance.put("reviewer",rev.get("reviewed_by"));
-            provenance.put("updated_at",String.valueOf(rev.get("updated_at")));
+            provenance.put("updated_at",com.tss.labeling.plugins.ExportContract.timestamp(rev.get("updated_at")));
             provenance.put("annotator",candidate.get("source_actor"));
             provenance.put("annotatorProviderId",candidate.get("annotator_provider_id"));
             provenance.put("annotatorProviderVersion",candidate.get("annotator_provider_version"));
@@ -236,8 +240,14 @@ WHERE previous.project_id=? AND previous.id<>? AND previous.scope_hash=?
 LIMIT 1
 """, rs -> rs.next() ? rs.getObject(1, UUID.class) : null,
                 project, snapshotId, hash(write(bindings)), ids.size(), snapshotId);
-        if (duplicate != null)
-            throw error(409, "DUPLICATE_FINAL_SNAPSHOT", "相同标注内容的成果版本已存在，请修改已有版本名称");
+        if (duplicate != null) {
+            if (!reuse)
+                throw error(409, "DUPLICATE_FINAL_SNAPSHOT", "相同标注内容的成果版本已存在，请修改已有版本名称");
+            // 内容相同则复用历史成果，不改名、不覆盖已冻结内容。
+            db.update("DELETE FROM final_snapshot_item WHERE snapshot_id=?", snapshotId);
+            db.update("DELETE FROM final_snapshot WHERE id=?", snapshotId);
+            snapshotId = duplicate;
+        }
         JsonNode response = finalSnapshotView(snapshotId);
         remember(actor.actorId(), op, key, hash, snapshotId, response);
         return response;
@@ -351,6 +361,8 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
     // ---------- 内部辅助 ----------
 
     private void reviewOne(ActorContext actor, UUID project, SampleReviewInput item) {
+        db.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", Object.class,
+                project + ":" + item.sampleId());
         one("SELECT id FROM sample WHERE id=? AND project_id=?", item.sampleId(), project);
         one("SELECT id FROM spec_version WHERE id=? AND project_id=?", item.specVersionId(), project);
         String action = item.action();
@@ -359,6 +371,19 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
                         "SELECT revision FROM sample_review WHERE project_id=? AND sample_id=? AND"
                                 + " spec_version_id=? FOR UPDATE",
                 rs -> rs.next() ? rs.getLong(1) : 0L, project, item.sampleId(), item.specVersionId());
+        if ("ACCEPT".equals(action) && Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM sample_review WHERE project_id=? AND sample_id=?"
+                        + " AND status='ACCEPTED')",
+                Boolean.class, project, item.sampleId())))
+            throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+        if ("NEEDS_REVISION".equals(action))
+            db.update(
+                    "UPDATE sample_review SET status='NEEDS_REVISION', source_kind=NULL,"
+                            + " submission_id=NULL, execution_id=NULL, result_id=NULL,"
+                            + " revision=revision+1, updated_at=CURRENT_TIMESTAMP"
+                            + " WHERE project_id=? AND sample_id=? AND status='ACCEPTED'"
+                            + " AND spec_version_id<>?",
+                    project, item.sampleId(), item.specVersionId());
         String sourceKind = null;
         UUID submissionId = null, executionId = null;
         if ("ACCEPT".equals(action)) {

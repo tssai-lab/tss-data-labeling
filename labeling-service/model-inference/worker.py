@@ -1,7 +1,9 @@
 """Consume labeling executions using a fixed model configuration."""
 
 import argparse
+import base64
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -16,6 +18,13 @@ from uuid import UUID
 from xml.etree import ElementTree
 
 import prelabel
+import online_model
+from online_model import OnlineModelError
+
+
+IMAGE_CLASSIFICATION = ("image-classification", "1.0.0")
+TIME_SERIES_WINDOW = ("time-series-window", "2.0.0")
+MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -94,13 +103,157 @@ class Worker:
         with self.request(method, path, body, query, key) as response:
             return None if response.status == 204 else json.load(response)
 
+    def classify_image(self, path, lease, execution):
+        connection = execution.get("onlineModel") or self.model.get("options", {}).get("onlineModel")
+        if not connection:
+            raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
+        labels = execution["labels"]
+        label_ids = [label["id"] for label in labels]
+        input_data = self.call("GET", path + "/data", query=lease)
+        expected_url = f"/internal/labeling/v1{path}/file?{urlencode(lease)}"
+        if input_data.get("inputFormat") != "image" or input_data.get("url") != expected_url:
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        with self.request("GET", path + "/file", query=lease) as response:
+            media_type = response.headers.get_content_type()
+            if media_type not in {"image/jpeg", "image/png"}:
+                raise OnlineModelError("MODEL_INPUT_INVALID")
+            binary = response.read(MAX_MODEL_IMAGE_BYTES + 1)
+        if not binary or len(binary) > MAX_MODEL_IMAGE_BYTES:
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        image = base64.b64encode(binary).decode("ascii")
+        prompt = {
+            "task": (
+                'Classify the image using the project guidelines. Return only JSON in the form '
+                '{"labelId":"<id from labels>","confidence":null}. Use the exact key "labelId" '
+                'and the selected label ID as its value. Leave confidence null if unavailable.'
+            ),
+            "guidelines": execution.get("specInstructions") or "",
+            "batchNotes": execution.get("instructions") or "",
+            "labels": [{"id": label["id"], "name": label["name"]} for label in labels],
+        }
+        completion = {
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": json.dumps(prompt, ensure_ascii=False)},
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{image}"}},
+            ]}],
+            "response_format": {"type": "json_object", "schema": {
+                "type": "object",
+                "required": ["labelId"],
+                "properties": {
+                    "labelId": {"type": "string", "enum": label_ids},
+                    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                },
+            }},
+        }
+        answer = online_model.predict(connection, completion)
+        if answer["labelId"] not in label_ids:
+            raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+        return {"labelId": answer["labelId"]}, answer.get("confidence")
+
+    def annotate_time_series(self, path, lease, execution):
+        connection = execution.get("onlineModel") or self.model.get("options", {}).get("onlineModel")
+        if not connection:
+            raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
+        sample = self.call("GET", path + "/data", query=lease)
+        if sample.get("inputFormat") != "time-series-window-input-v2":
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        series = sample["series"]
+        times, values = series["time"], series["value"]
+        if (not isinstance(times, list) or not isinstance(values, list)
+                or not 2 <= len(times) <= 50000 or len(times) != len(values)
+                or any(type(point) is not int for point in times)
+                or any(first >= second for first, second in zip(times, times[1:]))
+                or any(value is not None and (type(value) not in (int, float) or not math.isfinite(value))
+                       for value in values)):
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+
+        labels = [{"id": label["id"], "name": label["name"]} for label in execution["labels"]]
+        label_ids = {label["id"] for label in labels}
+        allow_empty = (execution.get("editorConfig") or {}).get("completion", {}).get("allowEmpty") is True
+        last_index = len(times) - 1
+        prompt = {
+            "task": (
+                'Annotate the series using the project guidelines. Return only a JSON object with a '
+                '"windows" array and optionally "confidence". Each window has exactly "startIndex", '
+                '"endIndex", and "labelId". Use zero-based indices into series.time and series.value. '
+                f'Both endpoints must be integer sample indices from 0 through {last_index}, inclusive. '
+                'The start index must be strictly less than the end index. '
+                f'If a window spans the full sample, use startIndex=0 and endIndex={last_index}. '
+                'A null reading is missing data. '
+                'Use only label IDs from labels. Leave confidence null if unavailable.'
+            ),
+            "guidelines": execution.get("specInstructions") or "",
+            "batchNotes": execution.get("instructions") or "",
+            "labels": labels,
+            "allowEmpty": allow_empty,
+            "completionRule": "Return an empty array if no window applies." if allow_empty
+                else "At least one valid window is required to complete the task.",
+            "timeUnit": "unix-milliseconds",
+            "series": {"time": times, "value": values},
+            "context": {key: sample[key] for key in ("dateLocal", "dailyKwh", "timeZone") if key in sample},
+        }
+        completion = {
+            "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False, allow_nan=False)}],
+            "response_format": {"type": "json_object", "schema": {
+                "type": "object",
+                "required": ["windows"],
+                "properties": {
+                    "windows": {"type": "array", "minItems": 0 if allow_empty else 1, "maxItems": 10000,
+                                "items": {"type": "object", "additionalProperties": False,
+                                          "required": ["startIndex", "endIndex", "labelId"],
+                                          "properties": {
+                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
+                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
+                                              "labelId": {"type": "string", "enum": sorted(label_ids)},
+                                          }}},
+                    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                },
+            }},
+        }
+        answer = online_model.predict(connection, completion)
+        proposed = answer["windows"]
+        if not isinstance(proposed, list) or len(proposed) > 10000:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
+        if not proposed and not allow_empty:
+            raise OnlineModelError("MODEL_OUTPUT_EMPTY_WINDOWS")
+        windows = []
+        for index, window in enumerate(proposed):
+            if not isinstance(window, dict) or window.keys() != {"startIndex", "endIndex", "labelId"}:
+                raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
+            start, end, label = window["startIndex"], window["endIndex"], window["labelId"]
+            boundary_error = None
+            if type(start) is not int or type(end) is not int:
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_TYPE"
+            elif not (0 <= start <= last_index and 0 <= end <= last_index):
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_RANGE"
+            elif start >= end:
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_ORDER"
+            if boundary_error:
+                endpoints = {
+                    name: {"type": type(value).__name__,
+                           "value": value if type(value) is int and value.bit_length() <= 53 else None}
+                    for name, value in (("startIndex", start), ("endIndex", end))
+                }
+                diagnostic = {"samplePath": path, "generation": lease["generation"],
+                              "window": index, "lastIndex": last_index,
+                              "code": boundary_error, **endpoints}
+                print(f"Invalid time window: {json.dumps(diagnostic)}", file=sys.stderr, flush=True)
+                raise OnlineModelError(boundary_error)
+            if not isinstance(label, str) or label not in label_ids:
+                raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+            windows.append({"id": f"prediction-{index}", "startTime": times[start],
+                            "endTime": times[end], "labelId": label})
+        return {"schemaVersion": TIME_SERIES_WINDOW[1], "windows": windows}, answer.get("confidence")
+
     def infer(self, path, lease, execution):
         input_data = self.call("GET", path + "/data", query=lease)
         mode = self.model["mode"]
         config = execution["editorConfig"]
         binding, source, target = binding_for(config, mode)
         task_data = input_data["task"]["data"]
-        request = dict(self.model["options"], binding=binding)
+        request = dict(self.model.get("options", {}), binding=binding)
+        if execution.get("onlineModel") is not None:
+            request["onlineModel"] = execution["onlineModel"]
         spec_instructions = (execution.get("specInstructions") or "").strip()
         batch_notes = (execution.get("instructions") or "").strip()
         request["guidelines"] = spec_instructions or batch_notes or request.get("guidelines", "")
@@ -126,7 +279,7 @@ class Worker:
                 for key in ("station", "date", "context"):
                     if key in task_data:
                         context[key] = task_data[key]
-            return prelabel.prompted(request)
+            return prelabel.prompted_prediction(request)
 
         resource, = [item for item in input_data["resources"] if item["field"] == source]
         suffix = {"image/jpeg": ".jpg", "image/png": ".png"}.get(resource["mediaType"])
@@ -141,7 +294,7 @@ class Worker:
             request["image"] = str(image)
             if mode == "image":
                 request.pop("mode", None)
-                return prelabel.prompted(request)
+                return prelabel.prompted_prediction(request)
 
             from PIL import Image
 
@@ -156,7 +309,7 @@ class Worker:
                 width, height = opened.size
             for candidate in candidates:
                 candidate.update(original_width=width, original_height=height)
-            return candidates
+            return prelabel.Prediction(candidates)
 
     def execute(self, execution):
         execution_id = UUID(execution["executionId"])
@@ -177,6 +330,8 @@ class Worker:
         thread.start()
         try:
             cursor = None
+            connection = execution.get("onlineModel")
+            needs_credential = connection is not None and connection.get("managedCredential")
             while not lost.is_set():
                 query = dict(lease, limit=20)
                 if cursor:
@@ -190,15 +345,38 @@ class Worker:
                     sample_id = UUID(item["sampleId"])
                     output_path = f"{path}/outputs/{sample_id}"
                     try:
-                        candidates = self.infer(f"{path}/samples/{sample_id}", lease, execution)
-                        for index, candidate in enumerate(candidates):
-                            candidate["id"] = f"prediction-{index}"
+                        if needs_credential:
+                            try:
+                                credential = self.call("GET", path + "/credential", query=lease)
+                            except HTTPError as error:
+                                if error.code in (404, 503):
+                                    raise OnlineModelError("MODEL_CREDENTIAL_UNAVAILABLE") from None
+                                raise
+                            execution = dict(execution, onlineModel=dict(connection, apiKey=credential["apiKey"]))
+                            needs_credential = False
+                        sample_path = f"{path}/samples/{sample_id}"
+                        binding = (execution.get("templateId"), execution.get("templateVersion"))
+                        if binding == IMAGE_CLASSIFICATION:
+                            result, confidence = self.classify_image(sample_path, lease, execution)
+                        elif binding == TIME_SERIES_WINDOW:
+                            result, confidence = self.annotate_time_series(sample_path, lease, execution)
+                        else:
+                            prediction = self.infer(sample_path, lease, execution)
+                            candidates = prediction.candidates
+                            for index, candidate in enumerate(candidates):
+                                candidate["id"] = f"prediction-{index}"
+                            result = {"result": candidates}
+                            if not candidates:
+                                result["emptyReason"] = "模型未生成有依据的标注候选"
+                            confidence = prediction.confidence
                         if lost.is_set():
                             return
-                        result = {"result": candidates}
-                        if not candidates:
-                            result["emptyReason"] = "模型未生成有依据的标注候选"
-                        self.call("PUT", output_path, dict(lease, status="SUCCEEDED", result=result))
+                        self.call("PUT", output_path, dict(lease, status="SUCCEEDED", result=result,
+                                                          confidence=confidence))
+                    except OnlineModelError as error:
+                        if lost.is_set():
+                            return
+                        self.fail_item(output_path, lease, error.code, error.provider_error)
                     except HTTPError as error:
                         if error.code != 422:
                             raise
@@ -218,12 +396,17 @@ class Worker:
             stop.set()
             thread.join(timeout=1)
 
-    def fail_item(self, path, lease, code):
-        self.call("PUT", path, dict(lease, status="FAILED", errorCode=code,
-                                    errorMessage="Model inference or candidate validation failed"))
+    def fail_item(self, path, lease, code, provider_error=None):
+        failure = dict(lease, status="FAILED", errorCode=code,
+                       errorMessage="Model inference or candidate validation failed")
+        if provider_error:
+            failure["providerError"] = provider_error
+        self.call("PUT", path, failure)
 
     def run_once(self):
-        execution = self.call("POST", "/executions/claim")
+        online = self.model["mode"] in {"image", "timeseries"} and os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").strip()
+        query = {"onlineModels": "true", "managedCredentials": "true"} if online else None
+        execution = self.call("POST", "/executions/claim", query=query)
         if execution is None:
             return False
         self.execute(execution)

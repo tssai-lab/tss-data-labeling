@@ -39,6 +39,13 @@ public class TaskInputController {
         return out(inputs.templates(actor(auth)), req);
     }
 
+    @GetMapping("/task-categories")
+    public ApiResponse<JsonNode> categories(
+            @RequestHeader(value = "Authorization", required = false) String auth,
+            HttpServletRequest req) {
+        return out(inputs.categories(actor(auth)), req);
+    }
+
     @GetMapping("/annotator-providers")
     public ApiResponse<JsonNode> annotatorProviders(
             @RequestHeader(value = "Authorization", required = false) String auth,

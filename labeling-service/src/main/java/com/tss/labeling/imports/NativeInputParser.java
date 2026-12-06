@@ -9,7 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 
-/** Versioned input profiles. CSV is one resource per task; JSON contains native LS tasks. */
+/** 平台原生输入格式解析器；旧输入名称仅作迁移兼容，并始终归一化存储。 */
 @Component
 public class NativeInputParser {
     private final ObjectMapper json;
@@ -48,14 +48,27 @@ public class NativeInputParser {
         int best=0;for(int j=1;j<counts.length;j++)if(counts[j]>counts[best])best=j;return candidates[best];
     }
 
-    List<JsonNode> tasks(Path file) throws IOException {
+    List<JsonNode> tasks(Path file) throws IOException { return tasks(file, "platform-task-input-v1"); }
+
+    List<JsonNode> tasks(Path file, String inputFormat) throws IOException {
         JsonNode root=json.readTree(file.toFile());
         List<JsonNode> tasks=new ArrayList<>();
         if(root!=null && root.isArray()) root.forEach(tasks::add); else if(root!=null) tasks.add(root);
-        if(tasks.stream().noneMatch(task->task.isObject() && task.has("data")))return List.of();
+        boolean window = "time-series-window-input-v2".equals(inputFormat);
+        boolean platformTask = Set.of("platform-task-input-v1", "label-studio-task-v1").contains(inputFormat);
+        if (!window && !platformTask) throw new IOException("不支持的平台任务输入格式");
+        if(tasks.stream().noneMatch(task->task.isObject() && (window ? task.has("series") : task.has("data"))))return List.of();
         if(tasks.isEmpty() || tasks.size()>100000) throw new IOException("JSON 任务数不在有效范围");
-        for(JsonNode task:tasks) if(!task.isObject() || !task.path("data").isObject())
-            throw new IOException("JSON 必须是包含 data 对象的 LS 任务或任务数组");
+        for(JsonNode task:tasks) {
+            if (!task.isObject()) throw new IOException("JSON 任务必须是对象");
+            if (window) {
+                JsonNode series = task.path("series");
+                if (!series.isObject() || !series.path("time").isArray() || !series.path("value").isArray())
+                    throw new IOException("时序窗口任务需要 series.time 和 series.value 数组");
+            } else if (!task.path("data").isObject()) {
+                throw new IOException("平台任务 JSON 需要 data 对象");
+            }
+        }
         return tasks;
     }
 
@@ -67,12 +80,32 @@ public class NativeInputParser {
         // Imported annotations/predictions are not execution or review records.
         json.writeValue(path.toFile(),stored);
     }
+    void writeTimeSeriesWindowTask(Path path, JsonNode task) throws IOException {
+        var stored = (com.fasterxml.jackson.databind.node.ObjectNode) task.deepCopy();
+        stored.remove(List.of("annotations", "predictions"));
+        json.writeValue(path.toFile(), stored);
+    }
     Map<String,Object> metadata(JsonNode task,long bytes) {
-        Map<String,Object> metadata=new LinkedHashMap<>();metadata.put("inputFormat","label-studio-task-v1");metadata.put("sizeBytes",bytes);
+        return metadata(task, bytes, "platform-task-input-v1");
+    }
+
+    Map<String,Object> metadata(JsonNode task,long bytes,String inputFormat) {
+        String storedFormat = "label-studio-task-v1".equals(inputFormat) ? "platform-task-input-v1" : inputFormat;
+        Map<String,Object> metadata=new LinkedHashMap<>();metadata.put("inputFormat",storedFormat);metadata.put("sizeBytes",bytes);
         List<String> fields=new ArrayList<>();task.path("data").fieldNames().forEachRemaining(fields::add);metadata.put("inputFields",fields);
         String name=task.path("meta").path("displayName").asText(task.path("id").asText(""));
         if(name.isBlank()) name = singleSourceFileName(task);
         if(!name.isBlank())metadata.put("displayName",name);
+        return metadata;
+    }
+
+    Map<String,Object> timeSeriesWindowMetadata(JsonNode task, long bytes) {
+        Map<String,Object> metadata = new LinkedHashMap<>();
+        metadata.put("inputFormat", "time-series-window-input-v2");
+        metadata.put("sizeBytes", bytes);
+        metadata.put("inputFields", List.of("series.time", "series.value"));
+        String name = task.path("meta").path("displayName").asText(task.path("id").asText(""));
+        if (!name.isBlank()) metadata.put("displayName", name);
         return metadata;
     }
 

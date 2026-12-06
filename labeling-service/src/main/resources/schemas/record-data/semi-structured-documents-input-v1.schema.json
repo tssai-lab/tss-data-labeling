@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:tss:semi-structured-documents-input@1.0.0",
+  "$id": "urn:tss:semi-structured-document-input@1.0.0",
   "type": "object",
   "required": [
     "sampleId",
@@ -21,10 +21,10 @@
       "pattern": "^[a-f0-9]{64}$"
     },
     "inputFormat": {
-      "const": "semi-structured-documents-input-v1"
+      "const": "semi-structured-document-input-v1"
     },
     "schemaId": {
-      "const": "semi-structured-documents-input@1.0.0"
+      "const": "semi-structured-document-input@1.0.0"
     },
     "sourcePath": {
       "type": "string"

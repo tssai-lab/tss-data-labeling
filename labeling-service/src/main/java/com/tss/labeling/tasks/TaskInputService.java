@@ -15,17 +15,28 @@ import java.util.*;
 public class TaskInputService {
     private final WorkflowStore s;
     private final com.tss.labeling.plugins.TaskPluginRegistry plugins;
+    private final com.tss.labeling.plugins.TaskCategoryRegistry categories;
     private final com.tss.labeling.annotators.AnnotatorProviderRegistry annotators;
+    private final com.tss.labeling.imports.NativeTaskService nativeTasks;
 
     public TaskInputService(WorkflowStore s, com.tss.labeling.plugins.TaskPluginRegistry plugins,
-            com.tss.labeling.annotators.AnnotatorProviderRegistry annotators) {
-        this.s = s; this.plugins = plugins; this.annotators = annotators;
+            com.tss.labeling.plugins.TaskCategoryRegistry categories,
+            com.tss.labeling.annotators.AnnotatorProviderRegistry annotators,
+            com.tss.labeling.imports.NativeTaskService nativeTasks) {
+        this.s = s; this.plugins = plugins; this.categories = categories; this.annotators = annotators;
+        this.nativeTasks = nativeTasks;
     }
 
     @Transactional
     public JsonNode templates(ActorContext actor) {
         s.enabled(actor);
         return s.json.valueToTree(plugins.templates());
+    }
+
+    @Transactional
+    public JsonNode categories(ActorContext actor) {
+        s.enabled(actor);
+        return s.json.valueToTree(categories.templates());
     }
 
     @Transactional
@@ -61,7 +72,10 @@ WHERE a.id=? AND a.actor_id=? AND p.deleted_at IS NULL
         if (!"SUBMITTED".equals(row.get("status")) && !"OPEN".equals(row.get("project_status")))
             throw error(409, "PROJECT_CLOSED", "项目当前不可标注");
         var spec=s.one("SELECT v.* FROM assignment a JOIN publication_round r ON r.id=a.round_id JOIN spec_version v ON v.id=r.spec_version_id WHERE a.id=?",assignment);
-        return plugins.frozen(spec).readInput((UUID)row.get("project_id"),sample,"/assignments/"+assignment+"/samples/"+sample);
+        var plugin=plugins.frozen(spec);
+        if("image".equals(plugin.categoryId()))
+            return nativeTasks.assignmentImageInput(actor,assignment,sample,plugin.descriptor().inputSchemaId());
+        return plugin.readInput((UUID)row.get("project_id"),sample,"/assignments/"+assignment+"/samples/"+sample);
     }
 
     public JsonNode data(UUID project, UUID sample) {

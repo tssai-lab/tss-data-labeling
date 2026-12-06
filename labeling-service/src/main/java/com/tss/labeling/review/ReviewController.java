@@ -87,7 +87,7 @@ public class ReviewController {
 
     public record ItemInput(
             @NotNull UUID sampleId,
-            @NotBlank @Pattern(regexp = "ACCEPT|MODIFY|REJECT|CORRECTION") String action,
+            @NotBlank @Pattern(regexp = "ACCEPT|MODIFY|REJECT|CORRECTION|CANCEL_ACCEPT") String action,
             @Size(max = 1000) String reason,
             JsonNode result) {
     }

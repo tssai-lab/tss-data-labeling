@@ -45,6 +45,10 @@ public class EnergyArchiveParser {
     }
 
     public ArchiveParser.ParsedArchive parse(UUID batch, UUID project) throws IOException {
+        return parse(batch, project, false);
+    }
+
+    public ArchiveParser.ParsedArchive parse(UUID batch, UUID project, boolean acceptDatasetNameVersion) throws IOException {
         ZipSafety.check(storage.archive(batch), settings);
         try (var zip =
                 ZipFile.builder()
@@ -79,6 +83,11 @@ public class EnergyArchiveParser {
             String version =
                     manifest.path("datasetVersion")
                             .asText(manifest.path("dataset_version").asText());
+            if (version.isBlank() && acceptDatasetNameVersion) {
+                String name = manifest.path("name").asText();
+                String declared = manifest.path("version").asText();
+                if (!name.isBlank() && !declared.isBlank()) version = name + "@" + declared;
+            }
             if (version.isBlank() || version.length() > 200)
                 invalid(0, "datasetVersion", "manifest 缺少数据集版本");
             if (manifest.has("datasetVersion")

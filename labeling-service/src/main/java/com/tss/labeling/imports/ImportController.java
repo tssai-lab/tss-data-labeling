@@ -50,7 +50,11 @@ public class ImportController {
 
     public record CreateImport(@NotBlank @Size(max = 255) String filename,
                                @NotNull @Min(1) Long sizeBytes,
-                               @NotBlank @Pattern(regexp = "[a-fA-F0-9]{64}") String sha256) { }
+                               @NotBlank @Pattern(regexp = "[a-fA-F0-9]{64}") String sha256, boolean previewBeforeImport) {
+        public CreateImport(String filename, Long sizeBytes, String sha256) {
+            this(filename, sizeBytes, sha256, false);
+        }
+    }
 
     @PutMapping(value = "/imports/{batchId}/chunks", consumes = "application/octet-stream")
     public ApiResponse<Map<String, Long>> chunk(

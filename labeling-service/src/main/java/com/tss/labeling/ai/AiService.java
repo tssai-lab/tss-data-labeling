@@ -8,26 +8,26 @@ import com.tss.labeling.identity.ActorService.ActorContext;
 import com.tss.labeling.imports.ImportService.SampleFile;
 import com.tss.labeling.imports.ImportStorage;
 import com.tss.labeling.imports.NativeTaskService;
-import com.tss.labeling.ls.TaskRegistry;
 import com.tss.labeling.review.OutcomeService;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 public class AiService {
+    private static final String RETIRED_SCHEMA_VERSION = "label-studio-v1";
 
     private static final Set<String> TERMINAL = Set.of("SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED");
+    private static final String GENERIC_AI_ERROR = "AI 处理失败，请根据错误码排查或联系管理员。";
 
     private final JdbcTemplate db;
     private final ObjectMapper json;
@@ -41,9 +41,21 @@ public class AiService {
     private final com.tss.labeling.usage.UsageEventRecorder usageEvents;
     private final int maxSamples;
     private final NativeTaskService nativeTasks;
+    private final OnlineModelCredentials onlineCredentials;
 
     @Value("${labeling.ai.worker-lease-seconds:120}")
     private int workerLeaseSeconds = 120;
+
+    private Set<UUID> onlineOnlyAgentIds = Set.of();
+
+    @Value("${LABELING_ONLINE_ONLY_AGENT_IDS:}")
+    void configureOnlineOnlyAgents(String ids) {
+        onlineOnlyAgentIds = Arrays.stream(ids.split(","))
+                .map(String::trim)
+                .filter(id -> !id.isEmpty())
+                .map(UUID::fromString)
+                .collect(Collectors.toUnmodifiableSet());
+    }
 
     public AiService(JdbcTemplate db, ObjectMapper json, ImportStorage storage, OutcomeService outcomes,
             com.tss.labeling.tasks.TaskResultValidator validator,
@@ -52,7 +64,7 @@ public class AiService {
             com.tss.labeling.plugins.TaskPluginRegistry plugins,
             com.tss.labeling.annotators.AnnotatorProviderRegistry annotators,
             com.tss.labeling.usage.UsageEventRecorder usageEvents,
-            NativeTaskService nativeTasks,
+            NativeTaskService nativeTasks, OnlineModelCredentials onlineCredentials,
             @Value("${labeling.tasks.max-samples:10000}") int maxSamples) {
         this.db = db;
         this.json = json;
@@ -64,6 +76,7 @@ public class AiService {
         this.references = references;
         this.maxSamples = maxSamples;
         this.nativeTasks = nativeTasks;
+        this.onlineCredentials = onlineCredentials;
     }
 
     // ---------- 公开接口（需求方） ----------
@@ -77,7 +90,9 @@ SELECT id AS "agentId", display_name AS "displayName", task_type AS "taskType",
   model_version AS "modelVersion", supports_reference AS "supportsReference",
   confidence_description AS "confidenceDescription", capabilities::text AS "capabilitiesJson", enabled
 FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY display_name
-""", taskType, taskType);
+""", taskType, taskType).stream()
+                .filter(row -> !onlineOnlyAgentIds.contains(row.get("agentId")))
+                .toList();
         rows.forEach(row -> {
             JsonNode capabilities = read((String) row.remove("capabilitiesJson"));
             row.put("providerId", "ai-agent-worker");
@@ -96,6 +111,17 @@ FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY d
         JsonNode supportedLabels = input.supportedLabels() == null ? json.createArrayNode() : input.supportedLabels();
         if (!capabilities.isObject() || !supportedLabels.isArray())
             throw error(422,"INVALID_AGENT_CONFIG","capabilities 必须是对象，supportedLabels 必须是数组");
+        if (capabilities.has("onlineTemplates")) {
+            var templates = capabilities.get("onlineTemplates");
+            if (!templates.isArray())
+                throw error(422, "INVALID_AGENT_CONFIG", "onlineTemplates 必须是模板版本数组");
+            for (JsonNode template : templates) {
+                String[] binding = template.asText("").split("@", -1);
+                if (!template.isTextual() || binding.length != 2 || binding[0].isBlank() || binding[1].isBlank())
+                    throw error(422, "INVALID_AGENT_CONFIG", "在线模板能力必须使用 templateId@templateVersion");
+                plugins.resolve(input.taskType(), binding[0], binding[1]);
+            }
+        }
         String op = "POST:/admin/agents", hash = hash(write(input));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
@@ -194,13 +220,21 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
 
     @Transactional
     public JsonNode createExecutionForGroup(ActorContext actor, UUID project, CreateInput input, String key, UUID groupId) {
+        return createExecutionForGroup(actor, project, input, key, groupId, null);
+    }
+
+    @Transactional
+    public JsonNode createExecutionForGroup(ActorContext actor, UUID project, CreateInput input, String key, UUID groupId, JsonNode onlineModel) {
         enabled(actor.actorId());
         Map<String,Object> p = project(project, true);
         owner(actor, p);
         writable(p);
-        String op = "POST:/projects/" + project + "/ai-executions", hash = hash(write(input));
+        String op = "POST:/projects/" + project + "/ai-executions";
+        String hash = hash(write(onlineModel == null ? input : List.of(input, onlineModel)));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
+        if (onlineModel == null && onlineOnlyAgentIds.contains(input.agentId()))
+            throw error(422, "LOCAL_MODEL_DISABLED", "本地推理已停用，请选择在线模型后发布");
         Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=? AND project_id=?", input.specVersionId(), project);
         if (!Objects.equals(spec.get("task_type"), p.get("task_type"))) throw error(409,"SPEC_MISMATCH","规范任务类型不匹配");
         var agentRows = db.queryForList("SELECT * FROM ai_agent_config WHERE id=? AND enabled=TRUE", input.agentId());
@@ -325,11 +359,13 @@ VALUES (?,?,?,NULL,?,?,?,'OPEN',?)
         db.update(
                 """
 INSERT INTO ai_execution(id,round_id,project_id,spec_version_id,agent_actor_id,model_version,status,pending_count,
-  annotator_provider_id,annotator_provider_version,annotator_type)
-VALUES (?,?,?,?,?,?,'QUEUED',?,?,?,?)
-""", executionId, roundId, project, input.specVersionId(), agent.get("actor_id"), agent.get("model_version"),
+  annotator_provider_id,annotator_provider_version,annotator_type,online_model)
+VALUES (?,?,?,?,?,?,'QUEUED',?,?,?,?,?::jsonb)
+""", executionId, roundId, project, input.specVersionId(), agent.get("actor_id"),
+                onlineModel == null ? agent.get("model_version") : onlineModel.path("model").asText(),
                 samples.size(), provider.id(), provider.version(),
-                read(Objects.toString(agent.get("capabilities"), "{}")).path("annotatorType").asText(provider.annotatorType()));
+                read(Objects.toString(agent.get("capabilities"), "{}")).path("annotatorType").asText(provider.annotatorType()),
+                onlineModel == null ? null : write(onlineModel));
         for (var s : samples)
             db.update(
                     "INSERT INTO ai_item_output(execution_id,round_id,sample_id,status) VALUES"
@@ -367,11 +403,12 @@ SELECT o.sample_id AS "sampleId",
   CASE WHEN ? THEN si.result::text ELSE o.result::text END AS result,
   CASE WHEN ? THEN si.confidence ELSE o.confidence END AS confidence,
   CASE WHEN ? THEN si.error_code ELSE o.error_code END AS "errorCode",
+  CASE WHEN ? THEN si.error_message ELSE o.error_message END AS "storedError",
   o.attempt_count AS "attemptCount", si.result_id AS "resultId"
 FROM ai_item_output o
 LEFT JOIN ai_result_snapshot_item si ON si.snapshot_id=? AND si.execution_id=o.execution_id AND si.sample_id=o.sample_id
 WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
-""", terminal, terminal, terminal, terminal, snapshotId, id, after, limit + 1);
+""", terminal, terminal, terminal, terminal, terminal, snapshotId, id, after, limit + 1);
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
         for (var item : items) {
@@ -380,10 +417,14 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
             item.put("resultId", terminal && "SUCCEEDED".equals(item.get("status")) ? item.get("resultId") : null);
             item.put("provisional", !terminal);
             item.put("reviewable", terminal && "SUCCEEDED".equals(item.get("status")));
-            if ("FAILED".equals(item.get("status")))
-                item.put("errorMessage", "AI 处理失败，请根据错误码排查或联系管理员。");
-            else
-                item.remove("errorMessage");
+            Object storedError = item.remove("storedError");
+            if ("FAILED".equals(item.get("status"))) {
+                ProviderError provider = readProviderError(storedError);
+                item.put("errorMessage", provider == null
+                        ? describeWorkerError(Objects.toString(item.get("errorCode"), ""))
+                        : describeProviderError(provider));
+                if (provider != null) item.put("providerError", provider);
+            }
         }
         Map<String,Object> response = new LinkedHashMap<>();
         response.put("snapshotId", snapshotId);
@@ -419,15 +460,16 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
     // ---------- 内部工作端接口（D 调用） ----------
 
     @Transactional
-    public JsonNode claim(String workerKey) {
+    public JsonNode claim(String workerKey, boolean onlineModels, boolean managedCredentials) {
         int leaseSeconds = validatedWorkerLeaseSeconds();
         Map<String,Object> agent = agent(workerKey);
         List<Map<String,Object>> rows = db.queryForList(
                         """
 SELECT id FROM ai_execution
 WHERE agent_actor_id=? AND (status='QUEUED' OR (status='RUNNING' AND lease_until < CURRENT_TIMESTAMP))
+  AND (online_model IS NULL OR (? AND (? OR NOT jsonb_exists(online_model, 'encryptedApiKey'))))
 ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
-""", agent.get("actor_id"));
+""", agent.get("actor_id"), onlineModels, managedCredentials);
         if (rows.isEmpty()) return null;
         UUID id = (UUID) rows.get(0).get("id");
         db.update(
@@ -437,6 +479,17 @@ UPDATE ai_execution SET status='RUNNING', generation=generation+1, revision=revi
 WHERE id=?
 """, agent.get("actor_id"), leaseSeconds, id);
         return claimView(id);
+    }
+
+    @Transactional(readOnly = true)
+    public JsonNode modelCredential(String workerKey, UUID id, long generation) {
+        Map<String,Object> worker = agent(workerKey);
+        Map<String,Object> execution = one("SELECT * FROM ai_execution WHERE id=?", id);
+        checkLease(worker, execution, generation);
+        Object online = execution.get("online_model");
+        JsonNode config = online == null ? json.nullNode() : read(online.toString());
+        if (!config.hasNonNull("encryptedApiKey")) throw error(404, "RESOURCE_NOT_FOUND", "执行未配置托管凭据");
+        return json.createObjectNode().put("apiKey", onlineCredentials.decrypt(config));
     }
 
     @Transactional
@@ -463,6 +516,8 @@ WHERE id=?
         Map<String,Object> agent = agent(workerKey);
         Map<String,Object> e = one("SELECT * FROM ai_execution WHERE id=? FOR SHARE", id);
         checkLease(agent, e, generation);
+        Map<String,Object> spec = one("SELECT * FROM spec_version WHERE id=?", e.get("spec_version_id"));
+        String inputFormat = plugins.frozen(spec).descriptor().inputFormat();
         if (limit < 1 || limit > 100) throw error(400,"INVALID_REQUEST","分页大小应为1至100");
         UUID after = cursor(cursor);
         var rows = db.queryForList(
@@ -490,7 +545,7 @@ WHERE ri.round_id=? AND ri.sample_id>? ORDER BY ri.sample_id LIMIT ?
                                     + row.get("sampleId")
                                     + "/data"
                             : null);
-            row.put("inputFormat", structured ? "energy-station-day-input-v1" : "image");
+            row.put("inputFormat", inputFormat);
             Object candidate = row.remove("referenceCandidateId");
             if (candidate != null) {
                 row.put(
@@ -550,7 +605,7 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
                 "SELECT sample_id FROM round_item WHERE round_id=? AND sample_id=?",
                 execution.get("round_id"),
                 sampleId);
-        if (TaskRegistry.FORMAT.equals(validator.format((UUID) execution.get("spec_version_id")))) {
+        if (RETIRED_SCHEMA_VERSION.equals(validator.format((UUID) execution.get("spec_version_id")))) {
             return nativeTasks.inputWithResources((UUID) execution.get("project_id"), sampleId);
         }
         var spec=one("SELECT * FROM spec_version WHERE id=?",execution.get("spec_version_id"));
@@ -571,8 +626,9 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
         one("SELECT sample_id FROM round_item WHERE round_id=? AND sample_id=?", e.get("round_id"), sampleId);
         if (input == null) throw error(422,"INVALID_REQUEST","输出内容不能为空");
 
+        String failureMessage = null;
         if ("SUCCEEDED".equals(input.status())) {
-            if (input.errorCode() != null || input.errorMessage() != null)
+            if (input.errorCode() != null || input.errorMessage() != null || input.providerError() != null)
                 throw error(422,"INVALID_REQUEST","成功结果不能包含错误信息");
             validator.validate(
                     (UUID)e.get("spec_version_id"), sampleId, null, input.result(), true);
@@ -583,6 +639,7 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
             if (input.result() != null || input.confidence() != null)
                 throw error(422,"INVALID_REQUEST","失败结果不能包含标注内容或置信度");
             validateFailureFields(input.errorCode(), input.errorMessage());
+            failureMessage = storeProviderError(e.get("online_model") == null ? null : input.providerError());
         } else {
             throw error(422,"INVALID_REQUEST","输出状态仅支持 SUCCEEDED 或 FAILED");
         }
@@ -599,7 +656,7 @@ FROM ai_item_output WHERE execution_id=? AND sample_id=?
                     && Objects.equals(input.result(), current.get("result") == null ? null : read((String) current.get("result")))
                     && Objects.equals(input.confidence(), currentConfidence)
                     && Objects.equals(input.errorCode(), current.get("error_code"))
-                    && Objects.equals(safeErrorMessage(input.errorMessage()), current.get("error_message"));
+                    && Objects.equals(failureMessage, current.get("error_message"));
             if (same) return json.valueToTree(Map.of("sampleId", sampleId, "outputStatus", input.status()));
             throw error(409,"OUTPUT_CONFLICT","该样本已有不同的终结结果，不能覆盖");
         }
@@ -622,7 +679,7 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
 UPDATE ai_item_output SET status='FAILED', error_code=?, error_message=?, generation=?,
   attempt_count=attempt_count+1, result=NULL, confidence=NULL
 WHERE execution_id=? AND sample_id=? AND status='PENDING'
-""", input.errorCode(), safeErrorMessage(input.errorMessage()), generation, id, sampleId);
+""", input.errorCode(), failureMessage, generation, id, sampleId);
             int updated = db.update(
                             "UPDATE ai_execution SET failed_count=failed_count+1,"
                                 + " pending_count=pending_count-1, revision=revision+1 WHERE id=?"
@@ -666,7 +723,7 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         checkLease(agent, e, generation);
         db.update(
                 "UPDATE ai_item_output SET status='FAILED', error_code=?, error_message=? WHERE"
-                        + " execution_id=? AND status='PENDING'", errorCode, safeErrorMessage(errorMessage), id);
+                        + " execution_id=? AND status='PENDING'", errorCode, GENERIC_AI_ERROR, id);
         String status = computedStatus(id);
         finalizeSnapshot(id, status);
         JsonNode response = execView(id);
@@ -702,8 +759,67 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             throw error(422,"INVALID_REQUEST","错误信息不能超过2000个字符");
     }
 
-    private String safeErrorMessage(String ignoredMessage) {
-        return "AI 处理失败，请根据错误码排查或联系管理员。";
+    private String storeProviderError(ProviderError provider) {
+        ProviderError safe = safeProviderError(provider);
+        return safe == null ? GENERIC_AI_ERROR : write(safe);
+    }
+
+    private ProviderError readProviderError(Object stored) {
+        if (!(stored instanceof String text) || text.length() > 256 || !text.startsWith("{")) return null;
+        try {
+            return safeProviderError(json.readValue(text, ProviderError.class));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            return null;
+        }
+    }
+
+    private static ProviderError safeProviderError(ProviderError provider) {
+        if (provider == null || provider.httpStatus() == null
+                || provider.httpStatus() < 300 || provider.httpStatus() > 599) return null;
+        return new ProviderError(provider.httpStatus(),
+                safeProviderToken(provider.code(), "[A-Za-z][A-Za-z0-9_.:-]{0,63}"),
+                safeProviderToken(provider.requestId(), "[A-Za-z0-9][A-Za-z0-9_-]{7,95}"));
+    }
+
+    private static String safeProviderToken(String value, String pattern) {
+        if (value == null || !value.matches(pattern)) return null;
+        String lowercase = value.toLowerCase(Locale.ROOT);
+        return lowercase.startsWith("sk-") || lowercase.startsWith("bearer") ? null : value;
+    }
+
+    private static String describeWorkerError(String code) {
+        return switch (code) {
+            case "MODEL_RESPONSE_INVALID_JSON" -> "模型服务返回的响应无法解析为 JSON。";
+            case "MODEL_RESPONSE_NO_ANSWER" -> "模型响应没有可读取的答案正文。";
+            case "MODEL_OUTPUT_INVALID_JSON" -> "模型的答案正文无法解析为 JSON。";
+            case "MODEL_OUTPUT_NOT_OBJECT" -> "模型的答案应为 JSON 对象。";
+            case "MODEL_OUTPUT_MISSING_LABEL_ID" -> "模型的答案缺少分类标签字段 labelId。";
+            case "MODEL_OUTPUT_MISSING_FIELDS" -> "模型的答案缺少当前标注格式要求的字段。";
+            case "MODEL_OUTPUT_UNEXPECTED_FIELDS" -> "模型的答案包含当前标注格式未允许的字段。";
+            case "MODEL_OUTPUT_INVALID_CONFIDENCE" -> "模型返回的置信度应为 0 到 1 的数值或 null。";
+            case "MODEL_OUTPUT_INVALID_WINDOWS" -> "模型返回的时序窗口结构无效。";
+            case "MODEL_OUTPUT_EMPTY_WINDOWS" -> "模型未返回时间窗口，当前规范要求至少标注一个窗口。";
+            case "MODEL_OUTPUT_INVALID_WINDOW_BOUNDS" -> "模型返回的窗口端点不在样本时间轴上，或起点未早于终点。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_TYPE" -> "模型返回的窗口端点不是整数采样点编号。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_RANGE" -> "模型返回的窗口端点编号超出了样本时间轴范围。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_ORDER" -> "模型返回的窗口起点必须早于终点，不能相同或倒序。";
+            case "MODEL_LABEL_UNMAPPED" -> "模型返回的标签不在本轮标注规范的候选标签中。";
+            case "MODEL_OUTPUT_TOO_LARGE" -> "模型服务返回的响应超过 1 MiB 大小限制。";
+            case "MODEL_OUTPUT_TRUNCATED" -> "模型因达到输出长度限制而截断了答案。";
+            case "MODEL_OUTPUT_INVALID" -> "模型响应未通过格式校验，此记录没有保存具体失败原因。";
+            default -> GENERIC_AI_ERROR;
+        };
+    }
+
+    private static String describeProviderError(ProviderError error) {
+        String message = switch (Objects.toString(error.code(), "")) {
+            case "Arrearage", "AccountArrearage" -> "在线模型服务欠费，请检查账户余额。";
+            case "InvalidApiKey", "IncorrectApiKey" -> "在线模型服务拒绝了 API Key，请检查凭据。";
+            case "InvalidParameter" -> "在线模型服务拒绝了请求参数。";
+            default -> "在线模型服务返回错误。";
+        };
+        return message + " HTTP " + error.httpStatus() + (error.code() == null ? "" : " · " + error.code())
+                + (error.requestId() == null ? "" : " · 请求编号 " + error.requestId());
     }
 
     private List<Map<String,Object>> selectionSamples(UUID project, UUID spec, List<SelectionSample> input) {
@@ -796,7 +912,8 @@ WHERE r.status='OPEN' AND c.project_id=?
                 snap, id, e.get("model_version"), inputHash, success, failed);
         for (var r : rows) {
             UUID resultId = "SUCCEEDED".equals(r.get("outcome")) ? UUID.randomUUID() : null;
-            String errorMessage = "FAILED".equals(r.get("outcome")) ? safeErrorMessage((String) r.get("error_message")) : null;
+            String errorMessage = "FAILED".equals(r.get("outcome"))
+                    ? storeProviderError(readProviderError(r.get("error_message"))) : null;
             db.update(
                     "INSERT INTO"
                         + " ai_result_snapshot_item(snapshot_id,execution_id,sample_id,outcome,result,confidence,error_code,result_id,error_message)"
@@ -891,7 +1008,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         Map<String,Object> e = one(
                 "SELECT e.*,a.id AS agent_config_id,a.display_name AS agent_display_name"
                         + " FROM ai_execution e LEFT JOIN ai_agent_config a ON a.actor_id=e.agent_actor_id"
-                        + " AND a.model_version=e.model_version WHERE e.id=?",
+                        + " AND (a.model_version=e.model_version OR e.online_model IS NOT NULL) WHERE e.id=?",
                 id);
         long sampleCount = db.query("SELECT count(*) FROM round_item WHERE round_id=?", rs -> rs.next() ? rs.getLong(1) : 0L, e.get("round_id"));
         boolean terminal = TERMINAL.contains(e.get("status"));
@@ -911,6 +1028,13 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("agentId", e.get("agent_config_id"));
         out.put("agentActorId", e.get("agent_actor_id"));
         out.put("agentDisplayName", e.get("agent_display_name"));
+        if (e.get("online_model") != null) {
+            JsonNode connection = read(e.get("online_model").toString());
+            out.put("connectionId", connection.path("connectionId").asText());
+            out.put("agentDisplayName", connection.path("model").asText());
+            if ("openai-chat".equals(connection.path("protocol").asText()))
+                out.put("confidenceDescription", "整条样本的模型自评分数，未经准确率校准。");
+        }
         out.put("modelVersion", e.get("model_version"));
         out.put("annotatorProviderId", e.get("annotator_provider_id"));
         out.put("annotatorProviderVersion", e.get("annotator_provider_version"));
@@ -959,6 +1083,11 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("resultFormat", validator.format((UUID) e.get("spec_version_id")));
         out.put("editorConfig", read((String) spec.get("editor_config")));
         out.put("specInstructions", spec.get("instructions"));
+        if (e.get("online_model") != null) {
+            var config = (com.fasterxml.jackson.databind.node.ObjectNode) read(e.get("online_model").toString());
+            if (config.remove("encryptedApiKey") != null) config.put("managedCredential", true);
+            out.put("onlineModel", config);
+        }
         out.put("instructions", one("SELECT instructions FROM publication_round WHERE id=?", e.get("round_id")).get("instructions"));
         out.put("modelVersion", e.get("model_version"));
         out.put("supportsReference", agent.get("supports_reference"));
@@ -1096,10 +1225,10 @@ WHERE r.status='OPEN' AND c.project_id=?
                 (UUID)
                         one(
                                         "SELECT id FROM ai_agent_config WHERE actor_id=? AND"
-                                            + " model_version=? AND enabled=TRUE ORDER BY id LIMIT"
+                                            + " (model_version=? OR ?) AND enabled=TRUE ORDER BY id LIMIT"
                                             + " 1",
                                         original.get("agent_actor_id"),
-                                        original.get("model_version"))
+                                        original.get("model_version"), original.get("online_model") != null)
                                 .get("id");
         List<SelectionSample> retrySamples = new ArrayList<>();
         for (UUID sample : chosen) {
@@ -1134,7 +1263,8 @@ WHERE r.status='OPEN' AND c.project_id=?
                                 agentId,
                                 retrySamples,
                                 instructions, null, null, false),
-                        "retry-" + hash(id + ":" + key), publicationGroup);
+                        "retry-" + hash(id + ":" + key), publicationGroup,
+                        original.get("online_model") == null ? null : read(original.get("online_model").toString()));
         UUID child = UUID.fromString(created.path("executionId").asText());
         db.update("UPDATE ai_execution SET retry_of_execution_id=? WHERE id=?", id, child);
         if (publicationGroup != null) db.update("INSERT INTO publication_group_execution(publication_group_id,execution_id,agent_id) VALUES (?,?,?)", publicationGroup, child, agentId);
@@ -1145,7 +1275,9 @@ WHERE r.status='OPEN' AND c.project_id=?
         public SelectionSample(UUID sampleId, UUID referenceResultId) {
             this(sampleId, referenceResultId, null);
         }}
-    public record OutputInput(String status, JsonNode result, Double confidence, String errorCode, String errorMessage) {}
+    public record ProviderError(Integer httpStatus, String code, String requestId) {}
+    public record OutputInput(String status, JsonNode result, Double confidence, String errorCode, String errorMessage,
+                              ProviderError providerError) {}
     public record RegisterInput(@NotNull String taskType, @NotNull String displayName, @NotNull String modelVersion,
             JsonNode capabilities, JsonNode supportedLabels, boolean supportsReference, String confidenceDescription, @NotNull String workerKey) {}
     public record ConfidenceInput(@NotNull UUID snapshotId, @NotNull Double lowerThreshold, @NotNull Double upperThreshold) {}

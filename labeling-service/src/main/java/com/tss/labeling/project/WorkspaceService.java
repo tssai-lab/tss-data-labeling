@@ -41,8 +41,10 @@ public class WorkspaceService {
         long rev = ((Number) p.get("revision")).longValue();
         if (input.baseRevision() == null || rev != input.baseRevision())
             throw error(409, "REVISION_CONFLICT", "项目版本已变化");
-        if (input.reason() == null || input.reason().isBlank() || input.reason().length() > 1000)
+        String reason = input.reason() == null ? "" : input.reason().trim();
+        if (reason.length() > 1000 || (!"delete".equals(action) && reason.isBlank()))
             throw error(422, "REASON_REQUIRED", "请填写操作原因（最多1000字）");
+        if ("delete".equals(action) && reason.isBlank()) reason = "用户删除草稿项目";
         String from = (String) p.get("status"), to;
         switch (action) {
             case "pause" -> {
@@ -87,7 +89,7 @@ public class WorkspaceService {
                 project,
                 actor.actorId(),
                 action.toUpperCase(Locale.ROOT),
-                input.reason(),
+                reason,
                 rev,
                 rev + 1);
         return s.remember(

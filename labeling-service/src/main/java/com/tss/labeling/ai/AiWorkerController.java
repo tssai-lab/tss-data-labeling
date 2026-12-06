@@ -21,12 +21,22 @@ public class AiWorkerController {
     }
 
     @PostMapping("/executions/claim")
-    public ResponseEntity<JsonNode> claim(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey) {
-        JsonNode result = ai.claim(workerKey);
+    public ResponseEntity<JsonNode> claim(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
+            @RequestParam(defaultValue = "false") boolean onlineModels,
+            @RequestParam(defaultValue = "false") boolean managedCredentials) {
+        JsonNode result = ai.claim(workerKey, onlineModels, managedCredentials);
         if (result == null) {
             return ResponseEntity.noContent().build();
         }
         return ResponseEntity.ok(result);
+    }
+
+    @GetMapping("/executions/{executionId}/credential")
+    public ResponseEntity<JsonNode> modelCredential(
+            @RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
+            @PathVariable UUID executionId, @RequestParam long generation) {
+        return ResponseEntity.ok().header("Cache-Control", "private, no-store")
+                .body(ai.modelCredential(workerKey, executionId, generation));
     }
 
     @PostMapping("/executions/{executionId}/heartbeat")
@@ -73,7 +83,8 @@ public class AiWorkerController {
     public JsonNode output(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
             @PathVariable UUID executionId, @PathVariable UUID sampleId, @RequestBody OutputRequest body) {
         return ai.output(workerKey, executionId, sampleId, body.generation(),
-                new AiService.OutputInput(body.status(), body.result(), body.confidence(), body.errorCode(), body.errorMessage()));
+                new AiService.OutputInput(body.status(), body.result(), body.confidence(), body.errorCode(),
+                        body.errorMessage(), body.providerError()));
     }
 
     @PostMapping("/executions/{executionId}/finish")
@@ -91,5 +102,6 @@ public class AiWorkerController {
     public record HeartbeatRequest(long generation) {}
     public record FinishRequest(long generation) {}
     public record FailRequest(long generation, String errorCode, String errorMessage) {}
-    public record OutputRequest(long generation, String status, JsonNode result, Double confidence, String errorCode, String errorMessage) {}
+    public record OutputRequest(long generation, String status, JsonNode result, Double confidence,
+                                String errorCode, String errorMessage, AiService.ProviderError providerError) {}
 }

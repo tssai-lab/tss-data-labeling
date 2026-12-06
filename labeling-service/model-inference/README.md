@@ -100,6 +100,46 @@ Qwen3-VL-2B-Instruct 的 GGUF 运行时验证了真实图像分类和能耗时�
 时序样本的部分区间与业务试标规则不符，流程验证不代表准确性验收通过。
 PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆盖率仍待验证。
 
+### 随标注后端自动发布
+
+推送 `labeling-service/model-inference/worker.py`、`prelabel.py`、`online_model.py` 或 `energy_evidence.py` 到 `backend` 后，后端发布包会携带这些运行文件，并重启已启用的 systemd Worker 实例。Worker 使用发布版本对应的 `/opt/tss-labeling-service/current/venv`；发布包也提供 `tss-labeling-model-worker@.service` 模板。
+
+首次启用时，在服务器创建实例配置和密钥文件，例如：
+
+```text
+/etc/tss-labeling-service/model-workers/qwen-image.json
+/etc/tss-labeling-service/model-workers/qwen-image.env
+```
+
+JSON 文件使用上面的 Worker 配置格式；`.env` 文件至少包含该实例的 `LABELING_MODEL_WORKER_KEY`。在线模型 Worker 还需设置 `LABELING_ONLINE_MODEL_HOSTS`。密钥和模型配置只保存在服务器，不提交到代码库。设置文件权限后启用实例：
+
+```bash
+sudo install -d -o root -g tsslabeling -m 0750 /etc/tss-labeling-service/model-workers
+sudo chown root:tsslabeling /etc/tss-labeling-service/model-workers/qwen-image.json /etc/tss-labeling-service/model-workers/qwen-image.env
+sudo chmod 0640 /etc/tss-labeling-service/model-workers/qwen-image.json /etc/tss-labeling-service/model-workers/qwen-image.env
+sudo systemctl enable --now tss-labeling-model-worker@qwen-image.service
+```
+
+每个模型实例使用独立的 JSON 和 `.env` 文件。已有手工运行的 Worker 需要迁移到这个 systemd 模板；迁移后，后续后端部署会自动重启它。发布不会覆盖实例配置、密钥或 `/opt/annotation/models` 下的权重。在线 API 模式使用发布包内的运行环境；依赖 PyTorch、Ultralytics 或 llama.cpp 的本地模型，请为实例配置独立 Python 3.11 环境，并在 `.env` 设置包含该环境的 `PATH`。
+
+## 在线模型连接
+
+部署配置一次后，标注管理员可以在「用户管理 → 在线模型连接」录入 API Key 并点击「测试并保存」。平台向模型发送一条合成样例，校验鉴权和返回格式，成功后加密保存。联合发布页会显示已启用连接。
+
+1. 注册在线执行身份时，在 Agent 的 `capabilities.onlineTemplates` 填写 Worker 已实现的精确插件版本，例如 `["image-classification@1.0.0"]`，并将该身份的凭据设置为 Worker 的 `LABELING_MODEL_WORKER_KEY`。发布时按冻结规范的任务类型和插件版本选取已启用的 Agent，优先分配给排队和运行任务较少的候选者。现有的 `LABELING_ONLINE_IMAGE_AGENT_ID`、`LABELING_ONLINE_TIMESERIES_AGENT_ID` 仅兼容尚未声明能力且任务类型匹配的旧 Agent。只有实际支持某个原生插件版本的 Worker 才应登记该能力。
+2. 给 Java 和对应 Worker 设置 `LABELING_ONLINE_MODEL_HOSTS`，内容为逗号分隔的已批准上游主机名。带网页凭据的连接使用 HTTPS 默认端口，探测和推理均禁用重定向。Java 另需通过服务环境设置 `LABELING_ONLINE_MODEL_ENCRYPTION_KEY`，值为 32 个随机字节的 Base64 编码，例如由 `openssl rand -base64 32` 在受控终端生成。各 Java 实例使用相同的密钥并安全保留，重启时继续使用该值。
+3. 网页默认通过 HTTPS 录入凭据。由可信入口终止 TLS 时，入口应覆盖外部的转发头并向 Java 传递原始协议，Java 通过容器的可信代理设置识别 HTTPS。若需在指定的 HTTP 标注入口录入凭据，可在 Java 设置 `LABELING_MODEL_CREDENTIAL_HTTP_ORIGIN` 为该入口的完整来源，例如 `http://47.111.225.144:8001`，代理需保留原始 Host 和端口。凭据经该 HTTP 入口传输时为明文，存入数据库时照常加密。将 `/internal/labeling/v1` 保持在 Worker 专用的环回地址或受保护的内网。Worker 凭有效执行租约取用当次凭据。
+4. 千问连接选择 `openai-chat`，填写供应商提供的完整 Chat Completions 地址、模型 ID（例如 `qwen3.6-plus`）和 API Key，关闭思考模式后测试保存。[百炼部署地区和接口地址](https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope)
+5. 用户自建服务可选 `prediction-v1`，需要 Bearer 鉴权时填写 API Key。Worker 发出包含 `model`、`input` 和 `outputSchema` 的 JSON，图像任务另有 `image` 字段，值为 JPEG 或 PNG 的 Base64 数据 URL。预测服务直接返回与 `outputSchema` 匹配的 JSON。无凭据的自建连接可直接保存，之后使用小样本验证。以前通过环境变量保存的连接仍可执行，也可以在网页更换为托管凭据。
+
+在千问 AI 平台创建的按量付费 Key 使用 `https://maas.qianwenaiapi.com/compatible-mode/v1/chat/completions`，Java 和 Worker 的主机配置对应 `maas.qianwenaiapi.com`。[千问 AI 平台按量付费接口](https://platform.qianwenai.com/docs/api-reference/preparation/api-key)
+
+切换地址或模型时，新增连接并停用旧连接。同一连接可通过「更换 API Key」测试并保存新凭据。每个批次保存提交时的连接配置，重试沿用该配置。轮换后，新提交的批次使用新凭据，旧批次继续使用原凭据，撤销原凭据前需等待旧批次结束。文本连接测试通过后，可用单样本验证实际图像或时序预测。
+
+退役本地推理时，可在 Java 设置 `LABELING_ONLINE_ONLY_AGENT_IDS` 为逗号分隔的执行身份 UUID。发布列表会隐藏这些身份的本地模型，后台拒绝对应本地任务的新发布和重试。它们仍可领取绑定了在线模型连接的任务。已入队的本地任务可以运行完毕，再停止本地推理服务。
+
+OpenAI 兼容模型的预测 JSON 同时返回整条样本的 `confidence`，取值为 0–1。它是模型对本条结果的自评，可以返回 `null` 表示未知。自定义预测服务可在原有结果中添加相同字段。Worker 将分数作为独立字段回写，结果列表和核查页继续按百分比展示。
+
 ## Qwen 能耗站点日试标
 
 energy-prelabel.xml 是人工和 Qwen 共用的站点日规范，采用原生时序结果格式。

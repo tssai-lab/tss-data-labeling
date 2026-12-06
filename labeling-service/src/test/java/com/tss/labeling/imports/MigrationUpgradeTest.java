@@ -11,19 +11,22 @@ import static org.junit.jupiter.api.Assertions.*;
 /** A dedicated throwaway cluster, never the developer's running database. */
 class MigrationUpgradeTest {
     @org.junit.jupiter.api.io.TempDir java.nio.file.Path legacyMigrations;
-    @Test void upgradesPopulatedV14ToV36WithoutChangingLegacyResults() throws Exception {
+    @Test void upgradesPopulatedV14ToLatestWithoutChangingLegacyResults() throws Exception {
         try (var pg = EmbeddedPostgres.builder().start()) {
             var db = new JdbcTemplate(pg.getPostgresDatabase());
             db.execute("CREATE ROLE tss_labeling_app LOGIN");
             var old = Flyway.configure().dataSource(pg.getPostgresDatabase()).defaultSchema("labeling")
                     .schemas("labeling").target("7").load();
             old.migrate();
-            UUID actor=UUID.randomUUID(),project=UUID.randomUUID(),spec=UUID.randomUUID(),batch=UUID.randomUUID(),
+            UUID actor=UUID.randomUUID(),project=UUID.randomUUID(),retiredProject=UUID.randomUUID(),legacyTimeSeries=UUID.randomUUID(),legacyEnergy=UUID.randomUUID(),spec=UUID.randomUUID(),batch=UUID.randomUUID(),
                     sample=UUID.randomUUID(),plan=UUID.randomUUID(),pkg=UUID.randomUUID(),slot=UUID.randomUUID(),
                     assignment=UUID.randomUUID(),submission=UUID.randomUUID(),snapshot=UUID.randomUUID();
             String hash="a".repeat(64),answer="{\"labelId\":\"normal\"}";
             db.update("INSERT INTO labeling.actor(id,kind,identity_user_id,display_name) VALUES (?,'HUMAN','migration-owner','历史标注人')",actor);
             db.update("INSERT INTO labeling.project(id,owner_actor_id,name,task_type) VALUES (?,?,'历史图像项目','IMAGE_CLASSIFICATION')",project,actor);
+            db.update("INSERT INTO labeling.project(id,owner_actor_id,name,task_type) VALUES (?,?,'旧通用图像项目','COMPUTER_VISION')",retiredProject,actor);
+            db.update("INSERT INTO labeling.project(id,owner_actor_id,name,task_type) VALUES (?,?,'旧通用时序项目','TIME_SERIES')",legacyTimeSeries,actor);
+            db.update("INSERT INTO labeling.project(id,owner_actor_id,name,task_type) VALUES (?,?,'旧站点日能耗项目','TIMESERIES_ANNOTATION')",legacyEnergy,actor);
             db.update("INSERT INTO labeling.spec_version(id,project_id,version_no,task_type,labels,schema_version) VALUES (?,?,1,'IMAGE_CLASSIFICATION','[{\"id\":\"normal\",\"name\":\"正常\"}]','image-classification-v1')",spec,project);
             db.update("INSERT INTO labeling.import_batch(id,project_id,status,original_name,storage_key,size_bytes,received_bytes,chunk_size_bytes,sha256,original_complete,valid_sample_count) VALUES (?,?,'READY','legacy.zip','legacy',10,10,10,?,true,1)",batch,project,hash);
             db.update("INSERT INTO labeling.sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata) VALUES (?,?,?,'legacy.jpg','legacy.jpg',?,'image/jpeg','{\"width\":10,\"height\":10}')",sample,project,batch,hash);
@@ -44,10 +47,20 @@ class MigrationUpgradeTest {
             String frozen = db.queryForObject("SELECT result::text FROM labeling.final_snapshot_item WHERE snapshot_id=?",String.class,snapshot);
 
             var current = Flyway.configure().dataSource(pg.getPostgresDatabase()).defaultSchema("labeling").schemas("labeling").load();
-            assertEquals(22,current.migrate().migrationsExecuted);
+            var pending = current.info().pending();
+            assertTrue(java.util.Arrays.stream(pending).anyMatch(migration -> "42".equals(migration.getVersion().getVersion())));
+            assertTrue(java.util.Arrays.stream(pending).anyMatch(migration -> "43".equals(migration.getVersion().getVersion())));
+            assertEquals(pending.length,current.migrate().migrationsExecuted);
             current.validate();
             assertEquals(0,current.migrate().migrationsExecuted);
             assertEquals("image-classification",db.queryForObject("SELECT template_id FROM labeling.project WHERE id=?",String.class,project));
+            assertEquals("ARCHIVED",db.queryForObject("SELECT status FROM labeling.project WHERE id=?",String.class,retiredProject));
+            assertEquals("ARCHIVED",db.queryForObject("SELECT status FROM labeling.project WHERE id=?",String.class,legacyTimeSeries));
+            assertEquals("ARCHIVED",db.queryForObject("SELECT status FROM labeling.project WHERE id=?",String.class,legacyEnergy));
+            assertEquals("time-series",db.queryForObject("SELECT template_id FROM labeling.project WHERE id=?",String.class,legacyTimeSeries));
+            assertEquals("energy-station-day",db.queryForObject("SELECT template_id FROM labeling.project WHERE id=?",String.class,legacyEnergy));
+            assertNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",Object.class,legacyEnergy));
+            assertNotNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",java.sql.Timestamp.class,retiredProject));
             assertEquals("1.0.0",db.queryForObject("SELECT template_version FROM labeling.import_batch WHERE id=?",String.class,batch));
             assertEquals(before,db.queryForMap("SELECT result::text AS result,result_id FROM labeling.submission_item WHERE submission_id=?",submission));
             assertEquals(frozen,db.queryForObject("SELECT result::text FROM labeling.final_snapshot_item WHERE snapshot_id=?",String.class,snapshot));
