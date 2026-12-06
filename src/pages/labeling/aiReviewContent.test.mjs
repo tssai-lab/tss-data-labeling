@@ -61,6 +61,7 @@ test('AI execution displays server status and does not present failed or queued 
     '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
     antd: { Table: 'Table', Tag: 'Tag' },
     './aiExecution.less': { default: {} },
+    './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
     '@/services/labeling': {},
   });
   r.render();
@@ -91,6 +92,7 @@ test('demonstration displays sample results without loading or reviewing project
   }, {
     '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
     antd: { Table: 'Table', Tag: 'Tag' }, './aiExecution.less': { default: {} },
+    './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
     './useAiSampleImage': { aiSampleName: (item) => item.sourcePath, useAiSampleImage: (_project, _id, _media, enabled) => { if (enabled) imageRequests++; return { url: '', loading: false }; } },
   });
   r.render();
@@ -101,5 +103,31 @@ test('demonstration displays sample results without loading or reviewing project
   assert.equal(action.props.disabled, false);
   action.props.onClick();
   assert.equal(started, 1);
+  r.dispose();
+});
+
+test('time-series execution previews candidate windows on the authorized sample', () => {
+  const sample = { sampleId: 'sample-1', sourcePath: 'energy.json', metadata: {}, mediaType: 'application/json' };
+  const windowResult = {
+    schemaVersion: '2.0.0',
+    windows: [{ id: 'prediction-0', startTime: 1000, endTime: 2000, labelId: 'spike' }],
+  };
+  const r = renderHooks(new URL('./AiExecutionShowcase.tsx', import.meta.url), {
+    project: { projectId: 'project-1', taskType: 'TIME_SERIES' }, samples: [sample],
+    results: [{ sample, windowResult, label: '尖峰', confidence: null, status: '待核查' }],
+    progress: 100, running: false, modelName: '模型', instructions: '',
+    specLabels: [{ id: 'spike', name: '尖峰' }],
+  }, {
+    '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
+    antd: { Table: 'Table', Tag: 'Tag' },
+    './aiExecution.less': { default: {} },
+    './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
+    '@/services/labeling': {},
+  });
+  r.render();
+  const [preview] = r.nodes('TimeSeriesWindowEditor');
+  assert.equal(preview.props.path, '/projects/project-1/samples/sample-1/data');
+  assert.equal(preview.props.readOnly, true);
+  assert.equal(preview.props.result, windowResult);
   r.dispose();
 });

@@ -54,7 +54,7 @@ export function imageImportAdapter(projectId, request) {
     create: (file, key, signal) =>
       post(
         `/projects/${encodeURIComponent(projectId)}/imports`,
-        file,
+        { ...file, previewBeforeImport: true },
         key,
         signal,
       ),

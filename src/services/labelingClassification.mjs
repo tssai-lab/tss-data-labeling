@@ -1,6 +1,6 @@
 export const classificationFormat = 'image-classification-v1';
 
-export function submissionManifest(items, labels, format = classificationFormat) {
+export function submissionManifest(items, labels, format = classificationFormat, allowEmpty = false) {
   if (!items.length) throw new Error('任务包没有样本，不能提交');
   const seen = new Set();
   const allowed = new Set(labels.map((label) => label.id));
@@ -14,11 +14,11 @@ export function submissionManifest(items, labels, format = classificationFormat)
         item.draftRevision < 1 ||
         item.explicitDone !== true ||
         item.resultFormat !== format ||
-        (format === 'image-multilabel-v1'
+        (!(allowEmpty && item.result && Object.keys(item.result).length === 0) && (format === 'image-multilabel-v1'
           ? !Array.isArray(item.result?.labelIds) || !item.result.labelIds.length ||
             new Set(item.result.labelIds).size !== item.result.labelIds.length ||
             item.result.labelIds.some((id) => !allowed.has(id))
-          : !allowed.has(item.result?.labelId))
+          : !allowed.has(item.result?.labelId)))
       ) {
         throw new Error('请先为包内每张图片保存有效分类');
       }

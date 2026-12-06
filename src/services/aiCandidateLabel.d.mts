@@ -4,6 +4,11 @@ export type ParsedLabelConfig = Record<
 >;
 
 export function formatAiCandidateLabel(
-  regions?: { from_name?: string; value?: Record<string, unknown> }[],
+  candidate?: {
+    labelId?: string;
+    windows?: { labelId: string }[];
+    result?: { from_name?: string; value?: Record<string, unknown> }[];
+  } | null,
   parsedConfig?: ParsedLabelConfig,
+  labels?: readonly { id: string; name: string }[],
 ): string;

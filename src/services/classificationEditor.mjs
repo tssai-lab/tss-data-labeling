@@ -1,12 +1,6 @@
 export function initialClassification(draft, reference, labels) {
-  const allowed = new Set(labels.map((l) => l.id));
-  if (draft.revision > 0)
-    return { labelId: draft.result.labelId || '', referenceShown: false };
-  const id = reference?.result?.labelId;
-  return {
-    labelId: id && allowed.has(id) ? id : '',
-    referenceShown: Boolean(id && allowed.has(id)),
-  };
+  // 历史标注只在参考入口展示，当前编辑器始终从自己的草稿开始。
+  return { labelId: draft.result.labelId || '', referenceShown: false };
 }
 
 // Fixed classification template conversion seam for D's cropped LS controls.

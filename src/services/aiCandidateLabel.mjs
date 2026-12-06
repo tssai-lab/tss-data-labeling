@@ -1,4 +1,13 @@
-export function formatAiCandidateLabel(regions = [], parsedConfig = {}) {
+export function formatAiCandidateLabel(candidate, parsedConfig = {}, labels = []) {
+  if (typeof candidate?.labelId === 'string' && candidate.labelId) {
+    return labels.find((label) => label.id === candidate.labelId)?.name || candidate.labelId;
+  }
+  if (Array.isArray(candidate?.windows)) {
+    const names = candidate.windows.map(({ labelId }) =>
+      labels.find((label) => label.id === labelId)?.name || labelId);
+    return [...new Set(names)].join('、') || '无标注窗口';
+  }
+  const regions = candidate?.result ?? [];
   const names = regions.flatMap(({ from_name, value }) => {
     const attributes = from_name && Object.hasOwn(parsedConfig, from_name)
       ? parsedConfig[from_name]?.labels_attrs

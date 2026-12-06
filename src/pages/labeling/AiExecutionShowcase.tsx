@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 
 function SamplePreview({
@@ -113,6 +114,7 @@ export default function AiExecutionShowcase({
   confidenceDescription,
   instructions,
   versionNo,
+  specLabels,
   onReview,
   demonstration = false,
   onStart,
@@ -127,6 +129,7 @@ export default function AiExecutionShowcase({
   modelName: string;
   instructions: string;
   versionNo?: number;
+  specLabels?: readonly { id: string; name: string }[];
   onReview?: () => void;
   demonstration?: boolean;
   onStart?: () => void;
@@ -200,16 +203,26 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            <SamplePreview
-              sample={focused}
-              running={running}
-              isTimeSeries={isTimeSeries}
-              imageUrl={image.url}
-              loading={image.loading}
-              error={image.error}
-              name={focused ? sampleName(focused) : '本轮原始样本'}
-              demonstration={demonstration}
-            />
+            {isTimeSeries && focused && !demonstration ? (
+              <TimeSeriesWindowEditor
+                key={focused.sampleId}
+                path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
+                result={candidate?.windowResult}
+                labels={specLabels}
+                readOnly
+              />
+            ) : (
+              <SamplePreview
+                sample={focused}
+                running={running}
+                isTimeSeries={isTimeSeries}
+                imageUrl={image.url}
+                loading={image.loading}
+                error={image.error}
+                name={focused ? sampleName(focused) : '本轮原始样本'}
+                demonstration={demonstration}
+              />
+            )}
             <div className={ui.sampleCaption}>
               <span title={focused ? sampleName(focused) : ''}>
                 {focused ? sampleName(focused) : '暂无样本'}

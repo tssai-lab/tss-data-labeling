@@ -13,6 +13,7 @@ export default function AgentRegistration() {
     [workerKey, setWorkerKey] = useState('');
   const [supportsReference, setReference] = useState(false),
     [description, setDescription] = useState('');
+  const [online, setOnline] = useState(false);
   const [agent, setAgent] = useState<{ agentId: string; actorId: string }>();
   async function register() {
     const body = {
@@ -22,6 +23,17 @@ export default function AgentRegistration() {
       supportsReference,
       confidenceDescription: description.trim(),
       workerKey,
+      ...(online
+        ? {
+            capabilities: {
+              onlineTemplates: [
+                taskType === 'IMAGE_CLASSIFICATION'
+                  ? 'image-classification@1.0.0'
+                  : 'time-series-window@2.0.0',
+              ],
+            },
+          }
+        : {}),
     };
     const value = await action.run(
       'register-agent',
@@ -46,7 +58,10 @@ export default function AgentRegistration() {
         <Select
           aria-label="Agent 任务类型"
           value={taskType}
-          onChange={setTaskType}
+          onChange={(value) => {
+            setTaskType(value);
+            setOnline(false);
+          }}
           disabled={action.busy}
           options={[
             { value: 'IMAGE_CLASSIFICATION', label: '图片分类' },
@@ -83,6 +98,15 @@ export default function AgentRegistration() {
           onChange={(e) => setReference(e.target.checked)}
         >
           支持固定候选参考
+        </Checkbox>
+        <Checkbox
+          checked={online}
+          disabled={action.busy}
+          onChange={(e) => setOnline(e.target.checked)}
+        >
+          {taskType === 'IMAGE_CLASSIFICATION'
+            ? 'Worker 支持在线图像分类'
+            : 'Worker 支持在线时序窗口标注'}
         </Checkbox>
         <Input.TextArea
           aria-label="Agent 置信度说明"
