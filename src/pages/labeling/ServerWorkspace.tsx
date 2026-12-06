@@ -51,7 +51,7 @@ import styles from './index.less';
 import NativeAi, { type DemoResult } from './NativeAi';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
-import NativePublish, { type ReworkScope } from './NativePublish';
+import type { ReworkScope } from './publicationFlow';
 import NativeReview from './NativeReview';
 import NativeSpecSettings from './NativeSpecSettings';
 import ParallelPublish from './ParallelPublish';
@@ -64,9 +64,12 @@ type PrelabelOutput = {
   sampleId: string;
   resultId: string | null;
   status: string;
-  result: {
-    result?: { from_name?: string; value?: Record<string, unknown> }[];
-  } | null;
+  result:
+    | (Partial<NonNullable<DemoResult['windowResult']>> & {
+        labelId?: string;
+        result?: { from_name?: string; value?: Record<string, unknown> }[];
+      })
+    | null;
   confidence: number | null;
   errorMessage?: string;
   errorCode?: string;
@@ -152,9 +155,6 @@ export default function ServerWorkspace() {
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
   const [publishSelection, setPublishSelection] = useState<string[]>([]);
-  const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>(
-    'HUMAN',
-  );
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -180,7 +180,6 @@ export default function ServerWorkspace() {
   useEffect(() => {
     setAiSession(undefined);
     setGroupExecutions([]);
-    setPublishMode('HUMAN');
     setSpecId('');
     setRework(undefined);
     setPublishSelection([]);
@@ -317,6 +316,7 @@ export default function ServerWorkspace() {
       : undefined;
   const activeSamples = aiSession?.samples;
   const activeParsedConfig = aiSession?.version.editorConfig?.parsedConfig;
+  const activeLabels = aiSession?.version.labels;
   useEffect(() => {
     if (!activeExecutionId || !activeSamples) return;
     const abort = new AbortController();
@@ -370,10 +370,19 @@ export default function ServerWorkspace() {
             {
               sample,
               resultId: output.resultId || undefined,
+              windowResult:
+                output.result?.schemaVersion &&
+                Array.isArray(output.result.windows)
+                  ? {
+                      schemaVersion: output.result.schemaVersion,
+                      windows: output.result.windows,
+                    }
+                  : undefined,
               label: succeeded
                 ? formatAiCandidateLabel(
-                    output.result?.result,
+                    output.result,
                     activeParsedConfig,
+                    activeLabels,
                   )
                 : '—',
               rationale: Array.isArray(rationale)
@@ -417,7 +426,7 @@ export default function ServerWorkspace() {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [activeExecutionId, activeSamples, activeParsedConfig]);
+  }, [activeExecutionId, activeSamples, activeParsedConfig, activeLabels]);
 
   const current = project?.projectId === projectId ? project : undefined;
   const filteredProjects = projects.filter((value) => {
@@ -711,7 +720,8 @@ export default function ServerWorkspace() {
                   !taskTypes.some(
                     (plugin) =>
                       plugin.categoryTemplateId === type &&
-                      plugin.templateId === method && plugin.enabled,
+                      plugin.templateId === method &&
+                      plugin.enabled,
                   ),
               }}
               onOk={() =>
@@ -720,7 +730,8 @@ export default function ServerWorkspace() {
                   const selectedPlugin = taskTypes.find(
                     (plugin) =>
                       plugin.categoryTemplateId === type &&
-                      plugin.templateId === method && plugin.enabled,
+                      plugin.templateId === method &&
+                      plugin.enabled,
                   );
                   if (!selectedPlugin)
                     throw Error('请选择可用的任务类型和标注方式');
@@ -790,10 +801,7 @@ export default function ServerWorkspace() {
                     onChange={(e) => setDescription(e.target.value)}
                   />
                 </Form.Item>
-                <Form.Item
-                  label="任务类型"
-                  required
-                >
+                <Form.Item label="任务类型" required>
                   <Select
                     aria-label="任务类别"
                     style={{ width: '100%' }}
@@ -803,17 +811,28 @@ export default function ServerWorkspace() {
                       setType(value);
                       setMethod('');
                     }}
-                    options={[...new Set(taskTypes.map((plugin) => plugin.categoryTemplateId))].map((category) => ({
+                    options={[
+                      ...new Set(
+                        taskTypes.map((plugin) => plugin.categoryTemplateId),
+                      ),
+                    ].map((category) => ({
                       value: category,
                       label: `${({ image: '图像标注', 'time-series': '时序标注', structured: '结构化标注', 'semi-structured': '半结构化标注' } as Record<string, string>)[category] || category}${taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled) ? '' : '（暂不可用）'}`,
-                      disabled: !taskTypes.some((plugin) => plugin.categoryTemplateId === category && plugin.enabled),
+                      disabled: !taskTypes.some(
+                        (plugin) =>
+                          plugin.categoryTemplateId === category &&
+                          plugin.enabled,
+                      ),
                     }))}
                   />
                 </Form.Item>
                 <Form.Item
                   label="标注方式"
                   required
-                  extra={taskTypes.find((plugin) => plugin.templateId === method)?.description}
+                  extra={
+                    taskTypes.find((plugin) => plugin.templateId === method)
+                      ?.description
+                  }
                 >
                   <Select
                     aria-label="标注方式"
@@ -881,7 +900,7 @@ export default function ServerWorkspace() {
                     </span>
                   ),
                 },
-                ...(publishMode !== 'HUMAN' || tab === 'ai' || aiSession
+                ...(tab === 'ai' || aiSession
                   ? [{ key: 'ai', label: 'AI 执行' }]
                   : []),
                 {
@@ -998,97 +1017,52 @@ export default function ServerWorkspace() {
                 }
               />
             )}
-            {!rework && (
-              <div hidden={tab !== 'publish'}>
-                <ParallelPublish
-                  project={current}
-                  samples={samples}
-                  version={version}
-                  specVersions={current.specVersions}
-                  reviews={reviews}
-                  initialSelection={publishSelection}
-                  onVersionChange={setSpecId}
-                  refresh={refresh}
-                  onExecutions={setGroupExecutions}
-                  onOpenExecution={(
-                    execution,
-                    selectedSamples,
-                    selectedVersion,
-                    model,
-                  ) => {
-                    const config = { modelId: model, instructions: '' };
-                    setAiSession({
-                      projectId: current.projectId,
-                      samples: selectedSamples,
-                      version: selectedVersion,
-                      config,
-                      execution,
-                      results: [],
-                    });
-                    try {
-                      sessionStorage.setItem(
-                        receiptKey(current.projectId),
-                        JSON.stringify({
-                          executionId: execution.executionId,
-                          specVersionId: selectedVersion.specVersionId,
-                          sampleIds: selectedSamples.map(
-                            (sample) => sample.sampleId,
-                          ),
-                          config,
-                        }),
-                      );
-                    } catch {
-                      /* Storage is optional. */
-                    }
-                    navigate(`/labeling/projects/${projectId}?panel=ai`);
-                  }}
-                />
-              </div>
-            )}
-            {tab === 'publish' && !!rework && (
-              <NativePublish
-                mode={publishMode}
-                onModeChange={(mode) => {
-                  setPublishMode(mode);
-                }}
-                onAiPublished={(selectedSamples, selectedVersion, plan) => {
-                  const executionId = plan.aiExecutions?.[0]?.executionId;
-                  if (!executionId) return;
-                  void ownerApi
-                    .execution(executionId)
-                    .then((execution) => {
-                      if (execution.projectId !== current.projectId) return;
-                      setAiSession({
-                        projectId: current.projectId,
-                        samples: selectedSamples,
-                        version: selectedVersion,
-                        config: {
-                          modelId:
-                            execution.agentDisplayName ||
-                            execution.modelVersion,
-                          instructions: '',
-                        },
-                        execution,
-                        results: [],
-                      });
-                      setTab('ai');
-                      navigate(`/labeling/projects/${projectId}?panel=ai`);
-                    })
-                    .catch((e) => setError(describeLabelingError(e)));
-                }}
-                initialSelection={publishSelection}
+            <div hidden={tab !== 'publish'}>
+              <ParallelPublish
+                rework={rework}
                 project={current}
                 samples={samples}
                 version={version}
                 specVersions={current.specVersions}
-                onVersionChange={(id) => setSpecId(id)}
                 reviews={reviews}
-                rework={rework}
-                run={run}
+                initialSelection={publishSelection}
+                onVersionChange={setSpecId}
                 refresh={refresh}
-                busy={busy}
+                onExecutions={setGroupExecutions}
+                onOpenExecution={(
+                  execution,
+                  selectedSamples,
+                  selectedVersion,
+                  model,
+                ) => {
+                  const config = { modelId: model, instructions: '' };
+                  setAiSession({
+                    projectId: current.projectId,
+                    samples: selectedSamples,
+                    version: selectedVersion,
+                    config,
+                    execution,
+                    results: [],
+                  });
+                  try {
+                    sessionStorage.setItem(
+                      receiptKey(current.projectId),
+                      JSON.stringify({
+                        executionId: execution.executionId,
+                        specVersionId: selectedVersion.specVersionId,
+                        sampleIds: selectedSamples.map(
+                          (sample) => sample.sampleId,
+                        ),
+                        config,
+                      }),
+                    );
+                  } catch {
+                    /* Storage is optional. */
+                  }
+                  navigate(`/labeling/projects/${projectId}?panel=ai`);
+                }}
               />
-            )}
+            </div>
             {tab === 'review' && (
               <NativeReview
                 samples={samples}
@@ -1181,7 +1155,6 @@ export default function ServerWorkspace() {
                       specVersionId: aiSession.version.specVersionId,
                     });
                     setSpecId(aiSession.version.specVersionId);
-                    setPublishMode('HUMAN');
                     navigate(`/labeling/projects/${projectId}?panel=publish`);
                   }
                   refresh();

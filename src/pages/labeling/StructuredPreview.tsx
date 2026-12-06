@@ -1,7 +1,8 @@
+import { editorBinding } from '@/services/editorBinding';
 import { Alert } from 'antd';
 import type { SpecVersion } from '@/services/labeling';
 import type { LiveResult } from '@/services/labelingOwner';
-import RecordDataEditor from './RecordDataEditor';
+import { recordEditor } from './RecordEditorRegistry';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 
 export default function StructuredPreview({
@@ -28,7 +29,10 @@ export default function StructuredPreview({
     ? `/assignments/${assignmentId}/samples/${row.sampleId}/data`
     : `/projects/${projectId}/samples/${row.sampleId}/data`;
   const result = row.result ?? undefined;
-  const editorKey = spec.editorKey;
+  const resolved = editorBinding(spec);
+  if (resolved.error)
+    return <Alert type="error" showIcon message={resolved.error} />;
+  const editorKey = resolved.binding?.editorKey;
 
   if (editorKey === 'time-series-window-editor') {
     return (
@@ -38,25 +42,29 @@ export default function StructuredPreview({
         result={result}
         resultSchemaVersion={spec.templateVersion || '2.0.0'}
         labels={spec.labels}
+        allowEmpty={!!spec.editorConfig?.completion?.allowEmpty}
         readOnly={!onSave || busy}
         onSave={onSave ? async (value) => onSave(value) : undefined}
       />
     );
   }
 
-  if (
-    editorKey === 'structured-entity-extraction-editor' ||
-    editorKey === 'semi-structured-relation-annotation-editor'
-  ) {
-    const entityMode = editorKey === 'structured-entity-extraction-editor';
+  const RecordEditor = recordEditor(editorKey);
+  if (RecordEditor) {
+    const entityMode =
+      editorKey !== 'semi-structured-relation-annotation-editor';
     return (
-      <RecordDataEditor
+      <RecordEditor
         key={`${row.resultId}:${row.reviewRevision}`}
         path={path}
         mode={entityMode ? 'entity' : 'relation'}
         result={result}
         resultSchemaId={spec.resultSchemaId || ''}
-        entityLabels={spec.editorConfig?.entityLabels || []}
+        entityLabels={
+          editorKey === 'structured-range-annotation-editor'
+            ? spec.labels
+            : spec.editorConfig?.entityLabels || []
+        }
         relationLabels={entityMode ? [] : spec.labels}
         instructions={spec.instructions}
         readOnly={!onSave || busy}

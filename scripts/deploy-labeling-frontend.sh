@@ -10,6 +10,9 @@ revision=$3
 [[ $artifact =~ ^/var/tmp/tss-frontend-[0-9a-f]{40}-[0-9]+-[0-9]+\.html$ ]]
 [[ -f $artifact && ! -L $artifact ]]
 printf '%s  %s\n' "$digest" "$artifact" | sha256sum -c -
+# The matching backend must be active before the new interface is exposed.
+backend_ready=$(curl -fsS --max-time 20 'http://127.0.0.1:8083/api/labeling/v1/health/ready')
+python3 -c 'import json,sys; r=json.load(sys.stdin); assert r.get("status")=="UP" and r.get("apiContract")=="labeling-record-workbench-v1" and int(r.get("databaseMigration","0"))>=45, "Deploy the matching labeling backend and V45 before this frontend"' <<< "$backend_ready"
 exec 9>/run/lock/tss-labeling-frontend-release.lock
 flock -w 120 9
 target=/var/www/index.html

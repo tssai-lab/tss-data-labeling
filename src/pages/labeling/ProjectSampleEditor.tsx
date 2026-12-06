@@ -1,3 +1,4 @@
+import { editorBinding } from '@/services/editorBinding';
 import { Alert, Button, Spin } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -6,15 +7,11 @@ import {
   labelingJson,
   sampleBlob,
 } from '@/services/labeling';
-import {
-  categoryOf,
-  type NativeProject,
-  type NativeSpec,
-} from '@/services/nativeLabeling';
+import type { NativeProject, NativeSpec } from '@/services/nativeLabeling';
 import { isLegacyProjectSpec } from '@/services/projectCompatibility.mjs';
 import ClassificationImageEditor from './ClassificationImageEditor';
 import MultilabelImageEditor from './MultilabelImageEditor';
-import RecordDataEditor from './RecordDataEditor';
+import { recordEditor } from './RecordEditorRegistry';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 
 export default function ProjectSampleEditor({
@@ -36,7 +33,9 @@ export default function ProjectSampleEditor({
   const [image, setImage] = useState('');
   const [error, setError] = useState('');
   const [selectedLabel, setSelectedLabel] = useState(result?.labelId || '');
-  const [selectedLabels, setSelectedLabels] = useState<string[]>(result?.labelIds || []);
+  const [selectedLabels, setSelectedLabels] = useState<string[]>(
+    result?.labelIds || [],
+  );
   const [reviewSaving, setReviewSaving] = useState(false);
   const state = useRef({ dirty: false, saving: false });
   const initialLabel = result?.labelId || '';
@@ -53,15 +52,20 @@ export default function ProjectSampleEditor({
     const controller = new AbortController();
     let url = '';
     void (async () => {
-      if (['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType)) {
+      if (
+        ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType)
+      ) {
         let inputError: unknown;
         let imageResource: { url: string; mediaType: string } | undefined;
         try {
           const input = await labelingJson<{
             resources?: { url: string; mediaType: string }[];
-          }>(`/projects/${project.projectId}/samples/${sampleId}/native-input`, {
-            signal: controller.signal,
-          });
+          }>(
+            `/projects/${project.projectId}/samples/${sampleId}/native-input`,
+            {
+              signal: controller.signal,
+            },
+          );
           imageResource = input.resources?.find((resource) =>
             resource.mediaType.startsWith('image/'),
           );
@@ -137,46 +141,70 @@ export default function ProjectSampleEditor({
       />
     );
   }
+  const resolved = editorBinding(version);
+  if (!legacy && resolved.error)
+    return <Alert type="error" showIcon message={resolved.error} />;
   const templateId = version.templateId || '';
   if (!legacy && templateId === 'time-series-window')
     return (
       <TimeSeriesWindowEditor
         path={`/projects/${project.projectId}/samples/${sampleId}/data`}
-        result={result?.result}
+        result={result}
+        allowEmpty={!!version.editorConfig?.completion?.allowEmpty}
         resultSchemaVersion={version.templateVersion || '2.0.0'}
         labels={version.labels}
         readOnly={!onSave}
         instructions={version.instructions}
         onGuard={onGuard}
-        onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
+        onSave={onSave ? async (value) => onSave(value) : undefined}
       />
     );
-  if (!legacy && ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(templateId)) {
-    const structured = templateId === 'structured-entity-extraction';
-    return <RecordDataEditor
-      path={`/projects/${project.projectId}/samples/${sampleId}/data`}
-      mode={structured ? 'entity' : 'relation'}
-      result={result?.result}
-      resultSchemaId={version.resultSchemaId || ''}
-      entityLabels={version.editorConfig.entityLabels || []}
-      relationLabels={structured ? [] : version.labels}
-      instructions={version.instructions}
-      readOnly={!onSave}
-      allowEmpty={version.editorConfig.completion?.allowEmpty}
-      onGuard={onGuard}
-      onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
-    />;
+  const RecordEditor = recordEditor(resolved.binding?.editorKey);
+  if (!legacy && RecordEditor) {
+    const structured = project.taskType === 'STRUCTURED';
+    return (
+      <RecordEditor
+        path={`/projects/${project.projectId}/samples/${sampleId}/data`}
+        mode={structured ? 'entity' : 'relation'}
+        result={result}
+        resultSchemaId={version.resultSchemaId || ''}
+        entityLabels={
+          templateId === 'structured-range-annotation'
+            ? version.labels
+            : version.editorConfig.entityLabels || []
+        }
+        relationLabels={structured ? [] : version.labels}
+        instructions={version.instructions}
+        readOnly={!onSave}
+        allowEmpty={version.editorConfig.completion?.allowEmpty}
+        onGuard={onGuard}
+        onSave={onSave ? async (value) => onSave(value) : undefined}
+      />
+    );
   }
   if (!legacy)
-    return <Alert showIcon type="warning" message="当前插件没有注册结果编辑器" />;
+    return (
+      <Alert showIcon type="warning" message="当前插件没有注册结果编辑器" />
+    );
   if (error) return <Alert type="error" message={error} />;
-  if (project.taskType === 'IMAGE_CLASSIFICATION' && initialLabel &&
-      !version.labels.some((label) => label.id === initialLabel))
-    return <Alert type="error" message="当前分类不属于冻结规范，请核对历史结果" />;
-  if (project.taskType === 'IMAGE_MULTILABEL' &&
-      (!Array.isArray(result?.labelIds || []) ||
-        (result?.labelIds || []).some((id: string) => !version.labels.some((label) => label.id === id))))
-    return <Alert type="error" message="当前分类不属于冻结规范，请核对历史结果" />;
+  if (
+    project.taskType === 'IMAGE_CLASSIFICATION' &&
+    initialLabel &&
+    !version.labels.some((label) => label.id === initialLabel)
+  )
+    return (
+      <Alert type="error" message="当前分类不属于冻结规范，请核对历史结果" />
+    );
+  if (
+    project.taskType === 'IMAGE_MULTILABEL' &&
+    (!Array.isArray(result?.labelIds || []) ||
+      (result?.labelIds || []).some(
+        (id: string) => !version.labels.some((label) => label.id === id),
+      ))
+  )
+    return (
+      <Alert type="error" message="当前分类不属于冻结规范，请核对历史结果" />
+    );
   if (project.taskType === 'IMAGE_CLASSIFICATION')
     return image ? (
       <div>
@@ -184,10 +212,14 @@ export default function ProjectSampleEditor({
           imageUrl={image}
           labels={version.labels}
           value={selectedLabel}
-          onChange={onSave ? (labelId) => {
-            setSelectedLabel(labelId);
-            state.current.dirty = labelId !== initialLabel;
-          } : undefined}
+          onChange={
+            onSave
+              ? (labelId) => {
+                  setSelectedLabel(labelId);
+                  state.current.dirty = labelId !== initialLabel;
+                }
+              : undefined
+          }
           disabled={reviewSaving}
         />
         {onSave && (
@@ -195,16 +227,18 @@ export default function ProjectSampleEditor({
             type="primary"
             style={{ marginTop: 12 }}
             loading={reviewSaving}
-            disabled={!selectedLabel || !state.current.dirty}
+            disabled={(!selectedLabel && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
             onClick={() => {
               state.current.saving = true;
               setReviewSaving(true);
-              void onSave({ labelId: selectedLabel })
+              void onSave(selectedLabel ? { labelId: selectedLabel } : {})
                 .then(() => { state.current.dirty = false; })
                 .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
                 .finally(() => { state.current.saving = false; setReviewSaving(false); });
             }}
-          >保存修订结果</Button>
+          >
+            保存修订结果
+          </Button>
         )}
       </div>
     ) : (
@@ -220,16 +254,24 @@ export default function ProjectSampleEditor({
           } : undefined}
           disabled={reviewSaving} />
         {onSave && <Button type="primary" style={{ marginTop: 12 }} loading={reviewSaving}
-          disabled={!selectedLabels.length || !state.current.dirty}
+          disabled={(!selectedLabels.length && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
           onClick={() => {
             state.current.saving = true;
             setReviewSaving(true);
-            void onSave({ labelIds: [...selectedLabels].sort() })
+            void onSave(selectedLabels.length ? { labelIds: [...selectedLabels].sort() } : {})
               .then(() => { state.current.dirty = false; })
               .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
               .finally(() => { state.current.saving = false; setReviewSaving(false); });
           }}>保存修订结果</Button>}
       </div>
-    ) : <Spin />;
-  return <Alert showIcon type="warning" message="该历史项目没有可用的原生结果编辑器" />;
+    ) : (
+      <Spin />
+    );
+  return (
+    <Alert
+      showIcon
+      type="warning"
+      message="该历史项目没有可用的原生结果编辑器"
+    />
+  );
 }

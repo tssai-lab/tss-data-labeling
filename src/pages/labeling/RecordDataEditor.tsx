@@ -1,259 +1,435 @@
-import { Alert, Button, Card, Input, Select, Space, Spin, Tag, Typography } from 'antd';
-import type { ReactNode } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { describeLabelingError, labelingJson } from '@/services/labeling';
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  Select,
+  Space,
+  Spin,
+  Tag,
+  Typography,
+} from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import DocumentViews from './DocumentViews';
+import RecordTable from './RecordTable';
+import {
+  AnnotationInstructions,
+  DraftFeedback,
+  fieldsOf,
+  fieldText,
+  useAnnotationDraft,
+  useRecordInput,
+  type RecordEditorProps,
+  type RecordResult,
+} from './recordEditing';
+import styles from './recordWorkbench.less';
 
-type Label = { id: string; name: string };
-type Entity = { id: string; path: string; start: number; end: number; labelId: string };
-type Relation = { from: string; to: string; labelId: string };
-type RecordResult = { schemaVersion: string; entities: Entity[]; relations: Relation[]; notes?: string };
-type Field = { path: string; value: unknown };
-
-function escapePointer(value: string): string {
-  return value.replace(/~/g, '~0').replace(/\//g, '~1');
-}
-
-function fieldsOf(value: unknown, path = ''): Field[] {
-  if (Array.isArray(value)) {
-    return value.flatMap((item, index) => fieldsOf(item, `${path}/${index}`));
-  }
-  if (value && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>);
-    return entries.flatMap(([key, item]) => fieldsOf(item, `${path}/${escapePointer(key)}`));
-  }
-  return [{ path: path || '/', value }];
-}
-
-function endpointValue(kind: 'entity' | 'field', value: string): string {
-  return `${kind}:${value}`;
-}
-
-function endpointLabel(value: string, entities: Entity[], fields: Field[], labels: readonly Label[]): string {
-  if (value.startsWith('entity:')) {
-    const entity = entities.find((item) => item.id === value.slice(7));
-    const field = entity && fields.find((item) => item.path === entity.path);
-    const label = entity && labels.find((item) => item.id === entity.labelId)?.name;
-    const text = field && typeof field.value === 'string' ? field.value.slice(entity!.start, entity!.end) : '';
-    return `${label || '实体'}：${text}`;
-  }
-  const path = value.startsWith('field:') ? value.slice(6) : value;
-  return fields.find((item) => item.path === path)?.path || path;
-}
-
-export default function RecordDataEditor({
-  path,
-  mode,
-  result,
-  resultSchemaId,
-  entityLabels = [],
-  relationLabels = [],
-  instructions,
-  readOnly = false,
-  allowEmpty = false,
-  navigation,
-  footerActions,
-  onSave,
-  onGuard,
-}: {
-  path: string;
-  mode: 'entity' | 'relation';
-  result?: Partial<RecordResult>;
-  resultSchemaId: string;
-  entityLabels?: readonly Label[];
-  relationLabels?: readonly Label[];
-  instructions?: string;
-  readOnly?: boolean;
-  allowEmpty?: boolean;
-  navigation?: ReactNode;
-  footerActions?: ReactNode;
-  onSave?: (result: RecordResult, done: boolean) => Promise<void>;
-  onGuard?: (guard: () => boolean) => void;
-}) {
-  const [input, setInput] = useState<any>();
-  const [retryVersion, setRetryVersion] = useState(0);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [dirty, setDirty] = useState(false);
-  const [selection, setSelection] = useState<{ path: string; start: number; end: number }>();
-  const [entityLabelId, setEntityLabelId] = useState(entityLabels[0]?.id || '');
-  const [relationLabelId, setRelationLabelId] = useState(relationLabels[0]?.id || '');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [value, setValue] = useState<RecordResult>({
-    schemaVersion: resultSchemaId,
-    entities: result?.entities || [],
-    relations: result?.relations || [],
-    notes: result?.notes || '',
-  });
-  const textareas = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  const fields = useMemo(() => fieldsOf(input?.record), [input?.record]);
-  const selectableFields = fields.filter((field) => typeof field.value === 'string');
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setInput(undefined);
-    setError('');
-    void labelingJson<any>(path, { signal: abort.signal })
-      .then((response) => {
-        if (!response || !Object.hasOwn(response, 'record')) throw new Error('样本不符合平台记录输入格式');
-        setInput(response);
-      })
-      .catch((reason) => { if (!abort.signal.aborted) setError(describeLabelingError(reason)); });
-    return () => abort.abort();
-  }, [path, retryVersion]);
-
-  useEffect(() => {
-    setValue({
+export default function RecordDataEditor(props: RecordEditorProps) {
+  const {
+    path,
+    mode = 'entity',
+    resultSchemaId,
+    entityLabels = [],
+    relationLabels = [],
+    readOnly,
+  } = props;
+  const { input, inputError, retry } = useRecordInput(path);
+  const draft = useAnnotationDraft<RecordResult>(
+    {
       schemaVersion: resultSchemaId,
-      entities: result?.entities || [],
-      relations: result?.relations || [],
-      notes: result?.notes || '',
-    });
-    setDirty(false);
-    setNotice('');
-  }, [path, result, resultSchemaId]);
-
+      entities: props.result?.entities || [],
+      relations: props.result?.relations || [],
+      notes: props.result?.notes || '',
+    },
+    path,
+    props,
+  );
+  const [selection, setSelection] = useState<{
+    path: string;
+    start: number;
+    end: number;
+  }>();
+  const [fieldLabels, setFieldLabels] = useState<Record<string, string>>({});
+  const [relationLabel, setRelationLabel] = useState<string>();
+  const [from, setFrom] = useState<string>(),
+    [to, setTo] = useState<string>();
+  const fields = useMemo(() => fieldsOf(input?.record), [input?.record]);
   useEffect(() => {
-    onGuard?.(() => !dirty || window.confirm('当前标注尚未保存，确认离开？'));
-    return () => onGuard?.(() => true);
-  }, [dirty, onGuard]);
-
-  const update = (next: RecordResult) => {
-    setValue(next);
-    setDirty(true);
-    setNotice('');
+    setSelection(undefined);
+    setFieldLabels({});
+    setFrom(undefined);
+    setTo(undefined);
+    setRelationLabel(undefined);
+  }, [path]);
+  const selectedField = fields.find((field) => field.path === selection?.path);
+  const currentLabel = selection ? fieldLabels[selection.path] : undefined;
+  const select = (value: { path: string; start: number; end: number }) => {
+    setSelection(value);
+    draft.setError('');
   };
-  const save = async (done: boolean) => {
-    if (!onSave || readOnly || saving) return;
-    if (done && !allowEmpty && mode === 'entity' && value.entities.length === 0) {
-      setError('至少标注一个实体后才能完成');
+  const addEntity = () => {
+    if (!selection || !currentLabel || typeof selectedField?.value !== 'string')
+      return;
+    const text = selectedField.value;
+    const splitPair = (offset: number) =>
+      offset > 0 &&
+      offset < text.length &&
+      /[\uD800-\uDBFF]/.test(text[offset - 1]) &&
+      /[\uDC00-\uDFFF]/.test(text[offset]);
+    if (
+      selection.start >= selection.end ||
+      splitPair(selection.start) ||
+      splitPair(selection.end)
+    ) {
+      draft.setError('请选择完整的文本字符');
       return;
     }
-    if (done && !allowEmpty && mode === 'relation' && value.relations.length === 0) {
-      setError('至少标注一个关系后才能完成');
-      return;
-    }
-    setSaving(true);
-    setError('');
-    try {
-      const saved = { ...value, schemaVersion: resultSchemaId };
-      await onSave(saved, done);
-      setValue(saved);
-      setDirty(false);
-      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
-    } catch (reason) {
-      setError(describeLabelingError(reason));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const addEntity = (field: Field) => {
-    const textarea = textareas.current[field.path];
-    const text = field.value;
-    if (!textarea || typeof text !== 'string' || !entityLabelId) return;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    if (start >= end) {
-      setError('先在文本中选中一个实体片段');
-      return;
-    }
-    update({
-      ...value,
-      entities: [...value.entities, { id: `entity-${crypto.randomUUID()}`, path: field.path, start, end, labelId: entityLabelId }],
+    draft.update({
+      ...draft.value,
+      entities: [
+        ...draft.value.entities,
+        { id: crypto.randomUUID(), ...selection, labelId: currentLabel },
+      ],
     });
     setSelection(undefined);
   };
-  const addRelation = () => {
-    if (!relationLabelId || !from || !to || from === to) {
-      setError('请选择不同的关系起点和终点');
-      return;
-    }
-    const resolve = (endpoint: string) => endpoint.startsWith('entity:') ? endpoint.slice(7) : endpoint.slice(6);
-    update({ ...value, relations: [...value.relations, { from: resolve(from), to: resolve(to), labelId: relationLabelId }] });
-    setFrom('');
-    setTo('');
-  };
-  if (error && !input) return <Alert showIcon type="error" message={error} action={<Button onClick={() => { setInput(undefined); setRetryVersion((value) => value + 1); }}>重试</Button>} />;
-  if (!input) return <Spin tip="正在读取记录样本"><div style={{ height: 150 }} /></Spin>;
-
+  const removeEntity = (id: string) =>
+    draft.update({
+      ...draft.value,
+      entities: draft.value.entities.filter((item) => item.id !== id),
+      relations: draft.value.relations.filter(
+        (item) => item.from !== id && item.to !== id,
+      ),
+    });
+  const options = [
+    ...fields.map((field) => ({
+      value: `field:${field.path}`,
+      label: `字段 ${field.path || '根节点'}：${fieldText(field.value)?.slice(0, 40)}`,
+    })),
+    ...draft.value.entities.map((entity) => {
+      const text = fields.find((field) => field.path === entity.path)?.value;
+      return {
+        value: `entity:${entity.id}`,
+        label: `实体 ${entityLabels.find((label) => label.id === entity.labelId)?.name || entity.labelId}：${typeof text === 'string' ? text.slice(entity.start, entity.end) : ''}`,
+      };
+    }),
+  ];
+  const endpointLabel = (value: string) =>
+    options.find(
+      (item) =>
+        item.value === `entity:${value}` || item.value === `field:${value}`,
+    )?.label || value;
+  const leaf = (pointer: string, value: unknown) => (
+    <>
+      {typeof value === 'string' ? (
+        <Input.TextArea
+          aria-label={`字段内容 ${pointer || '根节点'}`}
+          value={value}
+          readOnly
+          autoSize={{ minRows: 1, maxRows: 6 }}
+          onSelect={(event) => {
+            const target = event.currentTarget;
+            if (target.selectionStart < target.selectionEnd)
+              select({
+                path: pointer,
+                start: target.selectionStart,
+                end: target.selectionEnd,
+              });
+          }}
+        />
+      ) : (
+        <Typography.Paragraph code>{fieldText(value)}</Typography.Paragraph>
+      )}
+      {!readOnly && typeof value === 'string' && (
+        <Select
+          aria-label={`实体类型 ${pointer || '根节点'}`}
+          placeholder="选择此字段的实体类型"
+          value={fieldLabels[pointer]}
+          options={entityLabels.map((label) => ({
+            value: label.id,
+            label: label.name,
+          }))}
+          onChange={(labelId) =>
+            setFieldLabels((current) => ({ ...current, [pointer]: labelId }))
+          }
+          style={{ minWidth: 180, marginTop: 8 }}
+        />
+      )}
+      <Space wrap style={{ marginTop: 8 }}>
+        {draft.value.entities
+          .filter((entity) => entity.path === pointer)
+          .map((entity) => (
+            <Space key={entity.id} size={4}>
+              <Tag>
+                {typeof value === 'string'
+                  ? value.slice(entity.start, entity.end)
+                  : ''}
+              </Tag>
+              <Select
+                aria-label={`修改实体标签 ${entity.id}`}
+                value={entity.labelId}
+                disabled={readOnly || draft.saving}
+                style={{ minWidth: 120 }}
+                options={entityLabels.map((label) => ({
+                  value: label.id,
+                  label: label.name,
+                }))}
+                onChange={(labelId) =>
+                  draft.update({
+                    ...draft.value,
+                    entities: draft.value.entities.map((item) =>
+                      item.id === entity.id ? { ...item, labelId } : item,
+                    ),
+                  })
+                }
+              />
+              {!readOnly && (
+                <Button
+                  type="link"
+                  danger
+                  onClick={() => removeEntity(entity.id)}
+                >
+                  删除
+                </Button>
+              )}
+            </Space>
+          ))}
+      </Space>
+    </>
+  );
+  if (!input)
+    return inputError ? (
+      <Alert
+        type="error"
+        message={inputError}
+        action={<Button onClick={retry}>重试</Button>}
+      />
+    ) : (
+      <Spin tip="正在读取记录样本">
+        <div style={{ height: 160 }} />
+      </Spin>
+    );
+  const complete =
+    props.allowEmpty ||
+    (mode === 'entity'
+      ? draft.value.entities.length > 0
+      : draft.value.relations.length > 0);
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      {navigation}
-      {instructions?.trim() && <Alert showIcon type="info" message="标注说明" description={instructions} />}
-      {error && <Alert showIcon type="error" message={error} />}
-      {notice && <Alert type="success" message={notice} />}
-      <Card title={input.displayName || input.sourcePath || '记录样本'} extra={<Tag>{mode === 'entity' ? '实体抽取' : '关系标注'}</Tag>}>
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          {fields.map((field) => {
-            const fieldEntities = value.entities.filter((entity) => entity.path === field.path);
-            return (
-              <Card key={field.path} size="small" title={<Typography.Text code>{field.path}</Typography.Text>}>
-                {typeof field.value === 'string' ? (
-                  <>
-                    <Input.TextArea
-                      ref={(element) => { textareas.current[field.path] = element?.resizableTextArea?.textArea || null; }}
-                      aria-label={`字段内容 ${field.path}`}
-                      value={field.value}
-                      readOnly
-                      autoSize={{ minRows: 2, maxRows: 8 }}
-                      onSelect={(event) => {
-                        const target = event.currentTarget;
-                        setSelection({ path: field.path, start: target.selectionStart, end: target.selectionEnd });
-                      }}
-                    />
-                    {!readOnly && entityLabels.length > 0 && (
-                      <Space wrap style={{ marginTop: 8 }}>
-                        <Select aria-label="实体类型" value={entityLabelId || undefined} onChange={setEntityLabelId} style={{ minWidth: 160 }} options={entityLabels.map((label) => ({ value: label.id, label: label.name }))} />
-                        <Button disabled={selection?.path !== field.path || !selection || selection.start >= selection.end} onClick={() => addEntity(field)}>标记所选实体</Button>
-                        {selection?.path === field.path && selection.start < selection.end && <Typography.Text type="secondary">已选中：{typeof field.value === 'string' ? field.value.slice(selection.start, selection.end) : ''}</Typography.Text>}
-                      </Space>
-                    )}
-                    {!!fieldEntities.length && <Space wrap style={{ marginTop: 8 }}>{fieldEntities.map((entity) => {
-                      const label = entityLabels.find((item) => item.id === entity.labelId)?.name || entity.labelId;
-                      const text = typeof field.value === 'string' ? field.value.slice(entity.start, entity.end) : '';
-                      return <Tag key={entity.id} closable={!readOnly} onClose={() => update({ ...value, entities: value.entities.filter((item) => item.id !== entity.id), relations: value.relations.filter((relation) => relation.from !== entity.id && relation.to !== entity.id) })}>{label}：{text}</Tag>;
-                    })}</Space>}
-                  </>
-                ) : <pre style={{ margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{JSON.stringify(field.value, null, 2)}</pre>}
-              </Card>
-            );
-          })}
-        </Space>
+    <div className={styles.workbench}>
+      {props.navigation}
+      <AnnotationInstructions instructions={props.instructions} />
+      <DraftFeedback error={draft.error} notice={draft.notice} />
+      <Card
+        title={input.displayName || input.sourcePath}
+        extra={<Tag>{mode === 'entity' ? '实体抽取（兼容）' : '关系标注'}</Tag>}
+      >
+        {mode === 'relation' ? (
+          <DocumentViews
+            input={input}
+            path={path}
+            entities={draft.value.entities}
+            renderLeaf={leaf}
+            onSelection={select}
+            onError={draft.setError}
+          />
+        ) : (
+          <>
+            <RecordTable
+              input={input}
+              path={path}
+              readOnly
+              onSampleChange={props.onSampleChange}
+            />
+            {fields.map((field) => (
+              <div className={styles.leaf} key={field.path}>
+                <Typography.Text code>{field.path || '根节点'}</Typography.Text>
+                {leaf(field.path, field.value)}
+              </div>
+            ))}
+          </>
+        )}
       </Card>
-      {mode === 'relation' && (
-        <Card title="关系标注">
-          {!readOnly && <Space wrap>
-            <Select aria-label="关系起点" placeholder="选择起点字段或实体" value={from || undefined} onChange={setFrom} style={{ minWidth: 260 }} options={[
-              ...selectableFields.map((field) => ({ value: endpointValue('field', field.path), label: `字段：${field.path}` })),
-              ...value.entities.map((entity) => ({ value: endpointValue('entity', entity.id), label: endpointLabel(endpointValue('entity', entity.id), value.entities, fields, entityLabels) })),
-            ]} />
-            <Select aria-label="关系类型" placeholder="关系类型" value={relationLabelId || undefined} onChange={setRelationLabelId} style={{ minWidth: 160 }} options={relationLabels.map((label) => ({ value: label.id, label: label.name }))} />
-            <Select aria-label="关系终点" placeholder="选择终点字段或实体" value={to || undefined} onChange={setTo} style={{ minWidth: 260 }} options={[
-              ...selectableFields.map((field) => ({ value: endpointValue('field', field.path), label: `字段：${field.path}` })),
-              ...value.entities.map((entity) => ({ value: endpointValue('entity', entity.id), label: endpointLabel(endpointValue('entity', entity.id), value.entities, fields, entityLabels) })),
-            ]} />
-            <Button onClick={addRelation}>添加关系</Button>
-          </Space>}
-          <Space direction="vertical" style={{ width: '100%', marginTop: 12 }}>
-            {value.relations.map((relation, index) => <Card size="small" key={`${relation.from}-${relation.to}-${index}`}>
-              <Space>
-                <Tag>{endpointLabel(value.entities.some((entity) => entity.id === relation.from) ? `entity:${relation.from}` : `field:${relation.from}`, value.entities, fields, entityLabels)}</Tag>
-                <Typography.Text strong>{relationLabels.find((label) => label.id === relation.labelId)?.name || relation.labelId}</Typography.Text>
-                <Tag>{endpointLabel(value.entities.some((entity) => entity.id === relation.to) ? `entity:${relation.to}` : `field:${relation.to}`, value.entities, fields, entityLabels)}</Tag>
-                {!readOnly && <Button danger type="link" onClick={() => update({ ...value, relations: value.relations.filter((_, itemIndex) => itemIndex !== index) })}>删除</Button>}
-              </Space>
-            </Card>)}
-            {!value.relations.length && <Typography.Text type="secondary">尚未添加关系</Typography.Text>}
+      {!readOnly && (
+        <Card size="small" title="标记文本实体">
+          <Space wrap>
+            <Typography.Text>
+              {selection && typeof selectedField?.value === 'string'
+                ? `已选 ${selection.path || '根节点'}：${selectedField.value.slice(selection.start, selection.end)}`
+                : '在树形字段或原文中选中文字'}
+            </Typography.Text>
+            <Select
+              aria-label="所选实体类型"
+              placeholder="实体类型"
+              value={currentLabel}
+              style={{ minWidth: 160 }}
+              options={entityLabels.map((label) => ({
+                value: label.id,
+                label: label.name,
+              }))}
+              onChange={(labelId) => {
+                if (selection)
+                  setFieldLabels((current) => ({
+                    ...current,
+                    [selection.path]: labelId,
+                  }));
+              }}
+            />
+            <Button
+              disabled={!selection || !currentLabel || draft.saving}
+              onClick={addEntity}
+            >
+              标记所选实体
+            </Button>
           </Space>
         </Card>
       )}
-      {!readOnly && <Input.TextArea aria-label="标注备注" placeholder="备注（可选）" value={value.notes || ''} rows={2} onChange={(event) => update({ ...value, notes: event.target.value })} />}
-      {!readOnly && onSave && <Space wrap>
-        <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>
-        <Button type="primary" disabled={saving || (!allowEmpty && mode === 'entity' && !value.entities.length) || (!allowEmpty && mode === 'relation' && !value.relations.length)} loading={saving} onClick={() => void save(true)}>标记完成并保存</Button>
-      </Space>}
-      {footerActions}
-    </Space>
+      {mode === 'relation' && (
+        <Card title="关系标注">
+          {!readOnly && (
+            <Space wrap>
+              <Select
+                aria-label="关系起点"
+                placeholder="起点字段或实体"
+                value={from}
+                options={options}
+                onChange={setFrom}
+                showSearch
+                optionFilterProp="label"
+                style={{ width: 240 }}
+              />
+              <Select
+                aria-label="关系类型"
+                placeholder="关系类型"
+                value={relationLabel}
+                options={relationLabels.map((label) => ({
+                  value: label.id,
+                  label: label.name,
+                }))}
+                onChange={setRelationLabel}
+                style={{ minWidth: 140 }}
+              />
+              <Select
+                aria-label="关系终点"
+                placeholder="终点字段或实体"
+                value={to}
+                options={options}
+                onChange={setTo}
+                showSearch
+                optionFilterProp="label"
+                style={{ width: 240 }}
+              />
+              <Button
+                disabled={
+                  !from || !to || from === to || !relationLabel || draft.saving
+                }
+                onClick={() => {
+                  if (!from || !to || !relationLabel || from === to) return;
+                  const resolve = (value: string) =>
+                    value.slice(value.indexOf(':') + 1);
+                  draft.update({
+                    ...draft.value,
+                    relations: [
+                      ...draft.value.relations,
+                      {
+                        from: resolve(from),
+                        to: resolve(to),
+                        labelId: relationLabel,
+                      },
+                    ],
+                  });
+                  setFrom(undefined);
+                  setTo(undefined);
+                }}
+              >
+                添加关系
+              </Button>
+            </Space>
+          )}
+          {draft.value.relations.map((relation, index) => (
+            <Space
+              wrap
+              key={JSON.stringify([
+                relation.from,
+                relation.to,
+                relation.labelId,
+              ])}
+              className={styles.markRow}
+            >
+              <Tag>{endpointLabel(relation.from)}</Tag>
+              <Select
+                aria-label={`修改关系类型 ${index + 1}`}
+                value={relation.labelId}
+                options={relationLabels.map((label) => ({
+                  value: label.id,
+                  label: label.name,
+                }))}
+                disabled={readOnly || draft.saving}
+                onChange={(labelId) =>
+                  draft.update({
+                    ...draft.value,
+                    relations: draft.value.relations.map((item, i) =>
+                      i === index ? { ...item, labelId } : item,
+                    ),
+                  })
+                }
+              />
+              <Tag>{endpointLabel(relation.to)}</Tag>
+              {!readOnly && (
+                <Button
+                  danger
+                  type="link"
+                  onClick={() =>
+                    draft.update({
+                      ...draft.value,
+                      relations: draft.value.relations.filter(
+                        (_, i) => i !== index,
+                      ),
+                    })
+                  }
+                >
+                  删除
+                </Button>
+              )}
+            </Space>
+          ))}
+          {!draft.value.relations.length && (
+            <Typography.Paragraph type="secondary">
+              尚未添加关系
+            </Typography.Paragraph>
+          )}
+        </Card>
+      )}
+      {!readOnly && (
+        <>
+          <Input.TextArea
+            aria-label="标注备注"
+            placeholder="备注（可选）"
+            value={draft.value.notes}
+            onChange={(event) =>
+              draft.update({ ...draft.value, notes: event.target.value })
+            }
+          />
+          <Space wrap>
+            <Button
+              loading={draft.saving}
+              onClick={() => void draft.save(false, input.inputHash)}
+            >
+              {props.onSave ? '保存草稿' : '试标预览'}
+            </Button>
+            {props.onSave && (
+              <Button
+                type="primary"
+                loading={draft.saving}
+                disabled={!complete}
+                onClick={() => void draft.save(true, input.inputHash)}
+              >
+                标记完成并保存
+              </Button>
+            )}
+          </Space>
+        </>
+      )}
+      {props.footerActions}
+    </div>
   );
 }

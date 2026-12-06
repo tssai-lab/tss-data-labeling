@@ -49,6 +49,7 @@ export type Selection = {
   reviewAction?: string | null;
 };
 export type SelectionItem = {
+  reference?: { kind: 'HUMAN_SUBMISSION' | 'RESULT_CANDIDATE'; id: string };
   sampleId: string;
   resultId: string | null;
   reviewRevision: number;

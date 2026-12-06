@@ -484,6 +484,7 @@ export const ownerApi = {
     body: {
       specVersionId: string;
       purpose: 'PUBLISH' | 'REVIEW' | 'FINALIZE';
+      intent?: 'PUBLISH' | 'REWORK';
       reviewAction?: 'ACCEPT' | 'NEEDS_REVISION';
       filter?: ResultFilter;
       excludeSampleIds?: string[];
@@ -568,6 +569,7 @@ export const ownerApi = {
       supportsReference: boolean;
       confidenceDescription: string;
       workerKey: string;
+      capabilities?: { onlineTemplates: string[] };
     },
     key: string,
   ) => post<{ agentId: string; actorId: string }>('/admin/agents', body, key),
