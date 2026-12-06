@@ -65,8 +65,10 @@ public class AiController {
 
     @GetMapping("/model-connections")
     public ApiResponse<JsonNode> modelConnections(@RequestHeader(value = "Authorization", required = false) String auth,
-            HttpServletRequest req) {
-        return response(onlineModels.list(actor(auth)), req);
+            @RequestParam(required = false) String taskType,
+            @RequestParam(required = false) String templateId,
+            @RequestParam(required = false) String templateVersion, HttpServletRequest req) {
+        return response(onlineModels.list(actor(auth), taskType, templateId, templateVersion), req);
     }
 
     @GetMapping("/admin/model-connections/credential-entry")
