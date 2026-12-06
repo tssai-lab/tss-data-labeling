@@ -11,6 +11,7 @@ import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import RecordDataEditor from './RecordDataEditor';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 
 function SamplePreview({
@@ -169,11 +170,12 @@ export default function AiExecutionShowcase({
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
+  const isStructured = project.taskType === 'STRUCTURED';
   const image = useAiSampleImage(
     project.projectId,
     focused?.sampleId,
     focused?.mediaType,
-    !isTimeSeries && !demonstration,
+    !isTimeSeries && !isStructured && !demonstration,
   );
   const sampleName = (sample: NativeSample): string =>
     (sample.sampleId === focused?.sampleId && image.fileName) ||
@@ -209,6 +211,16 @@ export default function AiExecutionShowcase({
                 path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
                 result={candidate?.windowResult}
                 labels={specLabels}
+                readOnly
+              />
+            ) : isStructured && focused && !demonstration ? (
+              <RecordDataEditor
+                key={focused.sampleId}
+                path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
+                mode="entity"
+                result={candidate?.entityResult}
+                resultSchemaId="structured-entity-result@1.0.0"
+                entityLabels={specLabels}
                 readOnly
               />
             ) : (

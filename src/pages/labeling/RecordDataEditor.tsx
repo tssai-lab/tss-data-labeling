@@ -6,7 +6,7 @@ import { describeLabelingError, labelingJson } from '@/services/labeling';
 type Label = { id: string; name: string };
 type Entity = { id: string; path: string; start: number; end: number; labelId: string };
 type Relation = { from: string; to: string; labelId: string };
-type RecordResult = { schemaVersion: string; entities: Entity[]; relations: Relation[]; notes?: string };
+export type RecordResult = { schemaVersion: string; entities: Entity[]; relations: Relation[]; notes?: string };
 type Field = { path: string; value: unknown };
 
 function escapePointer(value: string): string {
