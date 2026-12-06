@@ -30,13 +30,11 @@ public class ResultSelectionService {
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final ProjectResultQuery results;
-    private final PublicationReferences references;
 
-    ResultSelectionService(JdbcTemplate db, ObjectMapper json, ProjectResultQuery results, PublicationReferences references) {
+    ResultSelectionService(JdbcTemplate db, ObjectMapper json, ProjectResultQuery results) {
         this.db = db;
         this.json = json;
         this.results = results;
-        this.references = references;
     }
 
     @Transactional
@@ -50,7 +48,7 @@ public class ResultSelectionService {
         var scope = results.scope(project, request.specVersionId(), filter);
         String operation = "POST:/projects/" + project + "/result-selections";
         String requestHash = hash(new RequestFingerprint(request.specVersionId(), request.purpose(),
-                request.reviewAction(), filter, List.copyOf(excluded), List.copyOf(items.values()), request.filter() != null, request.intent()));
+                request.reviewAction(), filter, List.copyOf(excluded), List.copyOf(items.values()), request.filter() != null));
         JsonNode replayed = replay(actor.actorId(), operation, key, requestHash);
         if (replayed != null) return replayed;
 
@@ -75,12 +73,7 @@ public class ResultSelectionService {
                 if (result != null && !sample.equals(candidates.get(result))) throw invalid("所选结果与样本或规范不匹配");
             }
             validateSelectionItem(request, row, result);
-            var reference = item == null ? null : item.reference();
-            JsonNode frozenReference = null;
-            if ("REWORK".equals(request.intent())) {
-                frozenReference = references.freeze(project,request.specVersionId(),sample,reference);
-            } else if (reference != null) throw invalid("仅重标发布可携带参考结果");
-            chosen.add(new FrozenItem(sample, result, revision, frozenReference));
+            chosen.add(new FrozenItem(sample, result, revision));
             var confidenceRow = new LinkedHashMap<>(row);
             if (item != null) {
                 confidenceRow.put("resultId", result);
@@ -97,27 +90,27 @@ public class ResultSelectionService {
 
         UUID id = UUID.randomUUID();
         String digest = hash(new SelectionFingerprint(project, request.specVersionId(), request.purpose(),
-                request.reviewAction(), chosen, request.intent()));
+                request.reviewAction(), chosen));
         OffsetDateTime expiresAt = db.queryForObject("""
                 INSERT INTO result_selection(id,project_id,spec_version_id,created_by,purpose,review_action,
-                    filter_json,policy_id,statistics_json,selection_hash,item_count,intent)
-                VALUES (?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,?,?) RETURNING expires_at
+                    filter_json,policy_id,statistics_json,selection_hash,item_count)
+                VALUES (?,?,?,?,?,?,?::jsonb,?,?::jsonb,?,?) RETURNING expires_at
                 """, (rs, row) -> rs.getObject(1, OffsetDateTime.class), id, project, request.specVersionId(),
                 actor.actorId(), request.purpose(), request.reviewAction(),
                 request.filter() == null ? null : write(Map.of("filter", filter, "excludeSampleIds", excluded)),
-                scope.policy(), write(summarize(rows, confidenceRows, scope.policy())), digest, chosen.size(), request.intent());
+                scope.policy(), write(summarize(rows, confidenceRows, scope.policy())), digest, chosen.size());
         List<Object[]> values = new ArrayList<>(chosen.size());
         for (int i = 0; i < chosen.size(); i++) {
             FrozenItem item = chosen.get(i);
-            values.add(new Object[] { id, project, item.sampleId(), item.resultId(), item.reviewRevision(), i + 1, item.reference() == null ? null : item.reference().toString() });
+            values.add(new Object[] { id, project, item.sampleId(), item.resultId(), item.reviewRevision(), i + 1 });
         }
         db.batchUpdate("""
-                INSERT INTO result_selection_item(selection_id,project_id,sample_id,result_id,review_revision,ordinal,reference_json)
-                VALUES (?,?,?,?,?,?,?::jsonb)
+                INSERT INTO result_selection_item(selection_id,project_id,sample_id,result_id,review_revision,ordinal)
+                VALUES (?,?,?,?,?,?)
                 """, values);
 
         var response = json.valueToTree(new SelectionResponse(id, digest, chosen.size(), expiresAt.toString(),
-                request.purpose(), request.reviewAction(), request.intent()));
+                request.purpose(), request.reviewAction()));
         db.update("""
                 INSERT INTO idempotency_record(actor_id,operation,idempotency_key,request_hash,resource_id,response_body)
                 VALUES (?,?,?,?,?,?::jsonb)
@@ -131,7 +124,7 @@ public class ResultSelectionService {
         UUID after = ProjectResultQuery.parseCursor(cursor);
         ownedSelection(actor, id);
         var rows = db.queryForList("""
-                SELECT sample_id AS "sampleId", result_id AS "resultId", review_revision AS "reviewRevision", reference_json::text AS "reference"
+                SELECT sample_id AS "sampleId", result_id AS "resultId", review_revision AS "reviewRevision"
                 FROM result_selection_item
                 WHERE selection_id=? AND (CAST(? AS uuid) IS NULL OR sample_id>?)
                 ORDER BY sample_id LIMIT ?
@@ -172,9 +165,6 @@ public class ResultSelectionService {
 
     private static void validate(CreateRequest request, String key) {
         if (key.isBlank() || key.length() > 200) throw error(400, "INVALID_REQUEST", "需要有效幂等键");
-        if (!Set.of("PUBLISH","REWORK").contains(request.intent())
-                || ("REWORK".equals(request.intent()) && (!"PUBLISH".equals(request.purpose()) || request.items()==null)))
-            throw invalid("重标必须使用明确的发布样本清单");
         if (!PURPOSES.contains(request.purpose())) throw invalid("选择用途不受支持");
         if ("REVIEW".equals(request.purpose())) {
             if (request.reviewAction() == null || !ACTIONS.contains(request.reviewAction())) {
@@ -267,20 +257,13 @@ public class ResultSelectionService {
 
     public record CreateRequest(@NotNull UUID specVersionId, @NotNull String purpose, String reviewAction,
             Map<String, JsonNode> filter, @Size(max = MAX_ITEMS) List<@NotNull UUID> excludeSampleIds,
-            @Size(max = MAX_ITEMS) List<@Valid @NotNull ExplicitItem> items, String intent) {
-        public CreateRequest { if (intent==null) intent="PUBLISH"; }
-        public CreateRequest(UUID specVersionId,String purpose,String reviewAction,Map<String,JsonNode> filter,List<UUID> excludeSampleIds,List<ExplicitItem> items) {
-            this(specVersionId,purpose,reviewAction,filter,excludeSampleIds,items,"PUBLISH");
-        }
-    }
-    public record ExplicitItem(@NotNull UUID sampleId, UUID resultId, @NotNull @PositiveOrZero Long reviewRevision, PublicationReferences.Reference reference) {
-        public ExplicitItem(UUID sampleId, UUID resultId, Long reviewRevision) { this(sampleId,resultId,reviewRevision,null); }
-    }
-    private record FrozenItem(UUID sampleId, UUID resultId, long reviewRevision, JsonNode reference) {}
+            @Size(max = MAX_ITEMS) List<@Valid @NotNull ExplicitItem> items) {}
+    public record ExplicitItem(@NotNull UUID sampleId, UUID resultId, @NotNull @PositiveOrZero Long reviewRevision) {}
+    private record FrozenItem(UUID sampleId, UUID resultId, long reviewRevision) {}
     private record RequestFingerprint(UUID specVersionId, String purpose, String reviewAction, Map<String, String> filter,
-            List<UUID> excluded, List<ExplicitItem> explicit, boolean filtered, String intent) {}
+            List<UUID> excluded, List<ExplicitItem> explicit, boolean filtered) {}
     private record SelectionFingerprint(UUID projectId, UUID specVersionId, String purpose, String reviewAction,
-            List<FrozenItem> items, String intent) {}
+            List<FrozenItem> items) {}
     private record SelectionResponse(UUID selectionId, String selectionHash, int count, String expiresAt,
-            String purpose, String reviewAction, String intent) {}
+            String purpose, String reviewAction) {}
 }

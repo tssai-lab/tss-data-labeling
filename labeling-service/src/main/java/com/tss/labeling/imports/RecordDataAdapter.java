@@ -58,18 +58,6 @@ public class RecordDataAdapter {
         });
     }
 
-    public JsonNode sourceView(Path file, String sourceName, long sourceRow) {
-        return withJob(job -> {
-            Files.copy(file, job.resolve("source.input"));
-            ObjectNode request = request("recordsSourceView");
-            request.put("sourceName", sourceName).put("sourceRow", sourceRow);
-            invoke(job, request);
-            Path result = job.resolve("source-view.json");
-            if (Files.size(result) > 64L * 1024 * 1024) throw new IOException("原文映射过大");
-            return json.readTree(result.toFile());
-        });
-    }
-
     public JsonNode operation(String action, JsonNode fields) {
         if (!java.util.Set.of("recordsConfig", "recordsValidate", "recordsIssues").contains(action))
             throw new IllegalArgumentException("记录操作无效");

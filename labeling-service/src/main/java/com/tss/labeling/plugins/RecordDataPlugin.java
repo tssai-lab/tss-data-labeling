@@ -42,19 +42,11 @@ public class RecordDataPlugin implements TaskPlugin {
         return category == null ? parser.parse(batch,structured(),descriptor.inputFormat())
                 : category.parseArchive(batch,descriptor.taskType());
     }
-    private JsonNode validationConfig(JsonNode config) {
-        if(config==null) return s.json.createObjectNode();
-        if(config.path("validation").isObject()) return config.path("validation");
-        if(config.has("configVersion") || config.has("completion") || config.has("entityLabels")) {
-            var validation=s.json.createObjectNode();
-            for(String key:List.of("schema","fieldMapping","blockOnErrors")) if(config.has(key)) validation.set(key,config.path(key));
-            return validation;
-        }
-        return config;
-    }
     public JsonNode freezeConfig(JsonNode config) {
         ObjectNode request=s.json.createObjectNode().put("structured",structured());
-        request.set("config", validationConfig(config));
+        JsonNode validation = config == null ? null : config.path("validation");
+        request.set("config", validation != null && validation.isObject() ? validation :
+                (config == null ? s.json.createObjectNode() : config));
         source.operation("recordsConfig",request);
         return config == null ? s.json.createObjectNode() : config.deepCopy();
     }
@@ -69,7 +61,8 @@ public class RecordDataPlugin implements TaskPlugin {
         var definition=s.one("SELECT editor_config::text AS config,project_id FROM spec_version WHERE id=?",spec);
         var input=readInput((UUID)definition.get("project_id"),sample,"");
         JsonNode editorConfig = s.read((String)definition.get("config"));
-        JsonNode validation = validationConfig(editorConfig);
+        JsonNode validation = editorConfig.path("validation");
+        if (!validation.isObject()) validation = editorConfig;
         JsonNode configuredEntityLabels = editorConfig.path("entityLabels");
         JsonNode entityLabels;
         if (configuredEntityLabels.isArray()) {
@@ -83,7 +76,6 @@ public class RecordDataPlugin implements TaskPlugin {
             entityLabels = s.json.valueToTree(labels);
         }
         ObjectNode request=s.json.createObjectNode().put("structured",structured()).put("done",done)
-                .put("rangeResult", "structured-range-result-v1".equals(descriptor.resultFormat()))
                 .put("allowStructuredEntities",entityResult)
                 .put("allowPathRelations",relationResult)
                 .put("allowLegacyNodes",requireRecordLabel)

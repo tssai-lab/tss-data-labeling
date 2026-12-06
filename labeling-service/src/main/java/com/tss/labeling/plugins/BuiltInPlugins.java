@@ -25,19 +25,9 @@ public class BuiltInPlugins {
 
     @Bean TaskPlugin structuredEntityExtractionPlugin(RecordArchiveParser parser, WorkflowStore store,
             RecordDataAdapter adapter, ImportStorage storage, TaskCategoryRegistry categories) {
-        var descriptor = descriptor("STRUCTURED", "结构化实体抽取（兼容）", true, false);
+        var descriptor = descriptor("STRUCTURED", "结构化实体抽取", true, true);
         return new RecordDataPlugin(descriptor, parser, store, adapter, storage, categories,
                 "structured", "1.0.0", true, false, false);
-    }
-
-    @Bean TaskPlugin structuredRangePlugin(RecordArchiveParser parser, WorkflowStore store,
-            RecordDataAdapter adapter, ImportStorage storage, TaskCategoryRegistry categories) {
-        var descriptor = new TaskPlugin.Descriptor("structured-range-annotation", "1.0.0", "结构化范围标注", "STRUCTURED",
-                "structured-record-input-v1", "structured-range-result-v1", "structured-record-input@1.0.0",
-                "structured-range-result@1.0.0", "structured-range-annotation-editor", true, true,
-                new TaskPlugin.Capabilities(true, true, true, true, true));
-        return new RecordDataPlugin(descriptor, parser, store, adapter, storage, categories,
-                "structured", "1.0.0", false, false, false);
     }
 
     @Bean TaskPlugin semiStructuredRelationPlugin(RecordArchiveParser parser, WorkflowStore store,

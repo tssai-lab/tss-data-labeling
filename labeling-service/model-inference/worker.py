@@ -27,11 +27,6 @@ IMAGE_CLASSIFICATION = ("image-classification", "1.0.0")
 TIME_SERIES_WINDOW = ("time-series-window", "2.0.0")
 STRUCTURED_ENTITY_EXTRACTION = ("structured-entity-extraction", "1.0.0")
 STRUCTURED_ENTITY_RESULT = "structured-entity-result@1.0.0"
-ONLINE_HANDLERS = {
-    IMAGE_CLASSIFICATION: "classify_image",
-    TIME_SERIES_WINDOW: "annotate_time_series",
-    STRUCTURED_ENTITY_EXTRACTION: "extract_structured_entities",
-}
 MAX_RECORD_ENTITIES = 1000
 MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 ENTITY_FIELD = re.compile(r"(?:只|仅)在\s*`?([^`\s，。；]+)`?\s*字段(?:中|内)")
@@ -481,9 +476,12 @@ class Worker:
                             needs_credential = False
                         sample_path = f"{path}/samples/{sample_id}"
                         binding = (execution.get("templateId"), execution.get("templateVersion"))
-                        handler_name = ONLINE_HANDLERS.get(binding)
-                        if handler_name:
-                            result, confidence = getattr(self, handler_name)(sample_path, lease, execution)
+                        if binding == IMAGE_CLASSIFICATION:
+                            result, confidence = self.classify_image(sample_path, lease, execution)
+                        elif binding == TIME_SERIES_WINDOW:
+                            result, confidence = self.annotate_time_series(sample_path, lease, execution)
+                        elif binding == STRUCTURED_ENTITY_EXTRACTION:
+                            result, confidence = self.extract_structured_entities(sample_path, lease, execution)
                         else:
                             prediction = self.infer(sample_path, lease, execution)
                             candidates = prediction.candidates

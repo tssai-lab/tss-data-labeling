@@ -1,7 +1,6 @@
 """Check the platform-owned record data adapter and its pinned codecs."""
 import argparse
 import importlib.util
-import sys
 from pathlib import Path
 import tempfile
 
@@ -15,11 +14,6 @@ def check(record_source: Path) -> None:
         raise RuntimeError("Record codec is unavailable")
     codec = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(codec)
-    source_spec = importlib.util.spec_from_file_location("release_source_view", record_source / "source_view.py")
-    if source_spec is None or source_spec.loader is None:
-        raise RuntimeError("Record source view is unavailable")
-    source_view = importlib.util.module_from_spec(source_spec)
-    source_spec.loader.exec_module(source_view)
 
     from openpyxl import Workbook
     import pyarrow as pa
@@ -41,27 +35,6 @@ def check(record_source: Path) -> None:
             raise RuntimeError("Parquet codec changed a field value")
 
         codec.validate_config({"schema": {"type": "object"}})
-        codec.validate_ranges(
-            {"amount": 0, "note": None},
-            {"schemaVersion": "structured-range-result@1.0.0", "marks": [
-                {"id": "row-1", "scope": "row", "paths": [], "labelId": "valid"},
-                {"id": "cell-1", "scope": "cells", "paths": ["/amount", "/note"], "labelId": "valid"},
-            ]}, ["valid"], True, "structured-range-result@1.0.0", False,
-        )
-        document = root / "source.json"
-        document.write_text('{"buyer":"采购😀"}', encoding="utf-8")
-        # source_view uses the same module name as the dispatched worker.
-        previous = sys.modules.get("record_codec")
-        sys.modules["record_codec"] = codec
-        try:
-            view = source_view.source_view(document, "source.json", 1)
-            if not view["fields"] or view["fields"][0]["path"] != "/buyer":
-                raise RuntimeError("Source view mapping is unavailable")
-        finally:
-            if previous is None:
-                sys.modules.pop("record_codec", None)
-            else:
-                sys.modules["record_codec"] = previous
         codec.validate_result(
             {"name": "甲😀乙"},
             {
