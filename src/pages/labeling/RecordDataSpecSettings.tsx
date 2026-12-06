@@ -155,6 +155,7 @@ export default function RecordDataSpecSettings({
         <Card size="small" title="标注说明">
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
           <Checkbox style={{ marginTop: 12 }} checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
+          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
         </Card>
         {!locked && <Button type="primary" disabled={!valid || saving || unchanged || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
         {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
