@@ -8,7 +8,7 @@ import type {
 } from '@/services/nativeLabeling';
 import { legacyProjectSpecRequest } from '@/services/projectCompatibility.mjs';
 import ProjectSampleEditor from './ProjectSampleEditor';
-import { imageBusinessPresets } from './imageBusinessPresets';
+import BusinessTemplatePicker from './BusinessTemplatePicker';
 import styles from './annotationWorkspace.less';
 
 export default function LegacyProjectSettings({
@@ -38,9 +38,7 @@ export default function LegacyProjectSettings({
   const dirty = useRef(false);
   const savingLock = useRef(false);
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
-  const presets = imageBusinessPresets.filter(
-    (preset) => preset.taskType === project.taskType,
-  );
+
   useEffect(() => {
     setLabels((version?.labels || []).map((label) => ({ ...label })));
     setInstructions(version?.instructions || '');
@@ -145,87 +143,24 @@ export default function LegacyProjectSettings({
           />
         </div>
         {error && <Alert type="error" showIcon message={error} />}
-        {!locked && presets.length > 0 && (
-          <section className={styles.businessTemplateSection}>
-            <div className={styles.businessTemplateHeading}>
-              <div>
-                <Typography.Text strong>选择业务模板</Typography.Text>
-                <Typography.Text type="secondary">
-                  先浏览适用场景和预设标签，再决定是否使用；模板内容可继续修改。
-                </Typography.Text>
-              </div>
-              {presetId && <span className={styles.templateApplied}>已应用模板</span>}
-            </div>
-            <div className={styles.businessTemplateGrid}>
-              {presets.map((preset) => {
-                const applied = presetId === preset.id;
-                return (
-                  <Card
-                    key={preset.id}
-                    size="small"
-                    className={`${styles.businessTemplateCard} ${applied ? styles.businessTemplateCardApplied : ''}`}
-                  >
-                    <div className={styles.businessTemplateCardTop}>
-                      <div>
-                        <Typography.Text strong>{preset.name}</Typography.Text>
-                        <Typography.Text type="secondary">
-                          {preset.id === 'bearing-quality'
-                            ? '检查轴承表面状态，区分合格与不合格。'
-                            : preset.id === 'helmet-use'
-                              ? '判断图中人员是否佩戴安全帽，并标记无法判断的情况。'
-                              : '为图像选择适用的分类标签。'}
-                        </Typography.Text>
-                      </div>
-                      {applied && <span className={styles.templateApplied}>当前配置</span>}
-                    </div>
-                    <div className={styles.templateFeatureRow}>
-                      <span>{preset.taskType === 'IMAGE_MULTILABEL' ? '整图多标签' : '整图单标签'}</span>
-                      <span>图片分类</span>
-                    </div>
-                    <div className={styles.templateLabelPreview}>
-                      {preset.labels.map((label) => <span key={label.id}>{label.name}</span>)}
-                      <Typography.Text type="secondary">{preset.labels.length} 个预设标签</Typography.Text>
-                    </div>
-                    <Button
-                      type={applied ? 'default' : 'primary'}
-                      block
-                      disabled={saving || applied}
-                      aria-pressed={applied}
-                      onClick={() => {
-                        setPresetId(preset.id);
-                        setLabels(preset.labels.map((label) => ({ ...label })));
-                        setInstructions(preset.instructions);
-                        dirty.current = true;
-                      }}
-                    >
-                      {applied ? '已应用' : '使用此模板'}
-                    </Button>
-                  </Card>
-                );
-              })}
-              <div className={styles.manualTemplateCard}>
-                <div className={styles.manualTemplateCopy}>
-                  <Typography.Text strong>自行配置</Typography.Text>
-                  <Typography.Text type="secondary">
-                    不使用业务预设，从空白标签和说明开始设置。
-                  </Typography.Text>
-                </div>
-                <Button
-                  type="link"
-                  disabled={saving || (!presetId && labels.length === 0 && !instructions)}
-                  onClick={() => {
-                    setPresetId(undefined);
-                    setLabels([]);
-                    setInstructions('');
-                    dirty.current = true;
-                  }}
-                >
-                  清空预设
-                </Button>
-              </div>
-            </div>
-          </section>
-        )}
+        <BusinessTemplatePicker
+          project={project} samples={samples}
+          templateId={version?.templateId || project.templateId || (project.taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel' : 'image-classification')}
+          templateVersion={version?.templateVersion || project.templateVersion || '1.0.0'}
+          selectedId={presetId} disabled={locked || saving}
+          hasUnsavedChanges={() => dirty.current}
+          onApply={(preset) => {
+            setPresetId(preset.id);
+            setLabels(preset.labels.map((label) => ({ ...label })));
+            setInstructions(preset.instructions);
+            setAllowEmpty(!!preset.completion?.allowEmpty);
+            dirty.current = true;
+          }}
+          onClear={() => {
+            setPresetId(undefined); setLabels([]); setInstructions(''); setAllowEmpty(false);
+            dirty.current = true;
+          }}
+        />
         <div className={styles.specField}>
           <Typography.Title level={5}>标签设置</Typography.Title>
           <Space direction="vertical" style={{ width: '100%' }}>

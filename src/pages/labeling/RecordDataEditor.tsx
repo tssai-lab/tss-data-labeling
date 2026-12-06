@@ -1,3 +1,5 @@
+import { annotationId } from '@/services/annotationId.mjs';
+import { useSaveNotification } from './useSaveNotification';
 import { Alert, Button, Card, Input, Select, Space, Spin, Tag, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -73,10 +75,10 @@ export default function RecordDataEditor({
   const [retryVersion, setRetryVersion] = useState(0);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
+  const saveNotification = useSaveNotification();
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<{ path: string; start: number; end: number }>();
-  const [entityLabelId, setEntityLabelId] = useState(entityLabels[0]?.id || '');
+  const [entityLabelIds, setEntityLabelIds] = useState<Record<string, string>>({});
   const [relationLabelId, setRelationLabelId] = useState(relationLabels[0]?.id || '');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -89,6 +91,8 @@ export default function RecordDataEditor({
   const textareas = useRef<Record<string, HTMLTextAreaElement | null>>({});
   const fields = useMemo(() => fieldsOf(input?.record), [input?.record]);
   const selectableFields = fields.filter((field) => typeof field.value === 'string');
+
+  useEffect(() => { setEntityLabelIds({}); setSelection(undefined); }, [path, resultSchemaId]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -111,18 +115,16 @@ export default function RecordDataEditor({
       notes: result?.notes || '',
     });
     setDirty(false);
-    setNotice('');
   }, [path, result, resultSchemaId]);
 
   useEffect(() => {
-    onGuard?.(() => !dirty || window.confirm('当前标注尚未保存，确认离开？'));
+    onGuard?.(() => !saving && (!dirty || window.confirm('当前标注尚未保存，确认离开？')));
     return () => onGuard?.(() => true);
-  }, [dirty, onGuard]);
+  }, [dirty, saving, onGuard]);
 
   const update = (next: RecordResult) => {
     setValue(next);
     setDirty(true);
-    setNotice('');
   };
   const save = async (done: boolean) => {
     if (!onSave || readOnly || saving) return;
@@ -141,7 +143,7 @@ export default function RecordDataEditor({
       await onSave(saved, done);
       setValue(saved);
       setDirty(false);
-      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
+      saveNotification.saved(done);
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
@@ -149,19 +151,29 @@ export default function RecordDataEditor({
     }
   };
   const addEntity = (field: Field) => {
+    if (readOnly || saving) return;
     const textarea = textareas.current[field.path];
     const text = field.value;
-    if (!textarea || typeof text !== 'string' || !entityLabelId) return;
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    if (start >= end) {
+    const labelId = entityLabelIds[field.path] || entityLabels[0]?.id;
+    if (!textarea || typeof text !== 'string') {
+      setError('请选择文本字段');
+      return;
+    }
+    if (!labelId || !entityLabels.some((label) => label.id === labelId)) {
+      setError('请先选择有效的实体类型');
+      return;
+    }
+    const selected = selection?.path === field.path ? selection : undefined;
+    const start = selected?.start ?? textarea.selectionStart;
+    const end = selected?.end ?? textarea.selectionEnd;
+    if (start >= end || start < 0 || end > text.length) {
       setError('先在文本中选中一个实体片段');
       return;
     }
-    update({
-      ...value,
-      entities: [...value.entities, { id: `entity-${crypto.randomUUID()}`, path: field.path, start, end, labelId: entityLabelId }],
-    });
+    setError('');
+    update({ ...value, entities: [...value.entities, {
+      id: annotationId(), path: field.path, start, end, labelId,
+    }] });
     setSelection(undefined);
   };
   const addRelation = () => {
@@ -182,7 +194,6 @@ export default function RecordDataEditor({
       {navigation}
       {instructions?.trim() && <Alert showIcon type="info" message="标注说明" description={instructions} />}
       {error && <Alert showIcon type="error" message={error} />}
-      {notice && <Alert type="success" message={notice} />}
       <Card title={input.displayName || input.sourcePath || '记录样本'} extra={<Tag>{mode === 'entity' ? '实体抽取' : '关系标注'}</Tag>}>
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
           {fields.map((field) => {
@@ -204,8 +215,8 @@ export default function RecordDataEditor({
                     />
                     {!readOnly && entityLabels.length > 0 && (
                       <Space wrap style={{ marginTop: 8 }}>
-                        <Select aria-label="实体类型" value={entityLabelId || undefined} onChange={setEntityLabelId} style={{ minWidth: 160 }} options={entityLabels.map((label) => ({ value: label.id, label: label.name }))} />
-                        <Button disabled={selection?.path !== field.path || !selection || selection.start >= selection.end} onClick={() => addEntity(field)}>标记所选实体</Button>
+                        <Select aria-label="实体类型" value={entityLabels.some((label) => label.id === entityLabelIds[field.path]) ? entityLabelIds[field.path] : entityLabels[0]?.id} onChange={(id) => setEntityLabelIds((current) => ({ ...current, [field.path]: id }))} style={{ minWidth: 160 }} options={entityLabels.map((label) => ({ value: label.id, label: label.name }))} />
+                        <Button disabled={selection?.path !== field.path || !selection || selection.start >= selection.end} onMouseDown={(event) => event.preventDefault()} onClick={() => addEntity(field)}>标记所选实体</Button>
                         {selection?.path === field.path && selection.start < selection.end && <Typography.Text type="secondary">已选中：{typeof field.value === 'string' ? field.value.slice(selection.start, selection.end) : ''}</Typography.Text>}
                       </Space>
                     )}

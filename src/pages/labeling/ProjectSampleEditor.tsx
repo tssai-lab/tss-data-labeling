@@ -1,3 +1,4 @@
+import { nativeEditorResult } from './nativeEditorResult';
 import { Alert, Button, Spin } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -142,14 +143,14 @@ export default function ProjectSampleEditor({
     return (
       <TimeSeriesWindowEditor
         path={`/projects/${project.projectId}/samples/${sampleId}/data`}
-        result={result?.result}
+        result={nativeEditorResult(result)}
         allowEmpty={!!version.editorConfig?.completion?.allowEmpty}
         resultSchemaVersion={version.templateVersion || '2.0.0'}
         labels={version.labels}
         readOnly={!onSave}
         instructions={version.instructions}
         onGuard={onGuard}
-        onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
+        onSave={onSave ? async (value) => onSave(value) : undefined}
       />
     );
   if (!legacy && ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(templateId)) {
@@ -157,7 +158,7 @@ export default function ProjectSampleEditor({
     return <RecordDataEditor
       path={`/projects/${project.projectId}/samples/${sampleId}/data`}
       mode={structured ? 'entity' : 'relation'}
-      result={result?.result}
+      result={nativeEditorResult(result)}
       resultSchemaId={version.resultSchemaId || ''}
       entityLabels={version.editorConfig.entityLabels || []}
       relationLabels={structured ? [] : version.labels}
@@ -165,7 +166,7 @@ export default function ProjectSampleEditor({
       readOnly={!onSave}
       allowEmpty={version.editorConfig.completion?.allowEmpty}
       onGuard={onGuard}
-      onSave={onSave ? async (value) => onSave({ result: value }) : undefined}
+      onSave={onSave ? async (value) => onSave(value) : undefined}
     />;
   }
   if (!legacy)
