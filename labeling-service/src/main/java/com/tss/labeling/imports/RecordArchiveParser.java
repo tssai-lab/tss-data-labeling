@@ -61,7 +61,11 @@ public class RecordArchiveParser {
                     UUID resource=UUID.nameUUIDFromBytes((batch+"\nsource:"+name).getBytes(StandardCharsets.UTF_8));
                     String sourceHash=ImportStorage.sha256(temporary);
                     for(var failure:parsed.path("errors")) {
-                        if(errors.size()<settings.maxErrors()) errors.add(new ArchiveParser.FileError(name+"#row-"+failure.path("row").asText(),"INVALID_RECORD",failure.path("error").asText()));
+                        String location=name;
+                        if(failure.hasNonNull("sheet")) location+="#sheet-"+failure.path("sheet").asText();
+                        if(failure.path("row").asLong()>0) location+="#row-"+failure.path("row").asLong();
+                        if(errors.size()<settings.maxErrors()) errors.add(new ArchiveParser.FileError(location,
+                                failure.path("code").asText("INVALID_RECORD"),failure.path("error").asText()));
                     }
                     errorCount+=parsed.path("errorCount").asInt(parsed.path("errors").size());
                     for(var record:parsed.path("records")) {

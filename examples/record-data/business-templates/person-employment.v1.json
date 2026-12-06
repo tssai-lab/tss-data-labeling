@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "businessTemplateId": "person-employment",
+  "businessTemplateVersion": "1.0.0",
+  "name": "人员任职关系",
+  "description": "在文档字段或实体之间建立人员任职于组织的关系。",
+  "categoryId": "semi-structured",
+  "pluginId": "semi-structured-relation-annotation",
+  "pluginVersion": "1.0.0",
+  "specification": {
+    "taskType": "SEMI_STRUCTURED",
+    "templateId": "semi-structured-relation-annotation",
+    "templateVersion": "1.0.0",
+    "schemaVersion": "semi-structured-relation-result-v1",
+    "labels": [
+      {
+        "id": "works_for",
+        "name": "任职于"
+      }
+    ],
+    "instructions": "根据文档明确陈述的任职信息，标记“人员 → 任职于 → 组织”的有向关系。可直接选择人员姓名字段与组织名称字段作为端点，也可先在文本中标记人员、组织实体，再连接实体。关系起点是人员，终点是其任职组织；不要反向连接。仅有名称同时出现、客户往来、求职意向等不能作为任职依据，不推断或补写关系。本预设用于文档所描述时点的明确任职关系；离职或历史任职按项目说明另行处理。没有可确认关系时按项目空结果规则处理；本预设默认关闭空结果完成，负责人可在设置中调整。",
+    "editorConfig": {
+      "configVersion": 1,
+      "entityLabels": [
+        {
+          "id": "person",
+          "name": "人员"
+        },
+        {
+          "id": "organization",
+          "name": "组织"
+        }
+      ],
+      "validation": {
+        "schema": {},
+        "fieldMapping": {},
+        "blockOnErrors": false
+      },
+      "completion": {
+        "allowEmpty": false
+      }
+    }
+  }
+}
