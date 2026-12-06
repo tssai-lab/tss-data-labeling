@@ -2642,6 +2642,28 @@ class ImportIntegrationTest {
     }
 
     @Test
+    void upgradesPreviouslyAppliedBusinessTemplateMigrationsToAiStageProgress() throws Exception {
+        String database = "upgrade_" + UUID.randomUUID().toString().replace("-", "");
+        try (var connection = PG.getPostgresDatabase().getConnection();
+                var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + database);
+        }
+        String url = "jdbc:postgresql://127.0.0.1:" + PG.getPort() + "/" + database + "?currentSchema=labeling";
+        var config = org.flywaydb.core.Flyway.configure()
+                .dataSource(url, "postgres", "")
+                .schemas("labeling")
+                .defaultSchema("labeling");
+        var previous = config.target("46").load();
+        previous.migrate();
+        assertEquals("46", previous.info().current().getVersion().getVersion());
+
+        var upgraded = config.target("47").load();
+        assertEquals(1, upgraded.migrate().migrationsExecuted);
+        upgraded.validate();
+        assertEquals("47", upgraded.info().current().getVersion().getVersion());
+    }
+
+    @Test
     void timeSeriesWindowWorkerUsesLeasedSlicesAndTheSameCompletionValidator() throws Exception {
         String project = timeSeriesWindowProject();
         String batch = uploaded(project,
