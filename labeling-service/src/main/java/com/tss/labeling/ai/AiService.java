@@ -800,6 +800,9 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "MODEL_OUTPUT_INVALID_WINDOWS" -> "模型返回的时序窗口结构无效。";
             case "MODEL_OUTPUT_EMPTY_WINDOWS" -> "模型未返回时间窗口，当前规范要求至少标注一个窗口。";
             case "MODEL_OUTPUT_INVALID_WINDOW_BOUNDS" -> "模型返回的窗口端点不在样本时间轴上，或起点未早于终点。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_TYPE" -> "模型返回的窗口端点不是整数采样点编号。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_RANGE" -> "模型返回的窗口端点编号超出了样本时间轴范围。";
+            case "MODEL_OUTPUT_WINDOW_INDEX_ORDER" -> "模型返回的窗口起点必须早于终点，不能相同或倒序。";
             case "MODEL_LABEL_UNMAPPED" -> "模型返回的标签不在本轮标注规范的候选标签中。";
             case "MODEL_OUTPUT_TOO_LARGE" -> "模型服务返回的响应超过 1 MiB 大小限制。";
             case "MODEL_OUTPUT_TRUNCATED" -> "模型因达到输出长度限制而截断了答案。";

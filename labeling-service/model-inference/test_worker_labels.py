@@ -41,7 +41,7 @@ class WorkerLabelsTest(unittest.TestCase):
         with patch.object(online_model, "predict", side_effect=[
             {"windows": [{"startIndex": 1, "endIndex": 2, "labelId": "spike"}]},
             {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
-        ]) as predict:
+        ]) as predict, patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
             worker.execute({"executionId": str(execution_id), **lease, "templateId": "time-series-window",
                             "templateVersion": "2.0.0", "onlineModel": {"protocol": "openai-chat"},
                             "labels": [{"id": "spike", "name": "尖峰"}],
@@ -55,9 +55,28 @@ class WorkerLabelsTest(unittest.TestCase):
                                         {"id": "prediction-0", "startTime": times[1], "endTime": times[2], "labelId": "spike"}]},
                                     confidence=None))
         worker.call.assert_any_call("PUT", f"{root}/outputs/{bad}", dict(lease, status="FAILED",
-                                    errorCode="MODEL_OUTPUT_INVALID_WINDOW_BOUNDS",
+                                    errorCode="MODEL_OUTPUT_WINDOW_INDEX_RANGE",
                                     errorMessage="Model inference or candidate validation failed"))
+        detail = json.loads(diagnostics.getvalue().split(": ", 1)[1])
+        self.assertEqual(detail["samplePath"], f"{root}/samples/{bad}")
+        self.assertEqual(detail["startIndex"], {"type": "int", "value": 1})
+        self.assertEqual(detail["endIndex"], {"type": "int", "value": 3})
+        self.assertEqual(detail["lastIndex"], 2)
         worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
+    def test_native_time_series_distinguishes_order_from_type_and_omits_model_text(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        worker.call = Mock(return_value={"inputFormat": "time-series-window-input-v2",
+                                        "series": {"time": [0, 1000], "value": [1, 1]}})
+        execution = {"labels": [{"id": "spike", "name": "尖峰"}], "onlineModel": {"protocol": "openai-chat"}}
+        for start, end, code in [(1, 0, "MODEL_OUTPUT_WINDOW_INDEX_ORDER"),
+                                 ("untrusted model text", 1, "MODEL_OUTPUT_WINDOW_INDEX_TYPE")]:
+            with self.subTest(code=code), patch("sys.stderr", new_callable=io.StringIO) as diagnostics, \
+                    patch.object(online_model, "predict", return_value={
+                        "windows": [{"startIndex": start, "endIndex": end, "labelId": "spike"}]}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.annotate_time_series("/sample", {"generation": 1}, execution)
+                self.assertNotIn("untrusted model text", diagnostics.getvalue())
 
     def test_native_time_series_empty_result_follows_frozen_completion_rule(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
