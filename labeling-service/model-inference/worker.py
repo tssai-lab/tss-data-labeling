@@ -217,8 +217,24 @@ class Worker:
             if not isinstance(window, dict) or window.keys() != {"startIndex", "endIndex", "labelId"}:
                 raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
             start, end, label = window["startIndex"], window["endIndex"], window["labelId"]
-            if type(start) is not int or type(end) is not int or not 0 <= start < end < len(times):
-                raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOW_BOUNDS")
+            boundary_error = None
+            if type(start) is not int or type(end) is not int:
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_TYPE"
+            elif not (0 <= start < len(times) and 0 <= end < len(times)):
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_RANGE"
+            elif start >= end:
+                boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_ORDER"
+            if boundary_error:
+                endpoints = {
+                    name: {"type": type(value).__name__,
+                           "value": value if type(value) is int and value.bit_length() <= 53 else None}
+                    for name, value in (("startIndex", start), ("endIndex", end))
+                }
+                diagnostic = {"samplePath": path, "generation": lease["generation"],
+                              "window": index, "lastIndex": len(times) - 1,
+                              "code": boundary_error, **endpoints}
+                print(f"Invalid time window: {json.dumps(diagnostic)}", file=sys.stderr, flush=True)
+                raise OnlineModelError(boundary_error)
             if not isinstance(label, str) or label not in label_ids:
                 raise OnlineModelError("MODEL_LABEL_UNMAPPED")
             windows.append({"id": f"prediction-{index}", "startTime": times[start],
