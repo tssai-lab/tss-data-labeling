@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
+import { AnnotationInstructions } from './recordEditing';
 
 type SeriesTask = {
   id?: string;
@@ -27,7 +28,8 @@ type TimeWindow = {
   endTime: number;
   labelId: string;
 };
-export type WindowResult = { schemaVersion: string; windows: TimeWindow[] };
+import type { WindowResult } from '@/services/annotationResult';
+export type { WindowResult } from '@/services/annotationResult';
 
 export default function TimeSeriesWindowEditor({
   path,
@@ -165,9 +167,7 @@ export default function TimeSeriesWindowEditor({
     <>
       {navigation}
       <Card title={task?.meta?.displayName || '时序窗口标注'}>
-        {instructions && (
-          <Typography.Paragraph>{instructions}</Typography.Paragraph>
-        )}
+        <AnnotationInstructions instructions={instructions} />
         {error && (
           <Alert
             type="error"

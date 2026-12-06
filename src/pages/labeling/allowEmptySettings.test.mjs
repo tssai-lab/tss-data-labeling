@@ -26,6 +26,7 @@ for (const [taskType, component] of [
     const r = renderHooks(new URL(`./${component}.tsx`, import.meta.url), props, {
       antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Checkbox: 'Checkbox', Input: input, Select: 'Select', Space: 'Space', Typography: { Text: 'Text', Title: 'Title', Paragraph: 'Paragraph' } },
       '@/services/labeling': { operationKey: () => 'key', post: async (_path, body) => { sent.push(body); return { specVersionId: 'v2' }; } },
+      './FrozenResultEditor': { default: 'Preview' },
       './ProjectSampleEditor': { default: 'Preview' },
       './TimeSeriesWindowEditor': { default: 'Preview' },
       './RecordDataEditor': { default: 'Preview' },

@@ -1,0 +1,28 @@
+.workbench { display: flex; flex-direction: column; gap: 16px; min-width: 0;
+  :global(.annotation-instructions) { padding: 16px; border: 1px solid var(--label-edge, #dce4ed); border-radius: 8px; background: white; }
+  :global(.ant-card), :global(.ant-card-body) { min-width: 0; }
+}
+.metadata, .toolbar { margin-bottom: 16px; width: 100%; }
+.toolbar { margin-top: 16px; margin-bottom: 0; }
+.tableView { min-width: 0; width: 100%; overflow: hidden; }
+.cell { display: block; width: 100%; min-height: 40px; text-align: left; border: 1px solid transparent; padding: 8px; border-radius: 4px; color: inherit; background: transparent; cursor: pointer;
+  span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }
+  &:disabled { cursor: default; opacity: 1; }
+  &:focus-visible { outline: 2px solid #315cbb; outline-offset: 2px; }
+}
+.selectedCell { border-color: #315cbb; background: #eaf0ff; }
+.activeRow { background: #f6f8fc; }
+.markRow { display: flex; padding: 12px 0; border-bottom: 1px solid #e5eaf0; :global(.ant-select) { min-width: 160px; } }
+.documentGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.treePanel, .sourcePanel { min-width: 0; max-height: 640px; overflow: auto; border: 1px solid #dce4ed; padding: 16px; border-radius: 8px; background: white; }
+.treeNode { min-width: 0; margin: 4px 0; padding-left: 16px; border-left: 1px solid #e5eaf0; summary { cursor: pointer; overflow-wrap: anywhere; } }
+.leaf { padding: 12px; margin: 8px 0; border: 1px solid #e5eaf0; border-radius: 4px; min-width: 0; }
+.located { border-color: #315cbb; background: #f4f7ff; }
+.sourceText { white-space: pre-wrap; overflow-wrap: anywhere; font-family: Consolas, monospace; font-size: 13px; line-height: 1.8; cursor: text; margin: 0; mark { background: #fff1ad; } }
+.smallTabs { display: none; margin-bottom: 12px; }
+@media(max-width: 760px) {
+  .documentGrid { grid-template-columns: minmax(0, 1fr); }
+  .smallTabs { display: flex; }
+  .mobileHidden { display: none; }
+  .treePanel, .sourcePanel { max-height: 520px; padding: 12px; }
+}

@@ -1,9 +1,6 @@
-import { Button, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, Modal, Select, Space, Typography } from 'antd';
 import { useEffect, useState } from 'react';
-import ClassificationImageEditor from './ClassificationImageEditor';
-import MultilabelImageEditor from './MultilabelImageEditor';
-import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
-import RecordDataEditor from './RecordDataEditor';
+import FrozenResultEditor from './FrozenResultEditor';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 
 export default function HistoryAnnotation({ assignmentId, sampleId, entries, imageUrl }: {
@@ -17,18 +14,13 @@ export default function HistoryAnnotation({ assignmentId, sampleId, entries, ima
   const path = `/assignments/${assignmentId}/samples/${sampleId}/data`;
   return <>
     <Button onClick={() => setOpen(true)}>查看历史标注（{entries.length}）</Button>
-    <Modal title="历史标注（只读参考）" width="min(1200px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnClose>
+    <Modal title="历史标注（只读参考）" width="min(1200px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
       <Space direction="vertical" style={{ width: '100%' }}>
-        <Select style={{ minWidth: 360 }} value={entry.submissionId} onChange={setSelected}
+        <Select style={{ width: '100%' }} value={entry.submissionId} onChange={setSelected}
           options={entries.map((item) => ({ value: item.submissionId, label: `${item.annotatorName} · ${formatDisplayDateTime(item.submittedAt)} · 规范第 ${item.versionNo} 版` }))} />
         <Typography.Text type="secondary">{entry.instructions || '未填写标注说明'}。历史结果不会填入当前标注。</Typography.Text>
-        {open && (entry.templateId === 'image-classification' && imageUrl ?
-          <ClassificationImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelId || ''} disabled /> :
-          entry.templateId === 'image-multilabel' && imageUrl ?
-          <MultilabelImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelIds || []} disabled /> :
-          entry.templateId === 'time-series-window' ?
-          <TimeSeriesWindowEditor key={entry.submissionId} path={path} labels={entry.labels} result={entry.result?.result} resultSchemaVersion={entry.templateVersion} readOnly instructions={entry.instructions} /> :
-          <RecordDataEditor key={entry.submissionId} path={path} mode={entry.templateId === 'structured-entity-extraction' ? 'entity' : 'relation'} result={entry.result?.result} resultSchemaId={entry.resultSchemaId} entityLabels={entry.editorConfig?.entityLabels || []} relationLabels={entry.templateId === 'structured-entity-extraction' ? [] : entry.labels} readOnly />)}
+        {open && <FrozenResultEditor key={entry.submissionId} spec={entry} path={path}
+          imageUrl={imageUrl} result={entry.result} readOnly />}
       </Space>
     </Modal>
   </>;

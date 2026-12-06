@@ -24,7 +24,7 @@ import { hasProjectAnswer } from '@/services/projectCompatibility.mjs';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import AiDemoReview from './AiDemoReview';
 import type { DemoResult } from './NativeAi';
-import type { ReworkScope } from './NativePublish';
+import type { ReworkScope } from './publicationFlow';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import ReviewAudit from './ReviewAudit';
 import { reviewStatusName, sampleName } from './resultDisplay';
@@ -155,7 +155,7 @@ export default function NativeReview({
       }) as Record<string, string>
     )[status || ''] || reviewStatusName(status);
   };
-  const hasAnswer = (row: any) => hasProjectAnswer(row.result);
+  const hasAnswer = (row: any) => hasProjectAnswer(row.result, !!version?.editorConfig?.completion?.allowEmpty);
   const totalCount = submission?.items.length || 0;
   const answeredCount = submission?.items.filter(hasAnswer).length || 0;
   const acceptedCount =
@@ -278,7 +278,9 @@ export default function NativeReview({
           />
           <AiDemoReview
             projectId={project.projectId}
-            showImages={['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType)}
+            showImages={['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(
+              project.taskType,
+            )}
             results={aiResults}
             onChange={onAiResultsChange}
             readOnly={locked}
@@ -351,8 +353,13 @@ export default function NativeReview({
                     <span>统计基于当前提交 · 点击卡片筛选样本</span>
                     {reworkItems.length > 0 && (
                       <Space wrap>
-                        <Tag color="orange">{reworkItems.length} 个样本待修正</Tag>
-                        <Button onClick={prepareRework} disabled={locked || busy}>
+                        <Tag color="orange">
+                          {reworkItems.length} 个样本待修正
+                        </Tag>
+                        <Button
+                          onClick={prepareRework}
+                          disabled={locked || busy}
+                        >
                           准备重标任务
                         </Button>
                       </Space>
