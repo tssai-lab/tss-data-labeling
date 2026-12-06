@@ -118,7 +118,7 @@ public class RecordDataPlugin implements TaskPlugin {
             }
         }
         var names=new LinkedHashMap<String,String>();
-        for(String key:List.of("label","annotator","reviewer","updated_at","sampleId","annotations")) {
+        for(String key:List.of("label","annotator","reviewer","updated_at","sampleId","annotations","submittedAt","reviewedAt","exportedAt","specVersionId","resultId","inputHash","exportContractVersion")) {
             String name=key;
             while(fields.contains(name)) name="_"+name;
             names.put(key,name);fields.add(name);
@@ -126,7 +126,7 @@ public class RecordDataPlugin implements TaskPlugin {
         for(var row:rows) {
             JsonNode input=(JsonNode)row.get("input"),result=(JsonNode)row.get("result");
             var sidecar=s.json.createObjectNode();
-            for(String key:List.of("sampleId","sourcePath","inputHash","specVersionId","resultId","reviewRevision","annotator","reviewer","updated_at"))
+            for(String key:List.of("exportContractVersion","sampleId","sourcePath","batchId","inputHash","specVersionId","resultId","reviewRevision","taskType","pluginId","pluginVersion","inputSchemaId","resultSchemaId","annotator","reviewer","updated_at","submittedAt","reviewedAt","exportedAt","modelVersion"))
                 sidecar.set(key,s.json.valueToTree(row.get(key)));
             sidecar.set("source",input.deepCopy());sidecar.set("annotations",result);
             annotations.append(s.write(sidecar)).append('\n');originals.append(s.write(input.path("record"))).append('\n');
@@ -134,7 +134,7 @@ public class RecordDataPlugin implements TaskPlugin {
             if(structured()) {
                 var record=(ObjectNode)input.path("record").deepCopy();
                 if (result.hasNonNull("labelId")) record.set(names.get("label"),result.path("labelId"));
-                for(String key:List.of("annotator","reviewer","updated_at","sampleId")) record.set(names.get(key),s.json.valueToTree(row.get(key)));
+                for(String key:List.of("annotator","reviewer","updated_at","sampleId","submittedAt","reviewedAt","exportedAt","specVersionId","resultId","inputHash","exportContractVersion")) record.set(names.get(key),s.json.valueToTree(row.get(key)));
                 record.set(names.get("annotations"),result);exported.add(record);
             }
         }
@@ -158,7 +158,6 @@ public class RecordDataPlugin implements TaskPlugin {
         return new ExportData("records.csv",csv.toString().getBytes(StandardCharsets.UTF_8),sidecars);
     }
     private static String cell(String value) {
-        if(value.matches("^[\\s]*[=+@-].*")) value="'"+value;
-        return "\""+value.replace("\"","\"\"")+"\"";
+        return ExportContract.csvCell(value);
     }
 }

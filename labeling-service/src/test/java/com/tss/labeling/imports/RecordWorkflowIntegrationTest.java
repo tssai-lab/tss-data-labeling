@@ -135,13 +135,19 @@ class RecordWorkflowIntegrationTest {
         postApi("/submissions/"+submission+"/review/decide",Map.of("action","ACCEPT"),200);
         String snapshot=postApi("/projects/"+project+"/final-snapshots",Map.of("name","记录成果","specVersionId",spec,"sampleIds",List.of(sample)),201).path("finalSnapshotId").asText();
         for(String exportFormat:table?List.of("structured-csv-zip","structured-jsonl-zip","structured-parquet-zip"):List.of("documents-jsonl-sidecar-zip")) {
-            String export=postApi("/projects/"+project+"/exports",Map.of("format",exportFormat,"includeOriginals",false,"finalSnapshotIds",List.of(snapshot)),202).path("exportId").asText();
+            String export=postApi("/projects/"+project+"/exports",Map.of("format",exportFormat,"includeOriginals",true,"finalSnapshotIds",List.of(snapshot)),202).path("exportId").asText();
             exports.runOnce();assertEquals("SUCCEEDED",getApi("/exports/"+export).path("status").asText());
             byte[] archive=mvc.perform(get(API+"/exports/"+export+"/download").header("Authorization","Bearer owner")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
             Map<String,byte[]> files=new HashMap<>();try(var zip=new ZipInputStream(new ByteArrayInputStream(archive),StandardCharsets.UTF_8)) { for(var entry=zip.getNextEntry();entry!=null;entry=zip.getNextEntry())files.put(entry.getName(),zip.readAllBytes()); }
             var sidecar=json.readTree(new String(files.get("annotations.jsonl"),StandardCharsets.UTF_8));
             assertEquals(sample,sidecar.path("sampleId").asText());assertEquals(result,sidecar.path("annotations"));
             assertFalse(sidecar.path("reviewer").isNull());assertFalse(sidecar.path("annotator").isNull());
+            assertEquals("1.0.0",sidecar.path("exportContractVersion").asText());
+            assertFalse(sidecar.path("submittedAt").isNull());assertFalse(sidecar.path("reviewedAt").isNull());
+            var manifest=json.readTree(files.get("manifest.json"));
+            assertEquals(1,manifest.path("pluginVersions").size());
+            assertEquals(1,manifest.path("dataVersions").size());
+            for(var original:manifest.path("originalFiles")) assertArrayEquals(source,files.get(original.path("path").asText()));
             assertTrue(json.readTree(files.get("manifest.json")).path("files").toString().contains("annotations.jsonl"));
             if(!table) { String exportedDocument=new String(files.get("documents.jsonl"),StandardCharsets.UTF_8);
                 assertTrue(exportedDocument.contains(json.writeValueAsString(input.path("record"))));

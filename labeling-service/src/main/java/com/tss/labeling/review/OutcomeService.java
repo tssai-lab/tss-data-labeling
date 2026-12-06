@@ -87,8 +87,17 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
 
     @Transactional
     public JsonNode createFinalSnapshot(ActorContext actor, UUID project, FinalInput input, String key) {
+        return freezeSnapshot(actor, project, input, key, false);
+    }
+
+    @Transactional
+    public JsonNode freezeForExport(ActorContext actor, UUID project, FinalInput input, String key) {
+        return freezeSnapshot(actor, project, input, key, true);
+    }
+
+    private JsonNode freezeSnapshot(ActorContext actor, UUID project, FinalInput input, String key, boolean reuse) {
         lockOwner(actor,project);
-        String op = "POST:/projects/" + project + "/final-snapshots", hash = hash(write(input));
+        String op = "POST:/projects/" + project + (reuse ? "/deliveries/snapshot" : "/final-snapshots"), hash = hash(write(input));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
         mutable(project);
@@ -196,7 +205,7 @@ ORDER BY r.sample_id,r.spec_version_id LIMIT ?
             JsonNode result = read((String) candidate.get("content"));
             var provenance = new LinkedHashMap<String,Object>();
             provenance.put("reviewer",rev.get("reviewed_by"));
-            provenance.put("updated_at",String.valueOf(rev.get("updated_at")));
+            provenance.put("updated_at",com.tss.labeling.plugins.ExportContract.timestamp(rev.get("updated_at")));
             provenance.put("annotator",candidate.get("source_actor"));
             provenance.put("annotatorProviderId",candidate.get("annotator_provider_id"));
             provenance.put("annotatorProviderVersion",candidate.get("annotator_provider_version"));
@@ -231,8 +240,14 @@ WHERE previous.project_id=? AND previous.id<>? AND previous.scope_hash=?
 LIMIT 1
 """, rs -> rs.next() ? rs.getObject(1, UUID.class) : null,
                 project, snapshotId, hash(write(bindings)), ids.size(), snapshotId);
-        if (duplicate != null)
-            throw error(409, "DUPLICATE_FINAL_SNAPSHOT", "相同标注内容的成果版本已存在，请修改已有版本名称");
+        if (duplicate != null) {
+            if (!reuse)
+                throw error(409, "DUPLICATE_FINAL_SNAPSHOT", "相同标注内容的成果版本已存在，请修改已有版本名称");
+            // 内容相同则复用历史成果，不改名、不覆盖已冻结内容。
+            db.update("DELETE FROM final_snapshot_item WHERE snapshot_id=?", snapshotId);
+            db.update("DELETE FROM final_snapshot WHERE id=?", snapshotId);
+            snapshotId = duplicate;
+        }
         JsonNode response = finalSnapshotView(snapshotId);
         remember(actor.actorId(), op, key, hash, snapshotId, response);
         return response;

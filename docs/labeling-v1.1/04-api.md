@@ -40,7 +40,7 @@
 
 四类方式各自使用冻结的输入/结果契约；时序窗口输入为严格递增的毫秒时间轴与对应数值列，结果为 `schemaVersion=2.0.0` 的 `windows`。站点日 ZIP 是该插件的输入适配来源，旧日标签/异常点/区间 annotations 契约不再作为当前窗口任务接口。历史领域草案见 [能耗说明](07-energy-requirements.md)，不能按旧示例调用新插件。
 
-原生记录任务由平台记录适配器处理，图像方式使用图片输入。完成规则由冻结规范的 `completion.allowEmpty` 与插件共同校验，默认不允许空结果；草稿允许未完成，整包提交仍要求所有成员明确完成。参考结果不初始化本轮草稿。人工席位提交后需求方可立即审核，无需等其他席位结束。
+原生记录任务由平台记录适配器处理，图像方式使用图片输入。四个大类均可在标注设置中配置 `editorConfig.completion.allowEmpty`；完成规则由冻结规范的该字段与插件共同校验，默认不允许空结果；草稿允许未完成，整包提交仍要求所有成员明确完成。参考结果不初始化本轮草稿。人工席位提交后需求方可立即审核，无需等其他席位结束。
 
 迁移：当前源码包含 V1—V38、V40—V44（没有 V39）。V15—V23 增加 owner 工作流、原生输入和异步导出；V24 起绑定插件版本，后续迁移增加在线模型连接、单样本唯一确认、历史项目归档等能力。具体迁移见[数据库设计](03-database.md)。应用前必须核对目标环境 Flyway 历史、checksum 和数据状态，并按发布说明备份；本地迁移文件存在不代表服务器已经应用。不得使用 `repair`、`clean` 或 `CASCADE` 绕过不一致。
 
@@ -585,7 +585,7 @@ POST `/projects/{id}/results/{resultId}/revisions`，owner + 幂等键：
 
 resultFormat 可省略并由冻结规范推导；提供时须匹配。返回200 `{resultId,parentResultId,sourceKind:"OWNER",reviewRevision}`。保留父答案，只增新候选和审计，当前审核改 PENDING、revision+1，需另行确认；父答案保留历史但不再是当前可审核版本。新候选不继承模型置信度。图片和能耗共用此接口。
 
-POST `/projects/{id}/final-snapshots`，owner + 幂等键：当前成果页面只提交 `{name}`，服务端在项目锁内汇总所有规范中的唯一已确认结果并固化。兼容显式范围 `{name,specVersionId,selectionId}`（FINALIZE）、`{name,specVersionId,sampleIds}` 或 `{name,selections:[{sampleId,specVersionId}]}`，这些范围模式不能混用。固定选择仍校验 resultId/reviewRevision/当前采用指针及范围条件；所有进入成果的条目必须为 ACCEPTED。当前默认全局模式允许固定已交回并确认的结果，不必等待其他席位结束。
+POST `/projects/{id}/final-snapshots`，owner + 幂等键：兼容手动保存接口提交 `{name}`，服务端在项目锁内汇总所有规范中的唯一已确认结果并固化。兼容显式范围 `{name,specVersionId,selectionId}`（FINALIZE）、`{name,specVersionId,sampleIds}` 或 `{name,selections:[{sampleId,specVersionId}]}`，这些范围模式不能混用。固定选择仍校验 resultId/reviewRevision/当前采用指针及范围条件；所有进入成果的条目必须为 ACCEPTED。当前默认全局模式允许固定已交回并确认的结果，不必等待其他席位结束。
 
 快照详情包含 finalSnapshotId/projectId/specVersionId/name/scopeHash/createdAt/sampleCount/items；item 包含 sampleId、稳定 resultId（新快照）、sourceKind、submissionId、executionId、result、reviewRevision、sourcePath、contentHash。sourceKind 支持 HUMAN/AI/OWNER/AGGREGATION；旧快照 resultId 可为空。已生成快照永不因后续修订或再次发布而变化。
 
@@ -621,6 +621,15 @@ GET `/aggregations/{id}` 与 GET `/aggregations/{id}/items?limit&cursor` 用于�
 
 ## 11. 正式成果导出（已实现）
 
+当前页面以“选择格式 → 生成导出包”为主流程，不要求用户先保存成果版本。名称可选，原始数据集默认勾选；历史成果可选作再次导出的范围。
+
+- GET `/projects/{id}/plugin-export-formats`：owner 读取当前全项目已确认结果对应插件的格式交集；无已确认结果时返回空格式列表，不创建成果。
+- POST `/projects/{id}/deliveries`：owner + `Idempotency-Key`，请求 `{name?,format,includeOriginals}`，返回 202 `{snapshot,export}`。名称留空由服务端生成；项目锁内冻结当前已确认样本，相同样本、规范与结果复用旧成果并保留原名。冻结与导出任务创建在同一事务内，格式不支持等失败整体回滚，同键同请求重试不重复建成果或导出任务。
+- GET `/projects/{id}/exports`：分页返回项目所有交付记录；每条增加 `finalSnapshotIds` 与去重后的 `sampleCount`，前端关联成果名称，可下载、查看明细、改名；仍支持 `snapshotId` 参数过滤。
+- 历史成果默认折叠展示；改名不改变其内容，已有导出记录的成果不能删除。完成项目移至“项目更多操作”，与导出分开。
+
+以下已固定成果的导出接口继续保留，用于历史成果重新导出：
+
 POST `/projects/{id}/exports`，owner + 幂等键：
 
 ```json
@@ -633,9 +642,9 @@ POST `/projects/{id}/exports`，owner + 幂等键：
 
 GET `/exports/{id}/download` 每次重新检查 owner，返回真正 `application/zip` 二进制和附件文件名，私有 no-store；未成功409 EXPORT_NOT_READY、7天过期410 EXPORT_EXPIRED、他人404。过期归档不再下载，数据回收需另定保留策略。元数据含 ZIP sha256，downloadUrl 只在成功时非空；它不是公开授权 URL。
 
-图片分类专用格式输出 `results.csv`，通用 JSON/精简 JSON/CSV 与时序、结构化、半结构化格式由各自插件提供。每条导出保留样本、来源规范、结果、标注人、审核人及更新时间等可用追溯字段，CSV 文本单元格防公式注入。跨规范按 `specifications/{specVersionId}/` 分组，避免同标签 ID 在不同版本中含义不同；每组独立采用对应标签定义。
+图像插件新增 `JSONL`（`results.jsonl`），时序窗口插件新增 `time-series-window-csv-zip`（`windows.csv`）。图片分类专用格式输出 `results.csv`，通用 JSON/精简 JSON/CSV 与时序、结构化、半结构化格式由各自插件提供。每条导出保留样本、来源规范、结果、标注人、审核人及更新时间等可用追溯字段，CSV 文本单元格防公式注入。跨规范按 `specifications/{specVersionId}/` 分组，避免同标签 ID 在不同版本中含义不同；每组独立采用对应标签定义。
 
-manifest 包含 schemaVersion/exportId/projectId/format/finalSnapshotIds/sampleCount/files[path,sha256,sizeBytes]、specifications、finalSnapshots、exportedBy、createdAt。包含原文件时增加 originals 与 originalFiles 清单。已固定成果及其导出不因后续取消确认或修订改变。
+manifest 包含 schemaVersion/exportId/projectId/format/finalSnapshotIds/sampleCount/files[path,sha256,sizeBytes]、specifications、finalSnapshots、exportedBy、createdAt。包含原文件时增加 originals 与 originalFiles 清单。已固定成果及其导出不因后续取消确认或修订改变。新建导出的 manifest 使用 schemaVersion 1.1.0，增加 exportContract、dataVersions、labelVersions、pluginVersions、modelVersions；公共时间区分 submittedAt、reviewedAt、exportedAt，兼容保留 updated_at。字段定义、时间单位和原文件范围见[成果导出契约](11-export-contract.md)。
 
 ## 12. 编辑器现有路径与新边界
 
