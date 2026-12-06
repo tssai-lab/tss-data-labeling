@@ -67,7 +67,7 @@ public class PublicationGroupService {
                     input.specVersionId(), project);
             for (UUID connection : connections) {
                 chosen.put(connection, onlineModels.select(connection, (String) spec.get("task_type"),
-                        (String) spec.get("template_id"), (String) spec.get("template_version"), "REWORK".equals(input.intent())));
+                        (String) spec.get("template_id"), (String) spec.get("template_version")));
             }
         }
         var ids = scope.items().stream().map(ResultScopeService.Item::sampleId).toList();

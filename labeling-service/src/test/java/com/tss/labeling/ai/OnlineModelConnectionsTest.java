@@ -29,13 +29,13 @@ class OnlineModelConnectionsTest {
         when(db.queryForList(anyString(), eq(connection)))
                 .thenReturn(List.of(Map.of("configuration", "{\"model\":\"fixture\"}")));
 
-        when(db.queryForList(anyString(), eq("IMAGE_CLASSIFICATION"), eq(false), eq("image-classification@1.0.0")))
+        when(db.queryForList(anyString(), eq("IMAGE_CLASSIFICATION"), eq("image-classification@1.0.0")))
                 .thenReturn(List.of(Map.of("id", image)));
         assertEquals(image, manager.select(connection, "IMAGE_CLASSIFICATION", "image-classification", "1.0.0").workerId());
 
-        when(db.queryForList(anyString(), eq("IMAGE_CLASSIFICATION"), eq(false), eq("image-classification@2.0.0")))
+        when(db.queryForList(anyString(), eq("IMAGE_CLASSIFICATION"), eq("image-classification@2.0.0")))
                 .thenReturn(List.of());
-        when(db.queryForList(anyString(), eq(legacy), eq("IMAGE_CLASSIFICATION"), eq(false))).thenReturn(List.of());
+        when(db.queryForList(anyString(), eq(legacy), eq("IMAGE_CLASSIFICATION"))).thenReturn(List.of());
         assertThrows(com.tss.labeling.common.BusinessException.class,
                 () -> manager.select(connection, "IMAGE_CLASSIFICATION", "image-classification", "2.0.0"));
     }
