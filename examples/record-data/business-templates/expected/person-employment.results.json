@@ -1,0 +1,47 @@
+{
+  "examples": [
+    {
+      "recordId": "E001",
+      "result": {
+        "schemaVersion": "semi-structured-relation-result@1.0.0",
+        "entities": [],
+        "relations": [
+          {
+            "from": "/person/name",
+            "to": "/organization/name",
+            "labelId": "works_for"
+          }
+        ]
+      }
+    },
+    {
+      "recordId": "E002",
+      "result": {
+        "schemaVersion": "semi-structured-relation-result@1.0.0",
+        "entities": [
+          {
+            "id": "person-1",
+            "path": "/description",
+            "start": 7,
+            "end": 9,
+            "labelId": "person"
+          },
+          {
+            "id": "organization-1",
+            "path": "/description",
+            "start": 12,
+            "end": 20,
+            "labelId": "organization"
+          }
+        ],
+        "relations": [
+          {
+            "from": "person-1",
+            "to": "organization-1",
+            "labelId": "works_for"
+          }
+        ]
+      }
+    }
+  ]
+}
