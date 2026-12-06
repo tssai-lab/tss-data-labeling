@@ -1,5 +1,6 @@
 import {
   ArrowRightOutlined,
+  CheckOutlined,
   LeftOutlined,
   RightOutlined,
   ScanOutlined,
@@ -384,14 +385,18 @@ export default function AiExecutionShowcase({
                 )}
               </div>
             </div>
-            <div className={ui.flowHeading}>处理流程</div>
-            <ol className={ui.stageList} aria-label="处理流程">
+            <ol className={ui.stageList} aria-label="处理流程" role="list">
               {executionStages.map(({ key, title, detail }) => (
-                <li key={key}>
+                <li key={key} data-complete={executionSucceeded}>
+                  <span className={ui.stageMarker} aria-hidden="true">
+                    {executionSucceeded && <CheckOutlined />}
+                  </span>
                   <div>
                     <strong>{title}</strong>
-                    <span>{detail}</span>
+                    <small>{detail}</small>
                   </div>
+                  {executionSucceeded && <span className={ui.stageStatus}>完成</span>}
+                  {executionQueued && <span className={ui.stageStatus}>等待</span>}
                 </li>
               ))}
             </ol>
