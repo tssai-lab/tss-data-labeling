@@ -27,9 +27,13 @@ class RecordWorkflowIntegrationTest {
         p.add("labeling.record-data.python",()->System.getProperty("record.test.python"));
     }
     @Autowired MockMvc mvc; @Autowired ObjectMapper json; @Autowired ImportWorker imports; @Autowired ExportWorker exports;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     static final String API="/api/labeling/v1";
     JsonNode postApi(String path,Object body,int expected) throws Exception {
-        var response=mvc.perform(post(API+path).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body))).andReturn().getResponse();
+        return postApi(path, body, expected, "owner");
+    }
+    JsonNode postApi(String path,Object body,int expected,String user) throws Exception {
+        var response=mvc.perform(post(API+path).header("Authorization","Bearer "+user).header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body))).andReturn().getResponse();
         assertEquals(expected,response.getStatus(),response.getContentAsString());return json.readTree(response.getContentAsString()).path("data");
     }
     JsonNode getApi(String path) throws Exception {
@@ -52,6 +56,58 @@ class RecordWorkflowIntegrationTest {
         assertEquals(expectedStatus,getApi("/imports/"+batch).path("status").asText());return batch;
     }
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
+    @Test void onlineEntityWorkerReadsParsedRecordAndWritesReviewableCandidate() throws Exception {
+        String template = "structured-entity-extraction";
+        String project = postApi("/projects", Map.of("name", "AI 实体抽取", "taskType", "STRUCTURED",
+                "templateId", template, "templateVersion", "1.0.0"), 201).path("projectId").asText();
+        String base = "/projects/" + project;
+        upload(project, "records.csv", "id,description\nREC-001,😀周予清\n");
+        String sample = getApi(base + "/input-samples").at("/items/0/sampleId").asText();
+        var labels = List.of(Map.of("id", "person", "name", "人物"));
+        String guidelines = "只在 description 字段中标注人物。";
+        String spec = postApi(base + "/spec-versions", Map.of("taskType", "STRUCTURED",
+                "schemaVersion", "structured-entity-result-v1", "labels", labels, "instructions", guidelines,
+                "editorConfig", Map.of("entityLabels", labels, "validation", Map.of())), 201).path("specVersionId").asText();
+        String admin = "structured-ai-admin";
+        mvc.perform(get(API + "/me").header("Authorization", "Bearer " + admin)).andExpect(status().isOk());
+        db.update("INSERT INTO actor_role_grant(actor_id,role_code) SELECT id,'LABELING_ADMIN' FROM actor WHERE identity_user_id=? ON CONFLICT DO NOTHING", admin);
+        String credential = UUID.randomUUID().toString();
+        String agent = postApi("/admin/agents", Map.of("taskType", "STRUCTURED", "displayName", "Entity Worker",
+                "modelVersion", "1", "workerKey", credential,
+                "capabilities", Map.of("onlineTemplates", List.of(template + "@1.0.0"))), 201, admin).path("agentId").asText();
+        assertFalse(getApi("/agents?taskType=STRUCTURED").findValuesAsText("agentId").contains(agent));
+        String connection = postApi("/admin/model-connections", Map.of("protocol", "openai-chat", "model", "entity-fixture",
+                "endpoint", "https://models.example.test/v1/chat/completions"), 201, admin).path("connectionId").asText();
+        String selection = postApi(base + "/result-selections", Map.of("purpose", "PUBLISH", "specVersionId", spec,
+                "items", List.of(Map.of("sampleId", sample, "reviewRevision", 0))), 201).path("selectionId").asText();
+        String execution = postApi(base + "/publication-groups", Map.of("specVersionId", spec, "selectionId", selection,
+                "human", false, "reopenAccepted", false, "connectionIds", List.of(connection)), 201)
+                .at("/executions/0/executionId").asText();
+        String workerBase = "/internal/labeling/v1/executions";
+        var claim = json.readTree(mvc.perform(post(workerBase + "/claim?onlineModels=true")
+                .header("X-Worker-Key", credential)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        assertEquals(execution, claim.path("executionId").asText());
+        assertEquals(guidelines, claim.path("specInstructions").asText());
+        long generation = claim.path("generation").asLong();
+        String workerExecution = workerBase + "/" + execution;
+        mvc.perform(get(workerExecution + "/samples/" + sample + "/data?generation=" + generation)
+                .header("X-Worker-Key", credential)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.description").value("😀周予清"));
+        var entity = Map.of("id", "prediction-0", "path", "/description", "start", 2, "end", 5, "labelId", "person");
+        var result = Map.of("schemaVersion", "structured-entity-result@1.0.0", "entities", List.of(entity), "relations", List.of());
+        mvc.perform(put(workerExecution + "/outputs/" + sample).header("X-Worker-Key", credential)
+                .contentType("application/json").content(json.writeValueAsBytes(Map.of("generation", generation, "status", "SUCCEEDED", "result", result))))
+                .andExpect(status().isOk());
+        mvc.perform(post(workerExecution + "/finish").header("X-Worker-Key", credential)
+                .header("Idempotency-Key", UUID.randomUUID().toString()).contentType("application/json")
+                .content(json.writeValueAsBytes(Map.of("generation", generation)))).andExpect(status().isOk());
+        var candidate = getApi("/ai-executions/" + execution + "/results").at("/items/0");
+        assertTrue(candidate.path("reviewable").asBoolean());
+        assertEquals(json.valueToTree(result), candidate.path("result"));
+        postApi(base + "/sample-reviews", Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec,
+                "action", "ACCEPT", "sourceKind", "AI", "executionId", execution))), 200);
+        assertEquals("ACCEPTED", getApi(base + "/sample-reviews").at("/items/0/status").asText());
+    }
     @Test void documentNodeEntitiesRelationsAndSidecarRoundTrip() throws Exception { workflow(false); }
     @Test void realStructuredAndSemiStructuredFormatsCompleteFullWorkflow() throws Exception {
         String root = System.getProperty("labeling.acceptance.dataset-root");
