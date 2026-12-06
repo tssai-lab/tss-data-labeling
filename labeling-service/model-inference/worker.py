@@ -170,27 +170,18 @@ class Worker:
         labels = [{"id": label["id"], "name": label["name"]} for label in execution["labels"]]
         label_ids = {label["id"] for label in labels}
         allow_empty = (execution.get("editorConfig") or {}).get("completion", {}).get("allowEmpty") is True
-        last_index = len(times) - 1
         prompt = {
             "task": (
                 'Annotate the series using the project guidelines. Return only a JSON object with a '
                 '"windows" array and optionally "confidence". Each window has exactly "startIndex", '
                 '"endIndex", and "labelId". Use zero-based indices into series.time and series.value. '
-                'Both indices identify actual sampled points. The start index must be strictly less than '
-                'the end index. Never use clock hours, timestamps, or an exclusive end index. '
-                'A null reading is missing data. '
+                'The start index must be strictly less than the end index. A null reading is missing data. '
                 'Use only label IDs from labels. Leave confidence null if unavailable.'
             ),
             "guidelines": execution.get("specInstructions") or "",
             "batchNotes": execution.get("instructions") or "",
             "labels": labels,
             "allowEmpty": allow_empty,
-            "windowBoundaries": {
-                "firstIndex": 0,
-                "lastIndex": last_index,
-                "fullSampleExample": {"startIndex": 0, "endIndex": last_index, "labelId": "<id from labels>"},
-                "rule": "For a window spanning the entire sample, use firstIndex and lastIndex.",
-            },
             "completionRule": "Return an empty array if no window applies." if allow_empty
                 else "At least one valid window is required to complete the task.",
             "timeUnit": "unix-milliseconds",
@@ -207,8 +198,8 @@ class Worker:
                                 "items": {"type": "object", "additionalProperties": False,
                                           "required": ["startIndex", "endIndex", "labelId"],
                                           "properties": {
-                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
-                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
+                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
+                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
                                               "labelId": {"type": "string", "enum": sorted(label_ids)},
                                           }}},
                     "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
@@ -216,24 +207,7 @@ class Worker:
             }},
         }
         answer = online_model.predict(connection, completion)
-        try:
-            windows = self.time_series_windows(answer["windows"], times, label_ids, allow_empty)
-        except OnlineModelError as error:
-            if error.code != "MODEL_OUTPUT_INVALID_WINDOW_BOUNDS":
-                raise
-            prompt["correction"] = (
-                f"The previous answer used invalid endpoints. Recompute using the original data and "
-                f"output integer indices satisfying 0 <= startIndex < endIndex <= {last_index} for every window."
-            )
-            corrected_request = {**completion, "messages": [
-                {"role": "user", "content": json.dumps(prompt, ensure_ascii=False, allow_nan=False)},
-            ]}
-            answer = online_model.predict(connection, corrected_request)
-            windows = self.time_series_windows(answer["windows"], times, label_ids, allow_empty)
-        return {"schemaVersion": TIME_SERIES_WINDOW[1], "windows": windows}, answer.get("confidence")
-
-    @staticmethod
-    def time_series_windows(proposed, times, label_ids, allow_empty):
+        proposed = answer["windows"]
         if not isinstance(proposed, list) or len(proposed) > 10000:
             raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
         if not proposed and not allow_empty:
@@ -249,7 +223,7 @@ class Worker:
                 raise OnlineModelError("MODEL_LABEL_UNMAPPED")
             windows.append({"id": f"prediction-{index}", "startTime": times[start],
                             "endTime": times[end], "labelId": label})
-        return windows
+        return {"schemaVersion": TIME_SERIES_WINDOW[1], "windows": windows}, answer.get("confidence")
 
     def infer(self, path, lease, execution):
         input_data = self.call("GET", path + "/data", query=lease)

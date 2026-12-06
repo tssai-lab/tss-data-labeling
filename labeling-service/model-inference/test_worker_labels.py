@@ -39,10 +39,8 @@ class WorkerLabelsTest(unittest.TestCase):
         worker.call = Mock(side_effect=respond)
         worker.request = Mock(side_effect=AssertionError("Unexpected file request"))
         with patch.object(online_model, "predict", side_effect=[
-            {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
             {"windows": [{"startIndex": 1, "endIndex": 2, "labelId": "spike"}]},
             {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
-            {"windows": [{"startIndex": 1, "endIndex": 1, "labelId": "spike"}]},
         ]) as predict:
             worker.execute({"executionId": str(execution_id), **lease, "templateId": "time-series-window",
                             "templateVersion": "2.0.0", "onlineModel": {"protocol": "openai-chat"},
@@ -52,12 +50,6 @@ class WorkerLabelsTest(unittest.TestCase):
         self.assertEqual(prompt["series"], {"time": times, "value": [4.2, None, 9.3]})
         self.assertEqual(prompt["guidelines"], "区间内能耗突然升高时标记尖峰")
         self.assertEqual(prompt["batchNotes"], "重点看末尾")
-        self.assertEqual(prompt["windowBoundaries"]["fullSampleExample"]["endIndex"], 2)
-        self.assertNotIn("correction", prompt)
-        corrected_prompt = json.loads(predict.call_args_list[1].args[1]["messages"][0]["content"])
-        self.assertIn("0 <= startIndex < endIndex <= 2", corrected_prompt["correction"])
-        self.assertEqual(corrected_prompt["series"], prompt["series"])
-        self.assertEqual(predict.call_count, 4)
         worker.call.assert_any_call("PUT", f"{root}/outputs/{good}", dict(lease, status="SUCCEEDED",
                                     result={"schemaVersion": "2.0.0", "windows": [
                                         {"id": "prediction-0", "startTime": times[1], "endTime": times[2], "labelId": "spike"}]},
