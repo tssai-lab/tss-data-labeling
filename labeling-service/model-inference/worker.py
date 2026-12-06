@@ -170,12 +170,16 @@ class Worker:
         labels = [{"id": label["id"], "name": label["name"]} for label in execution["labels"]]
         label_ids = {label["id"] for label in labels}
         allow_empty = (execution.get("editorConfig") or {}).get("completion", {}).get("allowEmpty") is True
+        last_index = len(times) - 1
         prompt = {
             "task": (
                 'Annotate the series using the project guidelines. Return only a JSON object with a '
                 '"windows" array and optionally "confidence". Each window has exactly "startIndex", '
                 '"endIndex", and "labelId". Use zero-based indices into series.time and series.value. '
-                'The start index must be strictly less than the end index. A null reading is missing data. '
+                f'Both endpoints must be integer sample indices from 0 through {last_index}, inclusive. '
+                'The start index must be strictly less than the end index. '
+                f'If a window spans the full sample, use startIndex=0 and endIndex={last_index}. '
+                'A null reading is missing data. '
                 'Use only label IDs from labels. Leave confidence null if unavailable.'
             ),
             "guidelines": execution.get("specInstructions") or "",
@@ -198,8 +202,8 @@ class Worker:
                                 "items": {"type": "object", "additionalProperties": False,
                                           "required": ["startIndex", "endIndex", "labelId"],
                                           "properties": {
-                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
-                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
+                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
+                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": last_index},
                                               "labelId": {"type": "string", "enum": sorted(label_ids)},
                                           }}},
                     "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
@@ -220,7 +224,7 @@ class Worker:
             boundary_error = None
             if type(start) is not int or type(end) is not int:
                 boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_TYPE"
-            elif not (0 <= start < len(times) and 0 <= end < len(times)):
+            elif not (0 <= start <= last_index and 0 <= end <= last_index):
                 boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_RANGE"
             elif start >= end:
                 boundary_error = "MODEL_OUTPUT_WINDOW_INDEX_ORDER"
@@ -231,7 +235,7 @@ class Worker:
                     for name, value in (("startIndex", start), ("endIndex", end))
                 }
                 diagnostic = {"samplePath": path, "generation": lease["generation"],
-                              "window": index, "lastIndex": len(times) - 1,
+                              "window": index, "lastIndex": last_index,
                               "code": boundary_error, **endpoints}
                 print(f"Invalid time window: {json.dumps(diagnostic)}", file=sys.stderr, flush=True)
                 raise OnlineModelError(boundary_error)

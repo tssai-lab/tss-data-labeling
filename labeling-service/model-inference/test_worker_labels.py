@@ -47,6 +47,8 @@ class WorkerLabelsTest(unittest.TestCase):
                             "labels": [{"id": "spike", "name": "尖峰"}],
                             "specInstructions": "区间内能耗突然升高时标记尖峰", "instructions": "重点看末尾"})
         prompt = json.loads(predict.call_args_list[0].args[1]["messages"][0]["content"])
+        self.assertIn("from 0 through 2, inclusive", prompt["task"])
+        self.assertIn("startIndex=0 and endIndex=2", prompt["task"])
         self.assertEqual(prompt["series"], {"time": times, "value": [4.2, None, 9.3]})
         self.assertEqual(prompt["guidelines"], "区间内能耗突然升高时标记尖峰")
         self.assertEqual(prompt["batchNotes"], "重点看末尾")
