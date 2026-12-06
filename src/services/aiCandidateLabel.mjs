@@ -1,3 +1,26 @@
+function readRecordField(record, path) {
+  if (path === '') return record;
+  if (typeof path !== 'string' || !path.startsWith('/')) return undefined;
+  let value = record;
+  for (const encoded of path.slice(1).split('/')) {
+    if (/~(?![01])/.test(encoded)) return undefined;
+    const key = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (value === null || typeof value !== 'object' || !Object.hasOwn(value, key)) return undefined;
+    value = value[key];
+  }
+  return value;
+}
+
+export function formatAiEntityMentions(entities, record, labels = []) {
+  return entities.flatMap(({ id, path, start, end, labelId }) => {
+    const field = readRecordField(record, path);
+    if (typeof field !== 'string' || !Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || start >= end || end > field.length) return [];
+    const label = labels.find(({ id }) => id === labelId)?.name || labelId;
+    return [{ id, text: `${label}：${field.slice(start, end)}` }];
+  });
+}
+
 export function formatAiCandidateLabel(candidate, parsedConfig = {}, labels = []) {
   if (typeof candidate?.labelId === 'string' && candidate.labelId) {
     return labels.find((label) => label.id === candidate.labelId)?.name || candidate.labelId;

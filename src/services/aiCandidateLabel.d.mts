@@ -3,6 +3,12 @@ export type ParsedLabelConfig = Record<
   { labels_attrs?: Record<string, { value?: string }> }
 >;
 
+export function formatAiEntityMentions(
+  entities: readonly { id: string; path: string; start: number; end: number; labelId: string }[],
+  record: unknown,
+  labels?: readonly { id: string; name: string }[],
+): { id: string; text: string }[];
+
 export function formatAiCandidateLabel(
   candidate?: {
     labelId?: string;

@@ -77,6 +77,7 @@ export type NativeSample = {
   contentSha256: string;
   metadata: {
     displayName?: string;
+    record?: Record<string, unknown>;
     columns?: string[];
     inputFields?: string[];
     rowCount?: number;

@@ -19,7 +19,7 @@ import {
   operationKey,
   post,
 } from '@/services/labeling';
-import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
+import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import { hasProjectAnswer } from '@/services/projectCompatibility.mjs';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import AiDemoReview from './AiDemoReview';
@@ -39,6 +39,7 @@ export default function NativeReview({
   busy,
   onGuard,
   aiResults,
+  aiSpecification,
   confidenceDescription,
   samples,
   onAiResultsChange,
@@ -49,6 +50,7 @@ export default function NativeReview({
   project: NativeProject;
   samples: NativeSample[];
   aiResults?: DemoResult[];
+  aiSpecification?: NativeSpec;
   confidenceDescription?: string;
   onAiResultsChange: (results: DemoResult[]) => Promise<void>;
   aiSources?: { value: string; label: string }[];
@@ -277,9 +279,11 @@ export default function NativeReview({
             description={confidenceDescription}
           />
           <AiDemoReview
+            key={selectedAiSource}
             projectId={project.projectId}
             showImages={['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType)}
             results={aiResults}
+            specification={aiSpecification}
             onChange={onAiResultsChange}
             readOnly={locked}
           />

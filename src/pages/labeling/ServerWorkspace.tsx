@@ -1151,6 +1151,7 @@ export default function ServerWorkspace() {
                       results: [],
                     });
                 }}
+                aiSpecification={aiSession?.projectId === projectId ? aiSession.version : undefined}
                 aiResults={
                   aiSession?.projectId === projectId
                     ? aiSession.results
