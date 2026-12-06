@@ -295,7 +295,7 @@ export default function NativeDataPreparation({
         if (!controller.signal.aborted) setResultStatusError(true);
       });
     return () => controller.abort();
-  }, [project.projectId, specVersionIds, reviews]);
+  }, [project.projectId, specVersionIds]);
   const reviewState = (
     id: string,
   ):

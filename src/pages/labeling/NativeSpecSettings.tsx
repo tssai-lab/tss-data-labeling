@@ -1,9 +1,5 @@
 import { Alert } from 'antd';
-import type {
-  NativeProject,
-  NativeSample,
-  NativeSpec,
-} from '@/services/nativeLabeling';
+import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import { isLegacyProjectSpec } from '@/services/projectCompatibility.mjs';
 import LegacyProjectSettings from './LegacyProjectSettings';
 import RecordDataSpecSettings from './RecordDataSpecSettings';
@@ -40,11 +36,7 @@ export default function NativeSpecSettings(props: Props) {
   }
 
   if (
-    [
-      'structured-range-annotation',
-      'structured-entity-extraction',
-      'semi-structured-relation-annotation',
-    ].includes(templateId || '')
+    ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(templateId || '')
   ) {
     return <RecordDataSpecSettings {...props} />;
   }
@@ -52,12 +44,9 @@ export default function NativeSpecSettings(props: Props) {
   if (
     isLegacyProjectSpec(props.version, props.project.taskType) ||
     (!props.version &&
-      [
-        'IMAGE_CLASSIFICATION',
-        'IMAGE_MULTILABEL',
-        'TIME_SERIES',
-        'TIMESERIES_ANNOTATION',
-      ].includes(props.project.taskType))
+      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
+        props.project.taskType,
+      ))
   ) {
     return <LegacyProjectSettings {...props} />;
   }

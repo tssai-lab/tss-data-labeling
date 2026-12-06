@@ -1,33 +1,53 @@
-import { Alert, Button, Card, Checkbox, Dropdown, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
-import { describeLabelingError, labelingBlob, labelingJson, operationKey, post } from '@/services/labeling';
-import { collectPages, type NativeProject, type NativeSpec } from '@/services/nativeLabeling';
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
+import { useEffect, useState } from 'react';
+import {
+  describeLabelingError,
+  labelingBlob,
+  labelingJson,
+  operationKey,
+  post,
+} from '@/services/labeling';
+import {
+  collectPages,
+  type NativeProject,
+  type NativeSpec,
+} from '@/services/nativeLabeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import OutcomeDetails from './OutcomeDetails';
 import { fileSizeName, sampleName } from './resultDisplay';
 import styles from './outcome.less';
 
-function displaySnapshotName(snapshot: { name?: string; createdAt?: string; finalSnapshotId?: string }): string {
+function displaySnapshotName(snapshot: {
+  name?: string;
+  createdAt?: string;
+  finalSnapshotId?: string;
+}): string {
   const name = snapshot.name?.trim();
   if (name && name !== '确认成果') return name;
   const createdAt = formatDisplayDateTime(snapshot.createdAt);
   return `成果版本 · ${createdAt !== '-' ? createdAt : snapshot.finalSnapshotId?.slice(0, 8) || '未命名'}`;
 }
 
-const formatNames: Record<string, string> = {
-  'classification-csv-zip': '图片分类 CSV · ZIP',
-  'multilabel-csv-zip': '多标签分类 CSV · ZIP',
-  JSONL: '分类结果 JSONL · ZIP',
-  'time-series-window-csv-zip': '时序窗口 CSV · ZIP',
-  'time-series-window-jsonl-zip': '时序窗口 JSONL · ZIP',
-  'structured-csv-zip': '结构化 CSV · ZIP',
-  'structured-jsonl-zip': '结构化 JSONL · ZIP',
-  'structured-parquet-zip': '结构化 Parquet · ZIP',
-  'documents-jsonl-sidecar-zip': '原文档与关系标注 · ZIP',
-  JSON: '任务与标注 JSON · ZIP', JSON_MIN: '精简标注 JSON · ZIP', CSV: 'CSV 表格 · ZIP', TSV: 'TSV 表格 · ZIP',
-};
-
-export default function NativeOutcome({ project, reviews, snapshots, run, refresh, busy }: {
+export default function NativeOutcome({
+  project,
+  reviews,
+  snapshots,
+  run,
+  refresh,
+  busy,
+}: {
   project: NativeProject;
   version?: NativeSpec;
   reviews: any[];
@@ -37,187 +57,375 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
   refresh: () => void;
   busy: boolean;
 }) {
-  const [scope, setScope] = useState('current');
-  const [name, setName] = useState('');
-  const [formats, setFormats] = useState<any[]>([]);
-  const [format, setFormat] = useState('');
-  const [includeOriginals, setIncludeOriginals] = useState(true);
-  const [jobs, setJobs] = useState<any[]>([]);
-  const [reload, setReload] = useState(0);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [renameId, setRenameId] = useState('');
-  const [renameName, setRenameName] = useState('');
-  const [detailId, setDetailId] = useState('');
-  const attempt = useRef<{ signature: string; key: string } | undefined>(undefined);
-  const orderedSnapshots = [...snapshots].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  const confirmed = [...new Map(reviews.filter((review) => review.status === 'ACCEPTED').map((review) => [review.sampleId, review])).values()];
-  const selectedSnapshot = snapshots.find((snapshot) => snapshot.finalSnapshotId === scope);
-  const current = scope === 'current';
-  const count = current ? confirmed.length : selectedSnapshot?.sampleCount || 0;
-  const writable = ['DRAFT', 'OPEN'].includes(project.status);
-  const pending = jobs.some((job) => ['QUEUED', 'RUNNING', 'PROCESSING'].includes(job.status));
-
+  const [name, setName] = useState(''),
+    [renameId, setRenameId] = useState(''),
+    [renameName, setRenameName] = useState(''),
+    [snapshotId, setSnapshotId] = useState(''),
+    [formats, setFormats] = useState<any[]>([]),
+    [format, setFormat] = useState('JSON'),
+    [includeOriginals, setIncludeOriginals] = useState(false),
+    [jobs, setJobs] = useState<any[]>([]),
+    [reload, setReload] = useState(0),
+    [error, setError] = useState('');
+  const orderedSnapshots = [...snapshots].sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || '')) ||
+    String(b.finalSnapshotId).localeCompare(String(a.finalSnapshotId)),
+  );
+  const selected = snapshotId || orderedSnapshots[0]?.finalSnapshotId;
+  const selectedSnapshot = snapshots.find((snapshot) => snapshot.finalSnapshotId === selected);
+  const pluginExport = Boolean(selectedSnapshot);
+  const confirmed = reviews.filter((review) => review.status === 'ACCEPTED');
+  const pending = jobs.some((job) => job.status === 'QUEUED');
   useEffect(() => {
+    if (!selected) {
+      setFormats([]);
+      setJobs([]);
+      return;
+    }
+    if (!pluginExport) {
+      setFormats([]);
+      setJobs([]);
+      setError('该成果版本关联的标注规范已停用，当前不能生成导出文件。');
+      return;
+    }
     const abort = new AbortController();
-    setFormats([]);
     setError('');
-    const path = current ? `/projects/${project.projectId}/plugin-export-formats` : `/final-snapshots/${scope}/plugin-export-formats`;
-    void labelingJson<any>(path, { signal: abort.signal }).then((value) => {
-      if (abort.signal.aborted) return;
-      setFormats(value.formats);
-      setFormat((previous) => value.formats.some((item: any) => item.name === previous && item.enabled)
-        ? previous : value.formats.find((item: any) => item.enabled)?.name || '');
-    }).catch((reason) => { if (!abort.signal.aborted) setError(describeLabelingError(reason)); });
+    void Promise.all([
+      labelingJson<any>(`/final-snapshots/${selected}/plugin-export-formats`, {
+        signal: abort.signal,
+      }),
+      collectPages<any>(`/projects/${project.projectId}/exports?snapshotId=${selected}`, abort.signal),
+    ])
+      .then(([value, list]) => {
+        if (!abort.signal.aborted) {
+          setFormats(value.formats);
+          setFormat((current) =>
+            value.formats.some(
+              (item: any) => item.name === current && item.enabled,
+            )
+              ? current
+              : value.formats.find((item: any) => item.enabled)?.name || '',
+          );
+          setJobs(list.map((job) => job.status === 'SUCCEEDED' ? { ...job, status: 'READY' } : job));
+        }
+      })
+      .catch((e) => {
+        if (!abort.signal.aborted) setError(describeLabelingError(e));
+      });
     return () => abort.abort();
-  }, [project.projectId, scope, current, reviews]);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    void collectPages<any>(`/projects/${project.projectId}/exports`, abort.signal).then((list) => {
-      if (!abort.signal.aborted) setJobs(list.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))));
-    }).catch((reason) => { if (!abort.signal.aborted) setError(describeLabelingError(reason)); });
-    return () => abort.abort();
-  }, [project.projectId, reload]);
-
+  }, [selected, reload, pluginExport, project.projectId]);
   useEffect(() => {
     if (!pending) return;
     const timer = setInterval(() => setReload((value) => value + 1), 2000);
     return () => clearInterval(timer);
   }, [pending]);
-
-  async function generate(): Promise<void> {
-    setError('');
-    setNotice('');
-    const body = current ? { name: name.trim() || undefined, format, includeOriginals }
-      : { format, includeOriginals, finalSnapshotIds: [scope] };
-    const signature = JSON.stringify({ projectId: project.projectId, scope, body });
-    if (attempt.current?.signature !== signature) attempt.current = { signature, key: operationKey() };
-    try {
-      const response = await post<any>(`/projects/${project.projectId}/${current ? 'deliveries' : 'exports'}`, body, attempt.current.key);
-      attempt.current = undefined;
-      setName('');
-      setNotice(`导出任务已创建，包含 ${current ? response.snapshot.sampleCount : count} 个样本，可在交付记录中查看进度并下载。`);
-      setReload((value) => value + 1);
-      refresh();
-    } catch (reason) {
-      setError(describeLabelingError(reason));
-    }
-  }
-
-  function completeProject(): void {
-    const latest = orderedSnapshots[0];
-    Modal.confirm({
-      title: '确认完成项目？',
-      content: '完成后不能修改或发布任务。请先结束已发布任务并导出最新结果。',
-      okText: '完成项目', cancelText: '取消',
-      onOk: () => run(async () => {
-        await post(`/projects/${project.projectId}/complete`, { finalSnapshotId: latest.finalSnapshotId, baseRevision: project.revision }, operationKey());
-        refresh();
-      }),
-    });
-  }
-
-  return <div className={styles.workspace}>
-    <Card className={styles.panel} title="导出成果" extra={
-      <Dropdown trigger={['click']} menu={{ items: [{ key: 'complete', label: '完成项目', disabled: !orderedSnapshots.length || !writable || busy }], onClick: completeProject }}>
-        <Button type="text">项目更多操作</Button>
-      </Dropdown>
-    }>
-      {error && <Alert type="error" showIcon message={error} />}
-      {notice && <Alert type="success" showIcon message={notice} />}
-      <div className={styles.scopeRow}>
-        <label className={styles.scopeField}><span>导出范围</span>
-          <Select aria-label="导出范围" value={scope} disabled={busy} onChange={(value) => { setScope(value); setNotice(''); }} options={[
-            { value: 'current', label: '当前已确认结果' },
-            ...orderedSnapshots.map((snapshot) => ({ value: snapshot.finalSnapshotId, label: displaySnapshotName(snapshot) })),
-          ]} />
-        </label>
-        <div className={styles.scopeCount}><strong>{count}</strong><span>个已确认样本</span></div>
-        {!current && <Button onClick={() => setDetailId(scope)}>查看成果明细</Button>}
-      </div>
-      {current && <details className={styles.sampleDetails}><summary>查看已确认样本</summary>
-        <Table rowKey="sampleId" size="small" dataSource={confirmed} pagination={{ pageSize: 5, hideOnSinglePage: true }} columns={[
-          { title: '样本', render: (_, row) => sampleName(row) },
-          { title: '来源规范', render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` },
-        ]} />
-      </details>}
-      {!count && <Typography.Paragraph type="secondary">暂无已确认结果，请先在“核查与重标”中确认样本。</Typography.Paragraph>}
-      <div className={styles.exportControls}>
-        <label className={styles.nameField}><span>导出格式</span>
-          <Select aria-label="导出格式" placeholder="请选择导出格式" value={format || undefined} disabled={busy || !formats.length} onChange={setFormat}
-            options={formats.map((item) => ({ value: item.name, label: formatNames[item.name] || item.title, disabled: !item.enabled }))} />
-        </label>
-        {current && <label className={styles.nameField}><span>成果名称（可选）</span>
-          <Input aria-label="成果名称（可选）" placeholder="留空自动命名" value={name} maxLength={120} disabled={busy} onChange={(event) => setName(event.target.value)} />
-        </label>}
-        <Button type="primary" className={styles.generateButton} loading={busy}
-          disabled={busy || !count || (current && !writable) || !formats.some((item) => item.name === format && item.enabled)}
-          onClick={() => void run(generate)}>生成导出包</Button>
-      </div>
-      <Checkbox checked={includeOriginals} disabled={busy} onChange={(event) => setIncludeOriginals(event.target.checked)}>包含原始数据集</Checkbox>
-      {includeOriginals && ['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType) && <p className={styles.fieldHelp}>原始文件按原样附带，可能包含同文件中的其他记录；仅标注结果限定为已确认样本。</p>}
-      <p className={styles.fieldHelp}>仅导出已确认结果。每次导出保留一份可追溯的成果，内容未变化时复用已有版本。</p>
-    </Card>
-
-    <Card className={styles.panel} title="交付记录" extra={<Button disabled={busy} onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
-      <Table rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: true }}
-        locale={{ emptyText: '还没有交付记录，选择格式后点击“生成导出包”。' }} columns={[
-          { title: '成果名称', render: (_, row) => (row.finalSnapshotIds || []).map((id: string) => {
-            const snapshot = snapshots.find((item) => item.finalSnapshotId === id);
-            return snapshot ? displaySnapshotName(snapshot) : '成果信息读取中';
-          }).join('、') || '历史成果' },
-          { title: '样本数', dataIndex: 'sampleCount' },
-          { title: '格式', render: (_, row) => formatNames[row.format] || row.format },
-          { title: '生成时间', dataIndex: 'createdAt', render: formatDisplayDateTime },
-          { title: '文件大小', dataIndex: 'fileSize', render: fileSizeName },
-          { title: '状态', render: (_, row) => <Tag color={['SUCCEEDED', 'READY'].includes(row.status) ? 'success' : ['QUEUED', 'RUNNING', 'PROCESSING'].includes(row.status) ? 'processing' : 'error'}>
-            {({ SUCCEEDED: '可下载', READY: '可下载', QUEUED: '生成中', RUNNING: '生成中', PROCESSING: '生成中', EXPIRED: '已过期' } as Record<string, string>)[row.status] || `生成失败（${row.errorCode || '未知错误'}）`}
-          </Tag> },
-          { title: '操作', render: (_, row) => <Space wrap size={6}>
-            <Button disabled={!['SUCCEEDED', 'READY'].includes(row.status) || busy} onClick={() => void run(async () => {
-              const blob = await labelingBlob(`/exports/${row.exportId}/download`), url = URL.createObjectURL(blob);
-              const anchor = document.createElement('a'); anchor.href = url; anchor.download = `annotations-${row.exportId}.zip`; anchor.click();
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            })}>下载</Button>
-            {(row.finalSnapshotIds || []).map((id: string) => <Button key={id} onClick={() => setDetailId(id)}>查看明细</Button>)}
-            {row.finalSnapshotIds?.length === 1 && <Button disabled={!writable || busy} onClick={() => {
-              const snapshot = snapshots.find((item) => item.finalSnapshotId === row.finalSnapshotIds[0]);
-              setRenameId(row.finalSnapshotIds[0]); setRenameName(snapshot?.name === '确认成果' ? '' : snapshot?.name || '');
-            }}>改名</Button>}
-          </Space> },
-        ]} />
-      <details className={styles.historyDetails}><summary>历史成果版本（{orderedSnapshots.length}）</summary>
-        <Typography.Paragraph type="secondary">用于回看或重新导出历史成果；相同内容只保留一个版本。</Typography.Paragraph>
-        <Table rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, hideOnSinglePage: true }} columns={[
-          { title: '成果名称', render: (_, row) => displaySnapshotName(row) },
-          { title: '样本数', dataIndex: 'sampleCount' },
-          { title: '创建时间', dataIndex: 'createdAt', render: formatDisplayDateTime },
-          { title: '操作', render: (_, row) => <Space wrap size={6}>
-            <Button onClick={() => setDetailId(row.finalSnapshotId)}>查看明细</Button>
-            <Button onClick={() => { setScope(row.finalSnapshotId); setNotice('已选择历史成果，请在上方选择格式并生成导出包。'); }}>重新导出</Button>
-            <Button disabled={!writable || busy} onClick={() => { setRenameId(row.finalSnapshotId); setRenameName(row.name === '确认成果' ? '' : row.name || ''); }}>改名</Button>
-            <Button danger disabled={!writable || busy} onClick={() => Modal.confirm({
-              title: '删除成果版本？', content: '已有导出记录的成果版本不能删除。', okText: '删除', cancelText: '取消', okButtonProps: { danger: true },
-              onOk: () => run(async () => {
-                await labelingJson(`/final-snapshots/${row.finalSnapshotId}`, { method: 'DELETE' });
-                if (scope === row.finalSnapshotId) setScope('current');
+  return (
+    <div className={styles.workspace}>
+      <div className={styles.columns}>
+      <Card className={styles.panel} title="固定成果版本">
+        <Typography.Paragraph>
+          汇总整个项目当前已确认的样本，每个样本只取一份最终结果。保存后固定成果内容，后续核查不改变已有成果。
+        </Typography.Paragraph>
+        <Typography.Paragraph>当前可保存：{confirmed.length} 个已确认样本</Typography.Paragraph>
+        <details><summary>核对已确认样本</summary>
+          <Table rowKey="sampleId" size="small" dataSource={confirmed} pagination={{ pageSize: 5 }}
+            columns={[{ title: '样本', render: (_, row) => sampleName(row) },
+              { title: '来源规范', render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` }]} />
+        </details>
+        <Space wrap className={`${styles.actionRow} ${styles.saveRow}`}>
+          <label className={styles.nameField}>
+            <span>成果版本名称</span>
+            <Input
+              className={styles.snapshotNameInput}
+              placeholder="例如：第一批质检结果"
+              value={name}
+              maxLength={120}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+          <Button
+            type="primary"
+            disabled={
+              project.status === 'COMPLETED' ||
+              !confirmed.length ||
+              !name.trim()
+            }
+            loading={busy}
+            onClick={() =>
+              void run(async () => {
+                const snapshot = await post<any>(
+                  `/projects/${project.projectId}/final-snapshots`,
+                  {
+                    name,
+                  },
+                  operationKey(),
+                );
+                setSnapshotId(snapshot.finalSnapshotId);
                 refresh();
-              }),
-            })}>删除</Button>
-          </Space> },
-        ]} />
-      </details>
-    </Card>
-    <Modal title="修改成果名称" open={!!renameId} okText="保存名称" cancelText="取消" okButtonProps={{ disabled: !renameName.trim(), loading: busy }} onCancel={() => setRenameId('')}
-      onOk={() => void run(async () => {
-        await labelingJson(`/final-snapshots/${renameId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operationKey() }, body: JSON.stringify({ name: renameName.trim() }) });
-        setRenameId(''); refresh();
-      })}>
-      <Input aria-label="新的成果版本名称" value={renameName} maxLength={120} onChange={(event) => setRenameName(event.target.value)} />
-    </Modal>
-    <Modal title="成果明细" open={!!detailId} footer={null} width={1000} onCancel={() => setDetailId('')} destroyOnHidden>
-      {detailId && <OutcomeDetails key={detailId} snapshotId={detailId} versions={project.specVersions} />}
-    </Modal>
-  </div>;
+              })
+            }
+          >
+            保存成果版本
+          </Button>
+        </Space>
+        <p className={styles.fieldHelp}>结果内容相同的成果不能重复保存。如需调整名称，请使用列表中的“改名”。</p>
+        <Table
+          rowKey="finalSnapshotId"
+          size="small"
+          dataSource={orderedSnapshots}
+          scroll={{ x: 690 }}
+          pagination={{ pageSize: 5, showSizeChanger: false }}
+          style={{ marginTop: 16 }}
+          rowClassName={(row) => row.finalSnapshotId === selected ? styles.selectedRow : ''}
+          columns={[
+            { title: '成果版本', render: (_, row) => displaySnapshotName(row) },
+            { title: '样本数', dataIndex: 'sampleCount' },
+            {
+              title: '规范范围',
+              render: (_, row) =>
+                row.specVersionId
+                  ? `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版`
+                  : '多个规范版本',
+            },
+            {
+              title: '创建时间',
+              dataIndex: 'createdAt',
+              render: formatDisplayDateTime,
+            },
+            {
+              title: '操作',
+              render: (_, row) => (
+                <Space size={6}>
+                  <Button
+                    type={row.finalSnapshotId === selected ? 'primary' : 'default'}
+                    onClick={() => setSnapshotId(row.finalSnapshotId)}
+                  >
+                    {row.finalSnapshotId === selected ? '当前成果' : '选择成果'}
+                  </Button>
+                  <Button onClick={() => {
+                    setRenameId(row.finalSnapshotId);
+                    setRenameName(row.name === '确认成果' ? '' : row.name || '');
+                  }}>改名</Button>
+                  <Button
+                    danger
+                    disabled={project.status === 'COMPLETED'}
+                    onClick={() =>
+                      Modal.confirm({
+                        title: '删除成果版本？',
+                        content: '删除后无法恢复；已有导出记录的成果版本不能删除。',
+                        okText: '删除',
+                        cancelText: '取消',
+                        okButtonProps: { danger: true },
+                        onOk: () =>
+                          run(async () => {
+                            await labelingJson(`/final-snapshots/${row.finalSnapshotId}`, {
+                              method: 'DELETE',
+                            });
+                            if (selected === row.finalSnapshotId) {
+                              setSnapshotId(
+                                orderedSnapshots.find(
+                                  (snapshot) => snapshot.finalSnapshotId !== row.finalSnapshotId,
+                                )?.finalSnapshotId || '',
+                              );
+                            }
+                            refresh();
+                          }),
+                      })
+                    }
+                  >
+                    删除
+                  </Button>
+                </Space>
+              ),
+            },
+          ]}
+        />
+        <Modal
+          title="修改成果版本名称"
+          open={Boolean(renameId)}
+          okText="保存名称"
+          okButtonProps={{ disabled: !renameName.trim(), loading: busy }}
+          onCancel={() => setRenameId('')}
+          onOk={() => void run(async () => {
+            await labelingJson(`/final-snapshots/${renameId}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operationKey() },
+              body: JSON.stringify({ name: renameName.trim() }),
+            });
+            setRenameId('');
+            refresh();
+          })}
+        >
+          <Input
+            aria-label="新的成果版本名称"
+            value={renameName}
+            maxLength={120}
+            placeholder="输入新的成果版本名称"
+            onChange={(event) => setRenameName(event.target.value)}
+          />
+        </Modal>
+        <Button
+          className={styles.completeButton}
+          disabled={!selected || project.status === 'COMPLETED'}
+          loading={busy}
+          onClick={() =>
+            Modal.confirm({
+              title: '确认完成项目？',
+              content:
+                '完成后不能修改或发布任务。请先结束已发布任务、确认结果并保存最新成果。',
+              onOk: () =>
+                run(async () => {
+                  await post(
+                    `/projects/${project.projectId}/complete`,
+                    {
+                      finalSnapshotId: selected,
+                      baseRevision: project.revision,
+                    },
+                    operationKey(),
+                  );
+                  refresh();
+                }),
+            })
+          }
+        >
+          完成项目
+        </Button>
+      </Card>
+      <Card className={styles.panel} title="生成交付文件">
+        {error && <Alert type="error" message={error} />}
+        {!selected ? (
+          <Alert message="请先保存成果版本。" />
+        ) : (
+          <>
+            <div className={styles.selectedSnapshot}>
+              <span>当前导出范围</span>
+              <strong>{selectedSnapshot ? displaySnapshotName(selectedSnapshot) : selected}</strong>
+              <small>{selectedSnapshot?.sampleCount || 0} 个样本 · 固定成果版本</small>
+            </div>
+            <OutcomeDetails
+              key={selected}
+              snapshotId={selected}
+              versions={project.specVersions}
+            />
+            <Space wrap className={styles.actionRow}>
+              <Select
+                aria-label="导出格式"
+                style={{ minWidth: 280 }}
+                value={format}
+                onChange={setFormat}
+                options={formats.map((item) => ({
+                  value: item.name,
+                  label:
+                    (
+                      {
+                        'classification-csv-zip': '图片分类 CSV · ZIP',
+                        'multilabel-csv-zip': '多标签分类 CSV · ZIP',
+                        'energy-jsonl-zip': '能耗标注 JSONL · ZIP',
+                        JSON: '任务与标注 JSON',
+                        JSON_MIN: '精简标注 JSON',
+                        CSV: 'CSV 表格',
+                        TSV: 'TSV 表格',
+                        COCO: 'COCO 检测格式',
+                        YOLO: 'YOLO 检测格式',
+                      } as Record<string, string>
+                    )[item.name] || item.title,
+                  disabled: !item.enabled,
+                }))}
+              />
+              <Checkbox
+                checked={includeOriginals}
+                disabled={!pluginExport}
+                onChange={(event) => setIncludeOriginals(event.target.checked)}
+              >
+                在导出包中包含原始数据集
+              </Checkbox>
+              <Button
+                type="primary"
+                loading={busy}
+                disabled={
+                  !formats.some((item) => item.name === format && item.enabled)
+                }
+                onClick={() =>
+                  void run(async () => {
+                    await post(
+                      `/projects/${project.projectId}/exports`,
+                      { format, includeOriginals, finalSnapshotIds: [selected] },
+                      operationKey(),
+                    );
+                    setReload((value) => value + 1);
+                  })
+                }
+              >
+                生成导出文件
+              </Button>
+            </Space>
+            <Typography.Paragraph type="secondary" style={{ marginTop: 10 }}>
+              勾选后，原始样本会一并放入 ZIP 的 originals 目录，并在清单中记录来源路径和文件摘要。
+            </Typography.Paragraph>
+            <Table
+              rowKey="exportId"
+              size="small"
+              dataSource={jobs}
+              pagination={{ pageSize: 5, showSizeChanger: false }}
+              scroll={{ x: 650 }}
+              columns={[
+                {
+                  title: '生成时间',
+                  dataIndex: 'createdAt',
+                  render: formatDisplayDateTime,
+                },
+                {
+                  title: '文件大小',
+                  dataIndex: 'fileSize',
+                  render: fileSizeName,
+                },
+                { title: '格式', dataIndex: 'format' },
+                {
+                  title: '状态',
+                  render: (_, row) => (
+                    <Tag color={row.status === 'READY' ? 'success' : row.status === 'QUEUED' ? 'processing' : 'error'}>
+                      {row.status === 'QUEUED'
+                        ? '排队／生成中'
+                        : row.status === 'EXPIRED'
+                          ? '已过期'
+                        : row.status === 'READY'
+                          ? '可下载'
+                          : `生成失败（${row.errorCode || '未知错误'}）`}
+                    </Tag>
+                  ),
+                },
+                {
+                  title: '操作',
+                  render: (_, row) => (
+                    <Button
+                      disabled={row.status !== 'READY' || busy}
+                      onClick={() =>
+                        void run(async () => {
+                          const blob = await labelingBlob(
+                              `/exports/${row.exportId}/download`,
+                            ),
+                            url = URL.createObjectURL(blob);
+                          const anchor = document.createElement('a');
+                          anchor.href = url;
+                          anchor.download = `annotations-${row.format}-${row.exportId}.zip`;
+                          anchor.click();
+                          window.setTimeout(
+                            () => URL.revokeObjectURL(url),
+                            1000,
+                          );
+                        })
+                      }
+                    >
+                      下载
+                    </Button>
+                  ),
+                },
+              ]}
+            />
+          </>
+        )}
+      </Card>
+      </div>
+    </div>
+  );
 }

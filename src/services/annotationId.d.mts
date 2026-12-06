@@ -1,1 +1,0 @@
-export function annotationId(): string;

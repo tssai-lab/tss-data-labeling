@@ -23,10 +23,6 @@ export function renderHooks(entry, props, dependencies = {}, globals = {}) {
         },
       ];
     },
-    useReducer(reducer, initialArg, initialize) {
-      const [value, setValue] = react.useState(() => initialize ? initialize(initialArg) : initialArg);
-      return [value, action => setValue(current => reducer(current, action))];
-    },
     useRef(initial) {
       const i = index++;
       if (!(i in hooks)) hooks[i] = { current: initial };
