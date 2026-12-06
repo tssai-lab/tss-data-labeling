@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -22,6 +23,7 @@ from online_model import OnlineModelError
 
 
 IMAGE_CLASSIFICATION = ("image-classification", "1.0.0")
+TIME_SERIES_WINDOW = ("time-series-window", "2.0.0")
 MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 
 
@@ -148,6 +150,81 @@ class Worker:
             raise OnlineModelError("MODEL_LABEL_UNMAPPED")
         return {"labelId": answer["labelId"]}, answer.get("confidence")
 
+    def annotate_time_series(self, path, lease, execution):
+        connection = execution.get("onlineModel") or self.model.get("options", {}).get("onlineModel")
+        if not connection:
+            raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
+        sample = self.call("GET", path + "/data", query=lease)
+        if sample.get("inputFormat") != "time-series-window-input-v2":
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        series = sample["series"]
+        times, values = series["time"], series["value"]
+        if (not isinstance(times, list) or not isinstance(values, list)
+                or not 2 <= len(times) <= 50000 or len(times) != len(values)
+                or any(type(point) is not int for point in times)
+                or any(first >= second for first, second in zip(times, times[1:]))
+                or any(value is not None and (type(value) not in (int, float) or not math.isfinite(value))
+                       for value in values)):
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+
+        labels = [{"id": label["id"], "name": label["name"]} for label in execution["labels"]]
+        label_ids = {label["id"] for label in labels}
+        allow_empty = (execution.get("editorConfig") or {}).get("completion", {}).get("allowEmpty") is True
+        prompt = {
+            "task": (
+                'Annotate the series using the project guidelines. Return only a JSON object with a '
+                '"windows" array and optionally "confidence". Each window has exactly "startIndex", '
+                '"endIndex", and "labelId". Use zero-based indices into series.time and series.value. '
+                'The start index must be strictly less than the end index. A null reading is missing data. '
+                'Use only label IDs from labels. Leave confidence null if unavailable.'
+            ),
+            "guidelines": execution.get("specInstructions") or "",
+            "batchNotes": execution.get("instructions") or "",
+            "labels": labels,
+            "allowEmpty": allow_empty,
+            "completionRule": "Return an empty array if no window applies." if allow_empty
+                else "At least one valid window is required to complete the task.",
+            "timeUnit": "unix-milliseconds",
+            "series": {"time": times, "value": values},
+            "context": {key: sample[key] for key in ("dateLocal", "dailyKwh", "timeZone") if key in sample},
+        }
+        completion = {
+            "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False, allow_nan=False)}],
+            "response_format": {"type": "json_object", "schema": {
+                "type": "object",
+                "required": ["windows"],
+                "properties": {
+                    "windows": {"type": "array", "minItems": 0 if allow_empty else 1, "maxItems": 10000,
+                                "items": {"type": "object", "additionalProperties": False,
+                                          "required": ["startIndex", "endIndex", "labelId"],
+                                          "properties": {
+                                              "startIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
+                                              "endIndex": {"type": "integer", "minimum": 0, "maximum": len(times) - 1},
+                                              "labelId": {"type": "string", "enum": sorted(label_ids)},
+                                          }}},
+                    "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                },
+            }},
+        }
+        answer = online_model.predict(connection, completion)
+        proposed = answer["windows"]
+        if not isinstance(proposed, list) or len(proposed) > 10000:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
+        if not proposed and not allow_empty:
+            raise OnlineModelError("MODEL_OUTPUT_EMPTY_WINDOWS")
+        windows = []
+        for index, window in enumerate(proposed):
+            if not isinstance(window, dict) or window.keys() != {"startIndex", "endIndex", "labelId"}:
+                raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
+            start, end, label = window["startIndex"], window["endIndex"], window["labelId"]
+            if type(start) is not int or type(end) is not int or not 0 <= start < end < len(times):
+                raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOW_BOUNDS")
+            if not isinstance(label, str) or label not in label_ids:
+                raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+            windows.append({"id": f"prediction-{index}", "startTime": times[start],
+                            "endTime": times[end], "labelId": label})
+        return {"schemaVersion": TIME_SERIES_WINDOW[1], "windows": windows}, answer.get("confidence")
+
     def infer(self, path, lease, execution):
         input_data = self.call("GET", path + "/data", query=lease)
         mode = self.model["mode"]
@@ -261,6 +338,8 @@ class Worker:
                         binding = (execution.get("templateId"), execution.get("templateVersion"))
                         if binding == IMAGE_CLASSIFICATION:
                             result, confidence = self.classify_image(sample_path, lease, execution)
+                        elif binding == TIME_SERIES_WINDOW:
+                            result, confidence = self.annotate_time_series(sample_path, lease, execution)
                         else:
                             prediction = self.infer(sample_path, lease, execution)
                             candidates = prediction.candidates
