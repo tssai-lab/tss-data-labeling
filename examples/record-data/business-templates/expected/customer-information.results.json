@@ -1,0 +1,92 @@
+{
+  "examples": [
+    {
+      "recordId": "C001",
+      "result": {
+        "schemaVersion": "structured-entity-result@1.0.0",
+        "entities": [
+          {
+            "id": "e1",
+            "path": "/contact_text",
+            "start": 3,
+            "end": 5,
+            "labelId": "customer_name"
+          },
+          {
+            "id": "e2",
+            "path": "/contact_text",
+            "start": 9,
+            "end": 17,
+            "labelId": "company_name"
+          },
+          {
+            "id": "e3",
+            "path": "/contact_text",
+            "start": 21,
+            "end": 32,
+            "labelId": "address"
+          },
+          {
+            "id": "e4",
+            "path": "/contact_text",
+            "start": 36,
+            "end": 47,
+            "labelId": "phone"
+          },
+          {
+            "id": "e5",
+            "path": "/contact_text",
+            "start": 51,
+            "end": 71,
+            "labelId": "email"
+          }
+        ],
+        "relations": []
+      }
+    },
+    {
+      "recordId": "C002",
+      "result": {
+        "schemaVersion": "structured-entity-result@1.0.0",
+        "entities": [
+          {
+            "id": "e1",
+            "path": "/contact_text",
+            "start": 8,
+            "end": 10,
+            "labelId": "customer_name"
+          },
+          {
+            "id": "e2",
+            "path": "/contact_text",
+            "start": 14,
+            "end": 22,
+            "labelId": "company_name"
+          },
+          {
+            "id": "e3",
+            "path": "/contact_text",
+            "start": 26,
+            "end": 38,
+            "labelId": "address"
+          },
+          {
+            "id": "e4",
+            "path": "/contact_text",
+            "start": 42,
+            "end": 53,
+            "labelId": "phone"
+          },
+          {
+            "id": "e5",
+            "path": "/contact_text",
+            "start": 57,
+            "end": 73,
+            "labelId": "email"
+          }
+        ],
+        "relations": []
+      }
+    }
+  ]
+}

@@ -90,11 +90,12 @@ public class RecordDataAdapter {
             throw error(HttpStatus.SERVICE_UNAVAILABLE.value(), "RECORD_WORKER_UNAVAILABLE", "平台记录数据处理模块尚未配置");
         json.writeValue(job.resolve("request.json").toFile(), request);
         Path outputFile = job.resolve("worker-output.json");
-        Process process = new ProcessBuilder(python, adapterRoot.resolve("record_worker.py").toString(), job.toString())
+        ProcessBuilder worker = new ProcessBuilder(python, adapterRoot.resolve("record_worker.py").toString(), job.toString())
                 .directory(adapterRoot.toFile())
                 .redirectOutput(outputFile.toFile())
-                .redirectError(job.resolve("worker.log").toFile())
-                .start();
+                .redirectError(job.resolve("worker.log").toFile());
+        worker.environment().put("PYTHONIOENCODING", "UTF-8");
+        Process process = worker.start();
         if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroyForcibly();
             throw error(HttpStatus.SERVICE_UNAVAILABLE.value(), "RECORD_WORKER_TIMEOUT", "记录数据处理超时");
