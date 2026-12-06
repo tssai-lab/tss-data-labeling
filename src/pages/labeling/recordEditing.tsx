@@ -3,32 +3,8 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 
-export type Label = { id: string; name: string };
-export type Entity = {
-  id: string;
-  path: string;
-  start: number;
-  end: number;
-  labelId: string;
-};
-export type Relation = { from: string; to: string; labelId: string };
-export type RecordResult = {
-  schemaVersion: string;
-  entities: Entity[];
-  relations: Relation[];
-  notes?: string;
-};
-export type RangeMark = {
-  id: string;
-  scope: 'row' | 'cells';
-  paths: string[];
-  labelId: string;
-};
-export type RangeResult = {
-  schemaVersion: string;
-  marks: RangeMark[];
-  notes?: string;
-};
+import type { Label, RecordResult, RangeResult } from '@/services/annotationResult';
+export type { Label, Entity, Relation, RecordResult, RangeMark, RangeResult } from '@/services/annotationResult';
 export type RecordInput = {
   sampleId: string;
   inputHash: string;

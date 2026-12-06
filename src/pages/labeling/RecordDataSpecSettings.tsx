@@ -1,3 +1,4 @@
+import { copySpecificationDraft, sameSpecificationDraft, specificationFromDraft, validSpecificationLabels } from '@/services/specificationDraft';
 import {
   Alert,
   Button,
@@ -17,7 +18,7 @@ import type {
 } from '@/services/nativeLabeling';
 import { BusinessPresetPicker, SpecSettingsFrame } from './SpecSettingsFrame';
 import { LabelDefinitionEditor, type Label } from './recordEditing';
-import { recordEditors } from './RecordEditorRegistry';
+import FrozenResultEditor from './FrozenResultEditor';
 
 export default function RecordDataSpecSettings({
   project,
@@ -52,31 +53,10 @@ export default function RecordDataSpecSettings({
   const [presetId, setPresetId] = useState<string>();
   const dirty = useRef(false),
     locked = !['DRAFT', 'OPEN'].includes(project.status);
-  const range = method === 'structured-range-annotation';
-  const format = range
-    ? 'structured-range-result-v1'
-    : structured
-      ? 'structured-entity-result-v1'
-      : 'semi-structured-relation-result-v1';
-  const schema = range
-    ? 'structured-range-result@1.0.0'
-    : structured
-      ? 'structured-entity-result@1.0.0'
-      : 'semi-structured-relation-result@1.0.0';
-  const Editor =
-    recordEditors[
-      range
-        ? 'structured-range-annotation-editor'
-        : structured
-          ? 'structured-entity-extraction-editor'
-          : 'semi-structured-relation-annotation-editor'
-    ];
-  const validLabels = (items: Label[]) =>
-    items.length > 0 &&
-    items.every((item) => item.id && item.name.trim()) &&
-    new Set(items.map((item) => item.id)).size === items.length &&
-    new Set(items.map((item) => item.name.trim())).size === items.length;
-  const valid = validLabels(labels) && (structured || validLabels(entities));
+  const draft = { labels, entityLabels: structured ? labels : entities, instructions, completion: { allowEmpty } };
+  const binding = { taskType: project.taskType, templateId: structured ? (method === 'semi-structured-relation-annotation' ? 'structured-range-annotation' : method) : 'semi-structured-relation-annotation', templateVersion: version?.templateId === method ? version.templateVersion || '1.0.0' : '1.0.0' };
+  const request = specificationFromDraft(binding, draft, { validation: { schema: {}, fieldMapping: {}, blockOnErrors: false } });
+  const valid = validSpecificationLabels(labels) && (structured || validSpecificationLabels(entities));
   useEffect(() => {
     setMethod(
       version?.templateId ||
@@ -110,11 +90,10 @@ export default function RecordDataSpecSettings({
     dirty.current = true;
     setPresetId(undefined);
   };
-  const normalizeLabels = (items: Label[]) => items.map(({id,name})=>({id,name:name.trim()}));
-  const unchanged = !!version && method === version.templateId && instructions === (version.instructions || '')
-    && allowEmpty === !!version.editorConfig?.completion?.allowEmpty
-    && JSON.stringify(normalizeLabels(labels)) === JSON.stringify(normalizeLabels(version.labels))
-    && (structured || JSON.stringify(normalizeLabels(entities)) === JSON.stringify(normalizeLabels(version.editorConfig?.entityLabels || [])));
+  const unchanged = !!version && method === version.templateId && sameSpecificationDraft(draft, {
+    labels: version.labels, entityLabels: structured ? version.labels : version.editorConfig?.entityLabels,
+    instructions: version.instructions || '', completion: version.editorConfig?.completion,
+  });
   const save = async () => {
     if (locked || saving || !valid || unchanged) return;
     setSaving(true);
@@ -122,22 +101,7 @@ export default function RecordDataSpecSettings({
     try {
       const result = await post<NativeSpec>(
         `/projects/${project.projectId}/spec-versions`,
-        {
-          taskType: project.taskType,
-          templateId: method,
-          templateVersion: '1.0.0',
-          schemaVersion: format,
-          labels: labels.map(({ id, name }) => ({ id, name: name.trim() })),
-          instructions,
-          editorConfig: {
-            configVersion: 1,
-            entityLabels: (structured ? labels : entities).map(
-              ({ id, name }) => ({ id, name: name.trim() }),
-            ),
-            validation: { schema: {}, fieldMapping: {}, blockOnErrors: false },
-            completion: { allowEmpty },
-          },
-        },
+        request,
         operationKey(),
       );
       dirty.current = false;
@@ -194,19 +158,17 @@ export default function RecordDataSpecSettings({
             project={project}
             samples={samples}
             templateId={method}
-            templateVersion="1.0.0"
+            templateVersion={binding.templateVersion}
+            hasUnsavedChanges={() => dirty.current}
             selectedId={presetId}
             disabled={saving}
             onApply={(value) => {
               changed();
               setPresetId(value.id);
               setMethod(value.templateId);
-              setLabels(value.labels.map((item) => ({ ...item })));
-              setEntities(
-                (value.entityLabels || []).map((item) => ({ ...item })),
-              );
-              setInstructions(value.instructions);
-              setAllowEmpty(!!value.completion?.allowEmpty);
+              const next = copySpecificationDraft(value);
+              setLabels([...next.labels]); setEntities([...(next.entityLabels || [])]);
+              setInstructions(next.instructions); setAllowEmpty(!!next.completion?.allowEmpty);
             }}
             onClear={() => {
               changed();
@@ -289,18 +251,9 @@ export default function RecordDataSpecSettings({
             </Typography.Text>
           </Space>
           {selected ? (
-            <Editor
-              key={`${selected.sampleId}:${method}`}
+            <FrozenResultEditor key={`${selected.sampleId}:${method}`} spec={request}
               path={`/projects/${project.projectId}/samples/${selected.sampleId}/data`}
-              mode={structured ? 'entity' : 'relation'}
-              resultSchemaId={schema}
-              entityLabels={structured ? labels : entities}
-              relationLabels={structured ? [] : labels}
-              instructions={instructions}
-              allowEmpty={allowEmpty}
-              readOnly={locked}
-              onSampleChange={setSampleId}
-            />
+              readOnly={locked} onSampleChange={setSampleId} />
           ) : (
             <Typography.Text type="secondary">导入样本后可预览</Typography.Text>
           )}

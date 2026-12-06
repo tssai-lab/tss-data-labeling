@@ -433,3 +433,5 @@ export default function RecordDataEditor(props: RecordEditorProps) {
     </div>
   );
 }
+
+export type { RecordResult } from './recordEditing';

@@ -1,3 +1,4 @@
+import { copySpecificationDraft, sameSpecificationDraft, specificationFromDraft, validSpecificationLabels } from '@/services/specificationDraft';
 import { Alert, Button, Checkbox, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { operationKey, post, type Label } from '@/services/labeling';
@@ -6,7 +7,6 @@ import type {
   NativeSample,
   NativeSpec,
 } from '@/services/nativeLabeling';
-import { legacyProjectSpecRequest } from '@/services/projectCompatibility.mjs';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import styles from './annotationWorkspace.less';
 import { BusinessPresetPicker, SpecSettingsFrame } from './SpecSettingsFrame';
@@ -66,15 +66,11 @@ export default function LegacyProjectSettings({
       onGuard(() => true);
     };
   }, [project.projectId]);
-  const valid =
-    labels.length > 0 &&
-    labels.every((label) => label.name.trim()) &&
-    new Set(labels.map((label) => label.name.trim())).size === labels.length;
-  const unchanged = !!version &&
-    allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
-    instructions === (version.instructions || '') &&
-    JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
-      JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
+  const draft = { labels, instructions, completion: { allowEmpty } };
+  const valid = validSpecificationLabels(labels);
+  const unchanged = !!version && sameSpecificationDraft(draft, {
+    labels: version.labels, instructions: version.instructions || '', completion: version.editorConfig?.completion,
+  });
   async function save(): Promise<void> {
     if (locked || !valid || unchanged || savingLock.current) return;
     savingLock.current = true;
@@ -83,10 +79,9 @@ export default function LegacyProjectSettings({
     try {
       const saved = await post<NativeSpec>(
         `/projects/${project.projectId}/spec-versions`,
-        {
-          ...legacyProjectSpecRequest(version, project.taskType, labels, instructions),
-          editorConfig: { ...version?.editorConfig, completion: { ...version?.editorConfig?.completion, allowEmpty } },
-        },
+        specificationFromDraft({ taskType: project.taskType,
+          templateId: version?.templateId || project.templateId || (project.taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel' : 'image-classification'),
+          templateVersion: version?.templateVersion || project.templateVersion || '1.0.0' }, draft, version?.editorConfig),
         operationKey(),
       );
       dirty.current = false;
@@ -100,30 +95,12 @@ export default function LegacyProjectSettings({
   }
   const selectedSample =
     samples.find((sample) => sample.sampleId === sampleId) || samples[0];
-  const previewVersion: NativeSpec | undefined = version
-    ? { ...version, labels, instructions, editorConfig: {...version.editorConfig, completion: {...version.editorConfig?.completion, allowEmpty}} }
-    : ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType) &&
-        valid
-      ? {
-          taskType: project.taskType,
-          schemaVersion:
-            project.taskType === 'IMAGE_MULTILABEL'
-              ? 'image-multilabel-v1'
-              : 'image-classification-v1',
-          templateId: project.templateId,
-          templateVersion: project.templateVersion,
-          specVersionId: `preview:${project.projectId}`,
-          versionNo: 0,
-          labels,
-          instructions,
-          editorConfig: {
-            labelConfig: '',
-            completion: {allowEmpty},
-            templateId: project.templateId || (project.taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel' : 'image-classification'),
-            templateVersion: project.templateVersion || '1.0.0',
-          },
-        }
-      : undefined;
+  const previewVersion = valid ? ({
+    ...specificationFromDraft({ taskType: project.taskType,
+      templateId: version?.templateId || project.templateId || (project.taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel' : 'image-classification'),
+      templateVersion: version?.templateVersion || project.templateVersion || '1.0.0' }, draft, version?.editorConfig),
+    specVersionId: version?.specVersionId || `preview:${project.projectId}`, versionNo: version?.versionNo || 0,
+  } as NativeSpec) : undefined;
   return (
     <SpecSettingsFrame className={styles.specSettings}>
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
@@ -150,13 +127,13 @@ export default function LegacyProjectSettings({
             samples={samples}
             templateId={project.templateId || (project.taskType === 'IMAGE_MULTILABEL' ? 'image-multilabel' : 'image-classification')}
             templateVersion={project.templateVersion || '1.0.0'}
+            hasUnsavedChanges={() => dirty.current}
             selectedId={presetId}
             disabled={saving}
             onApply={(preset) => {
               setPresetId(preset.id);
-              setLabels(preset.labels.map((label) => ({ ...label })));
-              setInstructions(preset.instructions);
-              setAllowEmpty(!!preset.completion?.allowEmpty);
+              const next = copySpecificationDraft(preset);
+              setLabels([...next.labels]); setInstructions(next.instructions); setAllowEmpty(!!next.completion?.allowEmpty);
               dirty.current = true;
             }}
             onClear={() => {

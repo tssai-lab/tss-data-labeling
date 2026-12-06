@@ -20,7 +20,7 @@ import {
 } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatAiCandidateLabel } from '@/services/aiCandidateLabel.mjs';
+import { aiCandidateResult } from '@/services/aiCandidateResult';
 import {
   describeLabelingError,
   labelingJson,
@@ -64,12 +64,7 @@ type PrelabelOutput = {
   sampleId: string;
   resultId: string | null;
   status: string;
-  result:
-    | (Partial<NonNullable<DemoResult['windowResult']>> & {
-        labelId?: string;
-        result?: { from_name?: string; value?: Record<string, unknown> }[];
-      })
-    | null;
+  result: unknown;
   confidence: number | null;
   errorMessage?: string;
   errorCode?: string;
@@ -315,8 +310,7 @@ export default function ServerWorkspace() {
       ? aiSession.execution.executionId
       : undefined;
   const activeSamples = aiSession?.samples;
-  const activeParsedConfig = aiSession?.version.editorConfig?.parsedConfig;
-  const activeLabels = aiSession?.version.labels;
+  const activeVersion = aiSession?.version;
   useEffect(() => {
     if (!activeExecutionId || !activeSamples) return;
     const abort = new AbortController();
@@ -363,33 +357,15 @@ export default function ServerWorkspace() {
           const sample = samplesById.get(output.sampleId);
           if (!sample || output.status === 'PENDING') return [];
           const succeeded = output.status === 'SUCCEEDED';
-          const rationale = output.result?.result?.find(
-            (entry) => entry.from_name === 'energy_rationale',
-          )?.value?.text;
+          const candidate = aiCandidateResult(output.result, activeVersion);
           return [
             {
               sample,
               resultId: output.resultId || undefined,
-              windowResult:
-                output.result?.schemaVersion &&
-                Array.isArray(output.result.windows)
-                  ? {
-                      schemaVersion: output.result.schemaVersion,
-                      windows: output.result.windows,
-                    }
-                  : undefined,
-              label: succeeded
-                ? formatAiCandidateLabel(
-                    output.result,
-                    activeParsedConfig,
-                    activeLabels,
-                  )
-                : '—',
-              rationale: Array.isArray(rationale)
-                ? rationale
-                    .filter((line) => typeof line === 'string')
-                    .join('\n')
-                : undefined,
+              result: succeeded ? candidate.result : undefined,
+              contractError: succeeded ? candidate.contractError : undefined,
+              label: succeeded ? candidate.label : '—',
+              rationale: candidate.rationale,
               confidence: output.confidence,
               status: succeeded
                 ? savedReviews.get(output.sampleId)?.status === 'ACCEPTED'
@@ -426,7 +402,7 @@ export default function ServerWorkspace() {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [activeExecutionId, activeSamples, activeParsedConfig, activeLabels]);
+  }, [activeExecutionId, activeSamples, activeVersion]);
 
   const current = project?.projectId === projectId ? project : undefined;
   const filteredProjects = projects.filter((value) => {

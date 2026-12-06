@@ -28,7 +28,8 @@ type TimeWindow = {
   endTime: number;
   labelId: string;
 };
-export type WindowResult = { schemaVersion: string; windows: TimeWindow[] };
+import type { WindowResult } from '@/services/annotationResult';
+export type { WindowResult } from '@/services/annotationResult';
 
 export default function TimeSeriesWindowEditor({
   path,

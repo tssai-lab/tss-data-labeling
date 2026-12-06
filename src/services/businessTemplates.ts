@@ -1,3 +1,4 @@
+import { copySpecificationDraft } from './specificationDraft';
 import { labelingJson, operationKey } from './labeling';
 export type BusinessPreset = {
   id: string;
@@ -28,7 +29,7 @@ export const businessTemplates = {
       { signal },
     ),
   save: (value: BusinessPreset, copy: boolean, key = operationKey()) => {
-    const { labels, instructions, entityLabels, completion } = value;
+    const configuration = copySpecificationDraft({ ...value, entityLabels: value.templateId === 'structured-entity-extraction' ? value.labels : value.entityLabels });
     return labelingJson(
       `${copy ? '/admin/business-templates' : `/admin/business-templates/${encodeURIComponent(value.id)}`}`,
       {
@@ -39,7 +40,7 @@ export const businessTemplates = {
           taskType: value.taskType,
           templateId: value.templateId,
           templateVersion: value.templateVersion,
-          configuration: { labels, instructions, entityLabels, completion },
+          configuration,
           enabled: value.enabled,
           baseRevision: value.revision,
         }),

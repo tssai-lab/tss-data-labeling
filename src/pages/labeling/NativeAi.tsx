@@ -16,14 +16,15 @@ import type {
   NativeSpec,
 } from '@/services/nativeLabeling';
 import AiExecutionShowcase from './AiExecutionShowcase';
-import type { WindowResult } from './TimeSeriesWindowEditor';
+import type { NativeEditorResult } from '@/services/annotationResult';
 import ui from './workspaceUi.less';
 
 export type DemoResult = {
   reason?: string;
   rationale?: string;
   resultId?: string;
-  windowResult?: WindowResult;
+  result?: NativeEditorResult;
+  contractError?: string;
   sample: NativeSample;
   label: string;
   confidence: number | null;
@@ -138,7 +139,7 @@ export default function NativeAi({
         }
         instructions={execution.instructions}
         versionNo={version?.versionNo}
-        specLabels={version?.labels}
+        specification={version}
         onReview={onReview}
       />
     );

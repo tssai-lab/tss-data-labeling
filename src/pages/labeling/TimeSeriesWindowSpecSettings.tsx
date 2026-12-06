@@ -1,3 +1,4 @@
+import { copySpecificationDraft, sameSpecificationDraft, specificationFromDraft, validSpecificationLabels } from '@/services/specificationDraft';
 import {
   Alert,
   Button,
@@ -14,7 +15,7 @@ import type {
   NativeSample,
   NativeSpec,
 } from '@/services/nativeLabeling';
-import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import FrozenResultEditor from './FrozenResultEditor';
 import { BusinessPresetPicker, SpecSettingsFrame } from './SpecSettingsFrame';
 import { LabelDefinitionEditor } from './recordEditing';
 
@@ -66,16 +67,11 @@ export default function TimeSeriesWindowSpecSettings({
 
   const selected =
     samples.find((sample) => sample.sampleId === sampleId) || samples[0];
-  const valid =
-    labels.length > 0 &&
-    labels.every((label) => label.name.trim()) &&
-    new Set(labels.map((label) => label.id)).size === labels.length &&
-    new Set(labels.map((label) => label.name.trim())).size === labels.length;
-
-  const unchanged = !!version && instructions === (version.instructions || '') &&
-    allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
-    JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
-      JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
+  const draft = { labels, instructions, completion: { allowEmpty } };
+  const valid = validSpecificationLabels(labels);
+  const unchanged = !!version && sameSpecificationDraft(draft, {
+    labels: version.labels, instructions: version.instructions || '', completion: version.editorConfig?.completion,
+  });
   const save = async () => {
     if (locked || saving || !valid || unchanged) return;
     setSaving(true);
@@ -83,20 +79,8 @@ export default function TimeSeriesWindowSpecSettings({
     try {
       const saved = await post<NativeSpec>(
         `/projects/${project.projectId}/spec-versions`,
-        {
-          taskType: project.taskType,
-          templateId:
-            version?.templateId || project.templateId || 'time-series-window',
-          templateVersion:
-            version?.templateVersion || project.templateVersion || '2.0.0',
-          schemaVersion: 'time-series-window-v2',
-          labels: labels.map((label) => ({
-            ...label,
-            name: label.name.trim(),
-          })),
-          instructions,
-          editorConfig: { configVersion: 1, completion: { allowEmpty } },
-        },
+        specificationFromDraft({ taskType: project.taskType, templateId: version?.templateId || project.templateId || 'time-series-window',
+          templateVersion: version?.templateVersion || project.templateVersion || '2.0.0' }, draft),
         operationKey(),
       );
       dirty.current = false;
@@ -156,12 +140,12 @@ export default function TimeSeriesWindowSpecSettings({
             samples={samples}
             templateId="time-series-window"
             templateVersion="2.0.0"
+            hasUnsavedChanges={() => dirty.current}
             selectedId={presetId}
             disabled={saving}
             onApply={(preset) => {
-              updateLabels(preset.labels.map((label) => ({ ...label })));
-              setInstructions(preset.instructions);
-              setAllowEmpty(!!preset.completion?.allowEmpty);
+              const next = copySpecificationDraft(preset);
+              updateLabels([...next.labels]); setInstructions(next.instructions); setAllowEmpty(!!next.completion?.allowEmpty);
               setPresetId(preset.id);
             }}
             onClear={() => {
@@ -216,14 +200,9 @@ export default function TimeSeriesWindowSpecSettings({
             />
           </Space>
           {selected ? (
-            <TimeSeriesWindowEditor
-              key={`${selected.sampleId}:${version?.specVersionId || 'draft'}`}
-              path={`/projects/${project.projectId}/samples/${selected.sampleId}/data`}
-              resultSchemaVersion={version?.templateVersion || '2.0.0'}
-              labels={labels}
-              instructions={instructions}
-              readOnly
-            />
+            <FrozenResultEditor key={`${selected.sampleId}:${version?.specVersionId || 'draft'}`}
+              spec={specificationFromDraft({ taskType: project.taskType, templateId: 'time-series-window', templateVersion: version?.templateVersion || '2.0.0' }, draft)}
+              path={`/projects/${project.projectId}/samples/${selected.sampleId}/data`} readOnly />
           ) : (
             <Typography.Text type="secondary">
               导入时序样本后可预览标注界面。

@@ -1,3 +1,5 @@
+import { usePublicationWizard } from './usePublicationWizard';
+import { publicationApi, type GroupExecution, type PublicationReceipt as Receipt } from '@/services/publication';
 import { publicationReference, type ReworkScope } from './publicationFlow';
 import {
   Alert,
@@ -13,11 +15,10 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   describeLabelingError,
   labelingJson,
-  operationKey,
   post,
 } from '@/services/labeling';
 import {
@@ -26,7 +27,6 @@ import {
   type LiveResult,
   ownerApi,
 } from '@/services/labelingOwner';
-import type { Selection, SelectionItem } from '@/services/labelingWorkflow';
 import {
   collectPages,
   type NativeProject,
@@ -38,17 +38,6 @@ import PackageDistribution from './PackageDistribution';
 import { sampleMatches } from './publishSamples.mjs';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
-type GroupExecution = LiveExecution & { agentConfigId: string };
-type Receipt = {
-  publicationGroupId: string;
-  selectionId: string;
-  specVersionId: string;
-  sampleCount: number;
-  sampleIds?: string[];
-  humanStatus?: string;
-  humanPlan: { packages: { packageId: string; sampleCount: number }[] } | null;
-  executions: GroupExecution[];
-};
 type Props = {
   rework?: ReworkScope;
   project: NativeProject;
@@ -88,46 +77,23 @@ export default function ParallelPublish({
   onExecutions,
   onOpenExecution,
 }: Props) {
-  const [selected, setSelected] = useState<string[]>(initialSelection || []);
-  const [human, setHuman] = useState(true),
-    [ai, setAi] = useState(false),
-    [reopen, setReopen] = useState(false);
-  const [query, setQuery] = useState(''),
-    [status, setStatus] = useState('ALL'),
-    [pageSize, setPageSize] = useState(5),
-    [page, setPage] = useState(1);
-  const [size, setSize] = useState(5),
-    [people, setPeople] = useState(1),
-    [instructions, setInstructions] = useState('');
+  const {
+    selected, setSelected, human, setHuman, ai, setAi, reopen, setReopen,
+    size, setSize, people, setPeople, instructions, setInstructions, chosenAgents, setChosenAgents,
+    step, setStep, snapshot, setSnapshot, frozen, setFrozen, frozenAcceptedCount, setFrozenAcceptedCount,
+    receipt, setReceipt, busy, error, setError, execute, attemptKey, returnTo,
+  } = usePublicationWizard<Receipt>({ projectId: project.projectId, specVersionId: version?.specVersionId, initialSelection, rework });
+  const [query, setQuery] = useState(''), [status, setStatus] = useState('ALL'),
+    [pageSize, setPageSize] = useState(5), [page, setPage] = useState(1);
   type ModelOption = Pick<
     LiveAgent,
     'agentId' | 'displayName' | 'modelVersion' | 'enabled'
   > & { connectionId?: string; supportsReference?: boolean };
-  const [agents, setAgents] = useState<ModelOption[]>([]),
-    [chosenAgents, setChosenAgents] = useState<string[]>([]);
-  const [step, setStep] = useState(0),
-    [snapshot, setSnapshot] = useState<Selection>(),
-    [frozen, setFrozen] = useState<SelectionItem[]>([]);
-  const [frozenAcceptedCount, setFrozenAcceptedCount] = useState(0);
-  const [receipt, setReceipt] = useState<Receipt>(),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+  const [agents, setAgents] = useState<ModelOption[]>([]);
   const [history, setHistory] = useState<
     { publicationGroupId: string; specVersionId: string; createdAt: string }[]
   >([]);
-  const selectionAttempt = useRef<
-      { signature: string; key: string } | undefined
-    >(undefined),
-    publishAttempt = useRef<{ signature: string; key: string } | undefined>(
-      undefined,
-    );
-  const retryKeys = useRef<Record<string, string>>({});
-  const returnToSelection = () => {
-    selectionAttempt.current = undefined;
-    setSnapshot(undefined);
-    setError('');
-    setStep(0);
-  };
+  const returnToSelection = () => returnTo(0);
   useEffect(() => setPage(1), [query, status, project.projectId]);
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
   const [resultSpecs, setResultSpecs] = useState<Map<string, string[]> | null>(null);
@@ -180,12 +146,6 @@ export default function ParallelPublish({
     (_, index) => Math.min(size, selected.length - index * size),
   );
   useEffect(() => {
-    setSelected(rework?.ids || initialSelection || []);
-    setSnapshot(undefined);
-    setReceipt(undefined);
-    setStep(0);
-  }, [project.projectId, version?.specVersionId, initialSelection, rework]);
-  useEffect(() => {
     const controller = new AbortController();
     labelingJson<typeof history>(
       `/projects/${encodeURIComponent(project.projectId)}/publication-groups`,
@@ -233,36 +193,13 @@ export default function ParallelPublish({
       });
     return () => controller.abort();
   }, [ai, project.taskType, project.templateId, project.templateVersion, version?.templateId, version?.templateVersion, rework]);
-  const execute = async (action: () => Promise<void>, operation = '操作') => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-    } catch (e) {
-      const problem = e as { status?: number; code?: string; message?: string };
-      if (
-        operation === '联合发布' &&
-        problem?.status === 404 &&
-        problem?.code === 'RESOURCE_NOT_FOUND' &&
-        problem?.message === '请求的资源不存在'
-      ) {
-        setError(
-          `联合发布接口或所需资源未找到。请确认当前连接的标注服务已部署联合发布接口和 V28 数据库迁移；如已部署，请使用请求编号核查项目、模型及固定范围。${describeLabelingError(e)}`,
-        );
-      } else {
-        setError(`${operation}失败：${describeLabelingError(e)}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
   const freeze = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version) return;
       const rows = await collectPages<LiveResult>(
         `/projects/${encodeURIComponent(project.projectId)}/results?specVersionId=${encodeURIComponent(version.specVersionId)}`,
       );
+      if (!isCurrent()) return;
       const byId = new Map(rows.map((row) => [row.sampleId, row]));
       if (selected.some((id) => !byId.has(id)))
         throw new Error('部分样本已发生变化，请刷新后重新选择');
@@ -285,16 +222,9 @@ export default function ParallelPublish({
         items,
       };
       const signature = JSON.stringify([project.projectId, body]);
-      if (selectionAttempt.current?.signature !== signature)
-        selectionAttempt.current = { signature, key: operationKey() };
-      const scope = await ownerApi.select(
-        project.projectId,
-        body,
-        selectionAttempt.current.key,
-      );
-      const fixed = await collectPages<SelectionItem>(
-        `/result-selections/${encodeURIComponent(scope.selectionId)}/items`,
-      );
+      const scope = await ownerApi.select(project.projectId, body, attemptKey('selection', signature));
+      const fixed = await publicationApi.items(scope.selectionId);
+      if (!isCurrent()) return;
       if (
         fixed.length !== selected.length ||
         fixed.some((item) => !selectedSet.has(item.sampleId))
@@ -309,7 +239,7 @@ export default function ParallelPublish({
       setStep(2);
     }, '固定发布范围');
   const publish = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version || !snapshot) return;
       const connectionIds = ai
         ? chosenAgents.filter((id) =>
@@ -331,13 +261,8 @@ export default function ParallelPublish({
         instructions,
       };
       const signature = JSON.stringify([project.projectId, body]);
-      if (publishAttempt.current?.signature !== signature)
-        publishAttempt.current = { signature, key: operationKey() };
-      const result = await post<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups`,
-        body,
-        publishAttempt.current.key,
-      );
+      const result = await publicationApi.publish(project.projectId, body, attemptKey('publish', signature));
+      if (!isCurrent()) return;
       setReceipt(result);
       setHistory((values) => [
         {
@@ -363,11 +288,10 @@ export default function ParallelPublish({
       refresh();
     }, '联合发布');
   const reload = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!receipt || !version) return;
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(receipt.publicationGroupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
+      if (!isCurrent()) return;
       setReceipt({ ...receipt, ...value });
       onExecutions(
         value.executions.map((execution) => ({
@@ -383,18 +307,16 @@ export default function ParallelPublish({
       );
     });
   const retry = (execution: GroupExecution) =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!receipt || !version) return;
       const fingerprint = `${execution.executionId}:${execution.revision}`;
-      retryKeys.current[fingerprint] ||= operationKey();
       await post(
         `/ai-executions/${encodeURIComponent(execution.executionId)}/retries`,
         { baseRevision: execution.revision },
-        retryKeys.current[fingerprint],
+        attemptKey('retry', fingerprint),
       );
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(receipt.publicationGroupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
+      if (!isCurrent()) return;
       setReceipt({ ...receipt, ...value });
       onExecutions(
         value.executions.map((item) => ({
@@ -410,14 +332,14 @@ export default function ParallelPublish({
       );
     });
   const openHistory = (groupId: string) =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version) return;
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(groupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, groupId);
+      if (!isCurrent()) return;
       if (value.specVersionId !== version.specVersionId)
         throw new Error('请先选择该发布记录对应的规范版本');
       const modelList = await ownerApi.agents(undefined, project.taskType);
+      if (!isCurrent()) return;
       const fixedSamples = (value.sampleIds || [])
         .map((id) => samples.find((sample) => sample.sampleId === id))
         .filter((sample): sample is NativeSample => !!sample);
@@ -452,10 +374,7 @@ export default function ParallelPublish({
           current={Math.min(step, 2)}
           onChange={(target) => {
             if (busy || step === 3 || target >= step || target > 1) return;
-            selectionAttempt.current = undefined;
-            setSnapshot(undefined);
-            setError('');
-            setStep(target);
+            returnTo(target);
           }}
           items={[
             { title: '选择样本', disabled: busy || step === 3 },
@@ -849,7 +768,7 @@ export default function ParallelPublish({
                     setReceipt(undefined);
                     setSnapshot(undefined);
                     setSelected([]);
-                    setStep(0);
+                    returnTo(0);
                   }}
                 >
                   发布新任务

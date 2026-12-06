@@ -30,7 +30,7 @@ import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import styles from './annotationWorkspace.less';
 import LegacyAssignment from './assignment';
 import WorkspaceLayout from './WorkspaceLayout';
-import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import FrozenResultEditor from './FrozenResultEditor';
 import { recordEditor } from './RecordEditorRegistry';
 
 export default function NativeAssignment() {
@@ -59,17 +59,6 @@ export default function NativeAssignment() {
       'structured-entity-extraction-editor',
       'semi-structured-relation-annotation-editor',
     ].includes(editorKey || '');
-  const recordMode =
-    editorKey === 'semi-structured-relation-annotation-editor'
-      ? 'relation'
-      : 'entity';
-  const entityLabels =
-    editorKey === 'structured-range-annotation-editor'
-      ? work?.specification?.labels || []
-      : work?.specification?.editorConfig?.entityLabels || [];
-  const relationLabels =
-    recordMode === 'relation' ? work?.specification?.labels || [] : [];
-  const resultSchemaId = work?.specification?.resultSchemaId || '';
   useEffect(() => {
     const abort = new AbortController();
     setWork(undefined);
@@ -150,7 +139,7 @@ export default function NativeAssignment() {
           baseRevision: row.draftRevision || 0,
           explicitDone: done,
           resultFormat:
-            work.specification.resultFormat || 'time-series-window-v2',
+            resolvedEditor?.binding?.resultFormat || work.specification.resultFormat,
           inputHash: inputHash || row.contentSha256,
           result: value,
         }),
@@ -429,128 +418,18 @@ export default function NativeAssignment() {
                 {showReference && <Tag>上一轮结果（只读）</Tag>}
               </Space>
             )}
-            {row &&
-              (showReference ? (
-                editorKey === 'time-series-window-editor' ? (
-                  <TimeSeriesWindowEditor
-                    key="reference-window"
-                    path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                    result={row.referenceResult?.result}
-                    labels={work.specification.labels || []}
-                    resultSchemaVersion={
-                      work.specification.templateVersion || '2.0.0'
-                    }
-                    readOnly
-                    instructions="上一轮结果（只读参考）"
-                  />
-                ) : RecordEditor ? (
-                  <RecordEditor
-                    key="reference-record"
-                    path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                    mode={recordMode}
-                    result={row.referenceResult?.result}
-                    resultSchemaId={
-                      row.referenceResult?.result?.schemaVersion ||
-                      resultSchemaId
-                    }
-                    entityLabels={entityLabels}
-                    relationLabels={relationLabels}
-                    readOnly
-                    instructions="上一轮结果（只读参考）"
-                  />
-                ) : (
-                  <Alert
-                    type="warning"
-                    message="当前插件没有注册上一轮结果查看器"
-                  />
-                )
-              ) : editorKey === 'time-series-window-editor' ? (
-                <TimeSeriesWindowEditor
-                  key={`${sampleId}:${reload}`}
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                  result={envelope}
-                  labels={work.specification.labels || []}
-                  resultSchemaVersion={
-                    work.specification.templateVersion || '2.0.0'
-                  }
-                  readOnly={readOnly}
-                  navigation={sampleNavigation}
-                  footerActions={
-                    !readOnly && (
-                      <Button
-                        disabled={
-                          busy ||
-                          !work.items.length ||
-                          completed !== work.items.length
-                        }
-                        loading={busy}
-                        onClick={submit}
-                      >
-                        提交整个任务包
-                      </Button>
-                    )
-                  }
-                  allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                  instructions={[
-                    work.specification.instructions,
-                    work.roundInstructions &&
-                      `本轮说明：\n${work.roundInstructions}`,
-                  ]
-                    .filter(Boolean)
-                    .join('\n\n')}
-                  onGuard={(fn) => {
-                    guard.current = fn;
-                  }}
-                  onSave={readOnly ? undefined : saveNativeResult}
-                />
-              ) : RecordEditor ? (
-                <RecordEditor
-                  key={`${sampleId}:${reload}`}
-                  path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                  mode={recordMode}
-                  result={envelope}
-                  resultSchemaId={resultSchemaId}
-                  entityLabels={entityLabels}
-                  relationLabels={relationLabels}
-                  instructions={[
-                    work.specification.instructions,
-                    work.roundInstructions &&
-                      `本轮说明：\n${work.roundInstructions}`,
-                  ]
-                    .filter(Boolean)
-                    .join('\n\n')}
-                  readOnly={readOnly}
-                  allowEmpty={
-                    work.specification.editorConfig?.completion?.allowEmpty
-                  }
-                  navigation={sampleNavigation}
-                  footerActions={
-                    !readOnly && (
-                      <Button
-                        disabled={
-                          busy ||
-                          !work.items.length ||
-                          completed !== work.items.length
-                        }
-                        loading={busy}
-                        onClick={submit}
-                      >
-                        提交整个任务包
-                      </Button>
-                    )
-                  }
-                  onGuard={(fn) => {
-                    guard.current = fn;
-                  }}
-                  onSampleChange={changeSample}
-                  onSave={readOnly ? undefined : saveNativeResult}
-                />
-              ) : (
-                <Alert
-                  type="warning"
-                  message="当前插件没有注册原生标注编辑器"
-                />
-              ))}
+            {row && <FrozenResultEditor key={`${showReference ? 'reference' : 'draft'}:${sampleId}:${reload}`}
+              spec={work.specification} path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
+              result={showReference ? row.referenceResult?.result : envelope}
+              readOnly={showReference || readOnly}
+              instructions={showReference ? '上一轮结果（只读参考）' : [work.specification.instructions,
+                work.roundInstructions && `本轮说明：\n${work.roundInstructions}`].filter(Boolean).join('\n\n')}
+              navigation={!showReference && sampleNavigation}
+              footerActions={!showReference && !readOnly && <Button
+                disabled={busy || !work.items.length || completed !== work.items.length}
+                loading={busy} onClick={submit}>提交整个任务包</Button>}
+              onGuard={fn => { guard.current = fn; }} onSampleChange={changeSample}
+              onSave={showReference || readOnly ? undefined : saveNativeResult} />}
             {!row && <Alert type="info" message="当前任务包没有样本。" />}
           </>
         )}

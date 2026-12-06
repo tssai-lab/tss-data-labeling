@@ -17,7 +17,7 @@ import {
 } from '@/services/businessTemplates';
 import { describeLabelingError } from '@/services/labeling';
 import { tasks } from '@/services/labelingTasks';
-import { resolveTaskTemplate } from '@/services/labelingTemplates.mjs';
+import { copySpecificationDraft, matchesTemplateBinding, specificationFromDraft } from '@/services/specificationDraft';
 import type {
   NativeProject,
   NativeSample,
@@ -35,6 +35,7 @@ export default function BusinessTemplatePicker({
   disabled,
   onApply,
   onClear,
+  hasUnsavedChanges,
 }: {
   project: NativeProject;
   samples: NativeSample[];
@@ -44,6 +45,7 @@ export default function BusinessTemplatePicker({
   disabled?: boolean;
   onApply: (value: BusinessPreset) => void;
   onClear: () => void;
+  hasUnsavedChanges?: () => boolean;
 }) {
   const [presets, setPresets] = useState<BusinessPreset[]>([]),
     [admin, setAdmin] = useState(false);
@@ -67,7 +69,7 @@ export default function BusinessTemplatePicker({
         abort.signal,
       );
       if (!abort.signal.aborted)
-        setPresets(data.map((row) => ({ ...row, ...row.configuration })));
+        setPresets(data.map((row) => ({ ...row, ...copySpecificationDraft(row.configuration) })));
     })().catch((reason) => {
       if (!abort.signal.aborted) setError(describeLabelingError(reason));
     });
@@ -86,7 +88,7 @@ export default function BusinessTemplatePicker({
     setSampleId(samples[0]?.sampleId || '');
   };
   const modify = (patch: Partial<BusinessPreset>) => {
-    setEditing((old) => (old ? { ...old, ...patch } : old));
+    setEditing(old => old ? { ...old, ...patch, ...(old.templateId === 'structured-entity-extraction' && patch.labels ? { entityLabels: patch.labels.map(label => ({ ...label })) } : {}) } : old);
     setTrial(undefined);
   };
   const save = async () => {
@@ -104,30 +106,14 @@ export default function BusinessTemplatePicker({
     }
   };
   const selected = samples.find((sample) => sample.sampleId === sampleId);
-  const preview = editing
-    ? ({
-        ...resolveTaskTemplate({
-          taskType: editing.taskType,
-          templateId: editing.templateId,
-          templateVersion: editing.templateVersion,
-        }),
-        schemaVersion: resolveTaskTemplate({
-          templateId: editing.templateId,
-          templateVersion: editing.templateVersion,
-        }).resultFormat,
-        specVersionId: `template-preview-${editing.id}`,
-        versionNo: editing.revision,
-        labels: editing.labels,
-        instructions: editing.instructions,
-        templateId: editing.templateId,
-        templateVersion: editing.templateVersion,
-        editorConfig: {
-          configVersion: 1,
-          entityLabels: editing.entityLabels || editing.labels,
-          completion: editing.completion || { allowEmpty: false },
-        },
-      } as NativeSpec)
-    : undefined;
+  const preview = editing ? ({
+    ...specificationFromDraft(editing, editing),
+    specVersionId: `template-preview-${editing.id}`, versionNo: editing.revision,
+  } as NativeSpec) : undefined;
+  const apply = (preset: BusinessPreset) => {
+    if (hasUnsavedChanges?.() && !window.confirm('当前规范有未保存修改，是否用此模板替换草稿？')) return;
+    onApply({ ...structuredClone(preset), ...copySpecificationDraft(preset) });
+  };
   return (
     <section>
       <Typography.Title level={5}>业务模板</Typography.Title>
@@ -137,7 +123,7 @@ export default function BusinessTemplatePicker({
       {error && !editing && <Alert type="error" showIcon message={error} />}
       <Space wrap align="start">
         {presets
-          .filter((p) => p.templateId === templateId)
+          .filter(p => matchesTemplateBinding(p, { taskType: project.taskType, templateId, templateVersion }))
           .map((preset) => (
             <Card
               key={preset.id}
@@ -160,7 +146,7 @@ export default function BusinessTemplatePicker({
                 <Button
                   disabled={disabled || !preset.enabled}
                   aria-pressed={selectedId === preset.id}
-                  onClick={() => onApply(structuredClone(preset))}
+                  onClick={() => apply(preset)}
                 >
                   {selectedId === preset.id ? '已应用' : '使用此模板'}
                 </Button>
@@ -247,14 +233,6 @@ export default function BusinessTemplatePicker({
               启用模板
             </Checkbox>
             {editing.templateId === 'semi-structured-relation-annotation' && (
-              <LabelDefinitionEditor
-                title="实体类型"
-                labels={editing.entityLabels || []}
-                disabled={busy}
-                onChange={(value) => modify({ entityLabels: value })}
-              />
-            )}
-            {editing.templateId === 'structured-entity-extraction' && (
               <LabelDefinitionEditor
                 title="实体类型"
                 labels={editing.entityLabels || []}

@@ -70,6 +70,7 @@ test('native time-series completion advances only after server save', async () =
       '@/utils/formatDateTime': { formatDisplayDateTime: () => '' },
       './annotationWorkspace.less': { default: {} },
       './assignment': { default: 'LegacyAssignment' },
+      './FrozenResultEditor': { default: 'WindowEditor' },
       './TimeSeriesWindowEditor': { default: 'WindowEditor' },
       './RecordDataEditor': { default: 'RecordEditor' },
       './RecordEditorRegistry': { recordEditor: () => undefined },

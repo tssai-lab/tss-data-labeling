@@ -4,13 +4,13 @@ import {
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
-import { Table, Tag } from 'antd';
+import { Alert, Table, Tag } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
-import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
+import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
-import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import FrozenResultEditor from './FrozenResultEditor';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 
 function SamplePreview({
@@ -114,7 +114,7 @@ export default function AiExecutionShowcase({
   confidenceDescription,
   instructions,
   versionNo,
-  specLabels,
+  specification,
   onReview,
   demonstration = false,
   onStart,
@@ -129,7 +129,7 @@ export default function AiExecutionShowcase({
   modelName: string;
   instructions: string;
   versionNo?: number;
-  specLabels?: readonly { id: string; name: string }[];
+  specification?: NativeSpec;
   onReview?: () => void;
   demonstration?: boolean;
   onStart?: () => void;
@@ -169,11 +169,12 @@ export default function AiExecutionShowcase({
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
+  const isImage = ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType);
   const image = useAiSampleImage(
     project.projectId,
     focused?.sampleId,
     focused?.mediaType,
-    !isTimeSeries && !demonstration,
+    isImage && !demonstration,
   );
   const sampleName = (sample: NativeSample): string =>
     (sample.sampleId === focused?.sampleId && image.fileName) ||
@@ -203,14 +204,11 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            {isTimeSeries && focused && !demonstration ? (
-              <TimeSeriesWindowEditor
-                key={focused.sampleId}
+            {focused && specification && !demonstration ? (
+              (candidate?.contractError || (isImage && image.error)) ? <Alert type="error" showIcon message={candidate?.contractError || image.error} /> :
+              <FrozenResultEditor key={`${focused.sampleId}:${specification.specVersionId}`} spec={specification}
                 path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
-                result={candidate?.windowResult}
-                labels={specLabels}
-                readOnly
-              />
+                imageUrl={image.url} result={candidate?.result} readOnly />
             ) : (
               <SamplePreview
                 sample={focused}
