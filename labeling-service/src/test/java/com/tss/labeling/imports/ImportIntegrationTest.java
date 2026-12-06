@@ -2671,6 +2671,7 @@ class ImportIntegrationTest {
         String executionId = execution.path("executionId").asText();
         var claim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
         assertEquals("fixture-time-series", claim.path("onlineModel").path("model").asText());
+        assertEquals(1, claim.path("sampleProgressVersion").asInt());
         long generation = claim.path("generation").asLong();
         assertEquals("time-series-window-v2", claim.path("resultFormat").asText());
         var items = worker("GET", "/executions/" + executionId + "/items?generation=" + generation,
@@ -2686,6 +2687,38 @@ class ImportIntegrationTest {
         worker("GET", "/executions/" + executionId + "/samples/" + sample
                 + "/data?generation=" + (generation + 1), credential, null, 409);
 
+        String detailPath = "/ai-executions/" + executionId;
+        String progressPath = "/executions/" + executionId + "/samples/" + sample + "/progress";
+        worker("PUT", progressPath, credential,
+                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 409);
+        worker("PUT", progressPath, credential,
+                Map.of("generation", generation, "stage", "SAMPLE_READ"), 204);
+        worker("PUT", progressPath, credential,
+                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 204);
+        worker("PUT", progressPath, credential,
+                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 204);
+        var progress = resultGet(detailPath, "owner", 200).path("stageProgress");
+        assertEquals(1, progress.path("sampleReadCount").asInt());
+        assertEquals(1, progress.path("inferenceRunningCount").asInt());
+        assertEquals(0, progress.path("inferenceCompletedCount").asInt(-1));
+        assertEquals(0, progress.path("candidateCount").asInt(-1));
+        assertFalse(progress.path("resultsSummarized").asBoolean(true));
+
+        db.update("UPDATE ai_execution SET lease_until=CURRENT_TIMESTAMP-interval '1 second' WHERE id=?",
+                UUID.fromString(executionId));
+        long reclaimedGeneration = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
+                .path("generation").asLong();
+        assertTrue(reclaimedGeneration > generation);
+        worker("PUT", progressPath, credential,
+                Map.of("generation", generation, "stage", "INFERENCE_COMPLETED"), 409);
+        generation = reclaimedGeneration;
+        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
+        assertEquals(0, progress.path("sampleReadCount").asInt(-1));
+        assertEquals(0, progress.path("inferenceRunningCount").asInt(-1));
+        for (String stage : List.of("SAMPLE_READ", "INFERENCE_STARTED", "INFERENCE_COMPLETED")) {
+            worker("PUT", progressPath, credential, Map.of("generation", generation, "stage", stage), 204);
+        }
+
         worker("PUT", "/executions/" + executionId + "/outputs/" + sample, credential,
                 Map.of("generation", generation, "status", "SUCCEEDED", "result",
                         Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
@@ -2696,13 +2729,20 @@ class ImportIntegrationTest {
                         Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
                                 Map.of("id", "window-1", "startTime", start + 1, "endTime", end,
                                         "labelId", "spike")))), 422);
+        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
+        assertEquals(1, progress.path("inferenceCompletedCount").asInt());
+        assertEquals(0, progress.path("candidateCount").asInt(-1));
         worker("PUT", "/executions/" + executionId + "/outputs/" + sample, credential,
                 Map.of("generation", generation, "status", "SUCCEEDED", "result",
                         Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
                                 Map.of("id", "window-1", "startTime", start, "endTime", end,
                                         "labelId", "spike")))), 200);
-        worker("POST", "/executions/" + executionId + "/finish", credential,
+        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
+        assertEquals(1, progress.path("candidateCount").asInt());
+        assertFalse(progress.path("resultsSummarized").asBoolean(true));
+        var finished = worker("POST", "/executions/" + executionId + "/finish", credential,
                 Map.of("generation", generation), 200);
+        assertTrue(finished.at("/stageProgress/resultsSummarized").asBoolean());
         var candidate = resultGet("/ai-executions/" + executionId + "/results", "owner", 200)
                 .path("items").get(0);
         assertTrue(candidate.path("confidence").isNull());

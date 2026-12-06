@@ -481,6 +481,8 @@ UPDATE ai_execution SET status='RUNNING', generation=generation+1, revision=revi
   lease_until=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'), started_at=COALESCE(started_at,CURRENT_TIMESTAMP)
 WHERE id=?
 """, agent.get("actor_id"), leaseSeconds, id);
+        db.update("UPDATE ai_item_output SET processing_stage=0 WHERE execution_id=?"
+                + " AND status='PENDING' AND processing_stage>0", id);
         return claimView(id);
     }
 
@@ -619,6 +621,33 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
     @Transactional
     public SampleFile resource(String workerKey, UUID executionId, UUID sampleId, long generation, UUID resourceId) {
         return nativeTasks.inputResource(data(workerKey, executionId, sampleId, generation), resourceId);
+    }
+
+    public enum SampleStage {
+        SAMPLE_READ(1), INFERENCE_STARTED(2), INFERENCE_COMPLETED(3);
+
+        private final int level;
+
+        SampleStage(int level) {
+            this.level = level;
+        }
+    }
+
+    @Transactional
+    public void recordProgress(String workerKey, UUID id, UUID sampleId, long generation, SampleStage stage) {
+        Map<String,Object> agent = agent(workerKey);
+        Map<String,Object> execution = one("SELECT * FROM ai_execution WHERE id=? FOR UPDATE", id);
+        checkLease(agent, execution, generation);
+        if (stage == null) throw error(422,"INVALID_REQUEST","缺少样本处理阶段");
+        Map<String,Object> sample = one(
+                "SELECT status, processing_stage FROM ai_item_output WHERE execution_id=? AND sample_id=?",
+                id, sampleId);
+        int current = ((Number) sample.get("processing_stage")).intValue();
+        if (stage.level <= current) return;
+        if (!"PENDING".equals(sample.get("status")) || stage.level != current + 1)
+            throw error(409,"SAMPLE_PROGRESS_CONFLICT","样本阶段已终结或顺序不正确");
+        db.update("UPDATE ai_item_output SET processing_stage=? WHERE execution_id=? AND sample_id=?",
+                stage.level, id, sampleId);
     }
 
     @Transactional
@@ -1019,9 +1048,21 @@ WHERE r.status='OPEN' AND c.project_id=?
 
     private JsonNode execView(UUID id) {
         Map<String,Object> e = one(
-                "SELECT e.*,a.id AS agent_config_id,a.display_name AS agent_display_name"
-                        + " FROM ai_execution e LEFT JOIN ai_agent_config a ON a.actor_id=e.agent_actor_id"
-                        + " AND (a.model_version=e.model_version OR e.online_model IS NOT NULL) WHERE e.id=?",
+                """
+                SELECT e.*, a.id AS agent_config_id, a.display_name AS agent_display_name,
+                       stages.sample_read, stages.inference_running, stages.inference_completed
+                FROM ai_execution e
+                LEFT JOIN ai_agent_config a ON a.actor_id=e.agent_actor_id
+                    AND (a.model_version=e.model_version OR e.online_model IS NOT NULL)
+                CROSS JOIN LATERAL (
+                    SELECT count(*) FILTER (WHERE processing_stage>=1) AS sample_read,
+                           count(*) FILTER (WHERE processing_stage=2 AND status='PENDING'
+                               AND e.status='RUNNING' AND e.lease_until>CURRENT_TIMESTAMP) AS inference_running,
+                           count(*) FILTER (WHERE processing_stage=3) AS inference_completed
+                    FROM ai_item_output WHERE execution_id=e.id
+                ) stages
+                WHERE e.id=?
+                """,
                 id);
         long sampleCount = db.query("SELECT count(*) FROM round_item WHERE round_id=?", rs -> rs.next() ? rs.getLong(1) : 0L, e.get("round_id"));
         boolean terminal = TERMINAL.contains(e.get("status"));
@@ -1061,6 +1102,12 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("pendingCount", e.get("pending_count"));
         out.put("cancelledCount", e.get("cancelled_count"));
         out.put("resultSnapshotId", snapshotId);
+        out.put("stageProgress", Map.of(
+                "sampleReadCount", e.get("sample_read"),
+                "inferenceRunningCount", e.get("inference_running"),
+                "inferenceCompletedCount", e.get("inference_completed"),
+                "candidateCount", e.get("success_count"),
+                "resultsSummarized", snapshotId != null));
         out.put("errorSummary", Map.of("failedCount", e.get("failed_count"), "byCode", errors));
         out.put("retryOfExecutionId", e.get("retry_of_execution_id"));
         out.put("createdAt", e.get("created_at"));
@@ -1077,6 +1124,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("executionId", id);
         out.put("generation", e.get("generation"));
+        out.put("sampleProgressVersion", 1);
         out.put("annotatorProviderId", e.get("annotator_provider_id"));
         out.put("annotatorProviderVersion", e.get("annotator_provider_version"));
         out.put("annotatorType", e.get("annotator_type"));
