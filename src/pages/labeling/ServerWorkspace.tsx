@@ -65,7 +65,7 @@ type PrelabelOutput = {
   resultId: string | null;
   status: string;
   result:
-    | (Partial<NonNullable<DemoResult['windowResult']>> & {
+    | (Partial<NonNullable<DemoResult['windowResult']> & NonNullable<DemoResult['entityResult']>> & {
         labelId?: string;
         result?: { from_name?: string; value?: Record<string, unknown> }[];
       })
@@ -320,7 +320,10 @@ export default function ServerWorkspace() {
       : undefined;
   const activeSamples = aiSession?.samples;
   const activeParsedConfig = aiSession?.version.editorConfig?.parsedConfig;
-  const activeLabels = aiSession?.version.labels;
+  const activeVersion = aiSession?.version;
+  const activeLabels = activeVersion?.taskType === 'STRUCTURED'
+    ? activeVersion.editorConfig?.entityLabels ?? activeVersion.labels
+    : activeVersion?.labels;
   useEffect(() => {
     if (!activeExecutionId || !activeSamples) return;
     const abort = new AbortController();
@@ -380,6 +383,15 @@ export default function ServerWorkspace() {
                   ? {
                       schemaVersion: output.result.schemaVersion,
                       windows: output.result.windows,
+                    }
+                  : undefined,
+              entityResult:
+                output.result?.schemaVersion === 'structured-entity-result@1.0.0' &&
+                Array.isArray(output.result.entities) && Array.isArray(output.result.relations)
+                  ? {
+                      schemaVersion: output.result.schemaVersion,
+                      entities: output.result.entities,
+                      relations: output.result.relations,
                     }
                   : undefined,
               label: succeeded

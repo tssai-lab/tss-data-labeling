@@ -7,6 +7,11 @@ export function formatAiCandidateLabel(candidate, parsedConfig = {}, labels = []
       labels.find((label) => label.id === labelId)?.name || labelId);
     return [...new Set(names)].join('、') || '无标注窗口';
   }
+  if (Array.isArray(candidate?.entities)) {
+    const names = candidate.entities.map(({ labelId }) =>
+      labels.find((label) => label.id === labelId)?.name || labelId);
+    return [...new Set(names)].join('、') || '无实体';
+  }
   const regions = candidate?.result ?? [];
   const names = regions.flatMap(({ from_name, value }) => {
     const attributes = from_name && Object.hasOwn(parsedConfig, from_name)

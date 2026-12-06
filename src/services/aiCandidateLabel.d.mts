@@ -7,6 +7,7 @@ export function formatAiCandidateLabel(
   candidate?: {
     labelId?: string;
     windows?: { labelId: string }[];
+    entities?: { labelId: string }[];
     result?: { from_name?: string; value?: Record<string, unknown> }[];
   } | null,
   parsedConfig?: ParsedLabelConfig,
