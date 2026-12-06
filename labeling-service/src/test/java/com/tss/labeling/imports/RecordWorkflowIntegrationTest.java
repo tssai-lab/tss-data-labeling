@@ -40,13 +40,16 @@ class RecordWorkflowIntegrationTest {
     }
     String upload(String project,String filename,byte[] source) throws Exception {
         byte[] bytes=ImportIntegrationTest.zip(Map.of(filename,source));
+        return uploadArchive(project,bytes,"READY");
+    }
+    String uploadArchive(String project,byte[] bytes,String expectedStatus) throws Exception {
         String batch=postApi("/projects/"+project+"/imports",Map.of("filename","records.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes)),201).path("batchId").asText();
         for(int offset=0;offset<bytes.length;offset+=256) {
             byte[] chunk=Arrays.copyOfRange(bytes,offset,Math.min(offset+256,bytes.length));
             mvc.perform(put(API+"/imports/"+batch+"/chunks?offset="+offset).header("Authorization","Bearer owner").header("X-Chunk-SHA256",ImportIntegrationTest.sha(chunk)).contentType("application/octet-stream").content(chunk)).andExpect(status().isOk());
         }
         mvc.perform(post(API+"/imports/"+batch+"/complete").header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())).andExpect(status().isAccepted());imports.runOnce();
-        assertEquals("READY",getApi("/imports/"+batch).path("status").asText());return batch;
+        assertEquals(expectedStatus,getApi("/imports/"+batch).path("status").asText());return batch;
     }
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
     @Test void documentNodeEntitiesRelationsAndSidecarRoundTrip() throws Exception { workflow(false); }
@@ -86,6 +89,97 @@ class RecordWorkflowIntegrationTest {
             assertEquals(1,imported.path("validSampleCount").asInt());assertEquals(1,imported.path("errorCount").asInt());
             assertTrue(imported.path("errors").toString().contains("#row-"));
         }
+    }
+    @Test void xlsxBlankSheetsAndFormattingDoNotBlockFullWorkflowOrOriginalExports() throws Exception {
+        workflow(true,"books/data.xlsx",xlsxFixture(true,false));
+    }
+    @Test void xlsxBadSheetsAndRowsKeepDetailedErrorsAndValidRecords() throws Exception {
+        String project=postApi("/projects",Map.of("name","XLSX工作表隔离","taskType","STRUCTURED"),201).path("projectId").asText();
+        String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of("books/data.xlsx",xlsxFixture(true,true))),"READY");
+        var report=getApi("/imports/"+batch);
+        assertEquals(1,report.path("validSampleCount").asInt(),report.toString());
+        assertEquals(2,report.path("errorCount").asInt(),report.toString());
+        String details=report.path("errors").toString();
+        assertTrue(details.contains("books/data.xlsx#sheet-有效数据#row-3"),details);
+        assertTrue(details.contains("books/data.xlsx#sheet-重复列#row-1"),details);
+        assertTrue(details.contains("INVALID_RECORD_HEADER"),details);
+        assertTrue(details.contains("工作表「有效数据」，第 3 行，B 列"),details);
+        assertFalse(details.contains("Sheet2"),details);
+        String sample=getApi("/projects/"+project+"/input-samples").path("items").get(0).path("sampleId").asText();
+        var input=getApi("/projects/"+project+"/samples/"+sample+"/data");
+        assertEquals("001",input.at("/record/id").asText());
+        assertEquals(0,input.at("/record/amount").asInt());
+        assertFalse(input.at("/record/enabled").asBoolean());
+        assertEquals("有效数据",input.path("sheet").asText());
+    }
+    @Test void emptyOrMisnamedXlsxUploadsHaveActionableFileErrors() throws Exception {
+        var files=Map.of("empty.xlsx",xlsxFixture(false,false),
+                "wrong.xlsx","id,amount\n001,0\n".getBytes(StandardCharsets.UTF_8));
+        for(var file:files.entrySet()) {
+            String project=postApi("/projects",Map.of("name","XLSX文件错误","taskType","STRUCTURED"),201).path("projectId").asText();
+            String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of(file.getKey(),file.getValue())),"FAILED");
+            var report=getApi("/imports/"+batch);
+            assertEquals(0,report.path("validSampleCount").asInt());
+            assertEquals(1,report.path("errorCount").asInt());
+            var error=report.path("errors").get(0);
+            assertEquals(file.getKey().equals("empty.xlsx")?"EMPTY_RECORD_FILE":"FILE_FORMAT_MISMATCH",error.path("code").asText());
+            assertEquals(file.getKey(),error.path("sourcePath").asText());
+        }
+    }
+    @Test void malformedXlsxDoesNotDiscardAnotherValidArchiveEntry() throws Exception {
+        String project=postApi("/projects",Map.of("name","混合归档隔离","taskType","STRUCTURED"),201).path("projectId").asText();
+        String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of(
+                "valid.csv","id,amount\n001,0\n".getBytes(StandardCharsets.UTF_8),
+                "broken.xlsx","PK\003\004broken".getBytes(StandardCharsets.UTF_8))),"READY");
+        var report=getApi("/imports/"+batch);
+        assertEquals(1,report.path("validSampleCount").asInt());
+        assertEquals(1,report.path("errorCount").asInt());
+        assertEquals("INVALID_XLSX",report.path("errors").get(0).path("code").asText());
+        assertEquals("broken.xlsx",report.path("errors").get(0).path("sourcePath").asText());
+    }
+    private static byte[] xlsxFixture(boolean populated,boolean withErrors) throws Exception {
+        String empty="""
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                <row r="20"><c r="G20" s="0" t="n"/></row></sheetData></worksheet>
+                """;
+        String data="""
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                <dimension ref="A1:XFD1048576"/><sheetData>
+                <row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>amount</t></is></c><c r="C1" t="inlineStr"><is><t>enabled</t></is></c><c r="G1" s="0" t="n"/></row>
+                <row r="2"><c r="A2" t="inlineStr"><is><t>001</t></is></c><c r="B2" t="n"><v>0</v></c><c r="C2" t="b"><v>0</v></c></row>
+                %s</sheetData></worksheet>
+                """.formatted(withErrors?"<row r=\"3\"><c r=\"B3\"><f>1+1</f><v>2</v></c></row>":"");
+        String duplicate="""
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+                <row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>id</t></is></c></row>
+                </sheetData></worksheet>
+                """;
+        Map<String,byte[]> parts=new LinkedHashMap<>();
+        parts.put("[Content_Types].xml",("""
+                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+                <Default Extension="xml" ContentType="application/xml"/>
+                <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+                <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+                </Types>
+                """).getBytes(StandardCharsets.UTF_8));
+        parts.put("xl/workbook.xml",("""
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+                <sheets><sheet name="有效数据" sheetId="1" r:id="rId1"/><sheet name="Sheet2" sheetId="2" r:id="rId2"/><sheet name="重复列" sheetId="3" r:id="rId3"/></sheets></workbook>
+                """).getBytes(StandardCharsets.UTF_8));
+        parts.put("xl/_rels/workbook.xml.rels",("""
+                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+                <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+                <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+                </Relationships>
+                """).getBytes(StandardCharsets.UTF_8));
+        parts.put("xl/worksheets/sheet1.xml",(populated?data:empty).getBytes(StandardCharsets.UTF_8));
+        parts.put("xl/worksheets/sheet2.xml",empty.getBytes(StandardCharsets.UTF_8));
+        parts.put("xl/worksheets/sheet3.xml",(withErrors?duplicate:empty).getBytes(StandardCharsets.UTF_8));
+        return ImportIntegrationTest.zip(parts);
     }
     void workflow(boolean table) throws Exception {
         String filename = table ? "data.csv" : "data.json";
