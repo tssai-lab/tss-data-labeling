@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatAiCandidateLabel } from './aiCandidateLabel.mjs';
+import { formatAiCandidateLabel, formatAiEntityMentions } from './aiCandidateLabel.mjs';
 
 test('resolves stored labels by the result control and the supplied spec version', () => {
   const regions = [
@@ -37,4 +37,21 @@ test('summarizes native time windows with the frozen labels', () => {
     { labelId: 'spike' }, { labelId: 'dip' }, { labelId: 'spike' },
   ] }, {}, labels), '尖峰、跌落');
   assert.equal(formatAiCandidateLabel({ windows: [] }, {}, labels), '无标注窗口');
+});
+
+test('displays entity text from frozen record positions and preserves repeated mentions', () => {
+  const record = { description: '😀周予清遇到周予清', 'a/b~': ['云岫智造'] };
+  const entities = [
+    { id: 'e1', path: '/description', start: 2, end: 5, labelId: 'person' },
+    { id: 'e2', path: '/a~1b~0/0', start: 0, end: 4, labelId: 'org' },
+    { id: 'e3', path: '/description', start: 7, end: 10, labelId: 'person' },
+    { id: 'invalid', path: '/description', start: 11, end: 16, labelId: 'person' },
+  ];
+  const labels = [{ id: 'person', name: '人物' }, { id: 'org', name: '组织' }];
+  assert.deepEqual(formatAiEntityMentions(entities, record, labels), [
+    { id: 'e1', text: '人物：周予清' },
+    { id: 'e2', text: '组织：云岫智造' },
+    { id: 'e3', text: '人物：周予清' },
+  ]);
+  assert.deepEqual(formatAiEntityMentions(entities, undefined, labels), []);
 });

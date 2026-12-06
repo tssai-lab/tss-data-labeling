@@ -4,10 +4,11 @@ import {
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
-import { Table, Tag } from 'antd';
+import { Button, Space, Table, Tag } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
+import { formatAiEntityMentions } from '@/services/aiCandidateLabel.mjs';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
@@ -136,6 +137,7 @@ export default function AiExecutionShowcase({
   onStart?: () => void;
 }) {
   const [focusedId, setFocusedId] = useState('');
+  const [expandedEntityResults, setExpandedEntityResults] = useState<Set<string>>(() => new Set());
   const focused =
     samples.find((sample) => sample.sampleId === focusedId) || samples[0];
   const focusedIndex = focused ? samples.indexOf(focused) : -1;
@@ -180,6 +182,48 @@ export default function AiExecutionShowcase({
   const sampleName = (sample: NativeSample): string =>
     (sample.sampleId === focused?.sampleId && image.fileName) ||
     aiSampleName(sample);
+
+  const renderEntityCandidates = (row: DemoResult, surface: 'table' | 'output') => {
+    const entities = row.entityResult?.entities;
+    if (!entities) return '暂无候选';
+    if (!entities.length) return <Tag color="blue">无实体</Tag>;
+    const mentions = formatAiEntityMentions(entities, row.sample.metadata.record, specLabels);
+    if (!mentions.length) return '实体原文不可用';
+    const visibleCount = 4;
+    const extraCount = mentions.length - visibleCount;
+    const resultKey = `${surface}:${row.resultId || row.sample.sampleId}`;
+    const expanded = expandedEntityResults.has(resultKey);
+    const renderMentions = (items: typeof mentions) => (
+      <Space size={[0, 4]} wrap>
+        {items.map(({ id, text }) => (
+          <Tag key={id} color="blue" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+            {text}
+          </Tag>
+        ))}
+      </Space>
+    );
+    return (
+      <Space direction="vertical" size={4}>
+        {renderMentions(mentions.slice(0, visibleCount))}
+        {extraCount > 0 && (
+          <Button
+            type="link"
+            size="small"
+            aria-expanded={expanded}
+            onClick={() => setExpandedEntityResults((current) => {
+              const next = new Set(current);
+              if (next.has(resultKey)) next.delete(resultKey);
+              else next.add(resultKey);
+              return next;
+            })}
+          >
+            {expanded ? '收起' : `展开其余 ${extraCount} 个`}
+          </Button>
+        )}
+        {extraCount > 0 && expanded && renderMentions(mentions.slice(visibleCount))}
+      </Space>
+    );
+  };
 
   return (
     <div className={ui.showcase}>
@@ -279,14 +323,16 @@ export default function AiExecutionShowcase({
                       aria-pressed={sample.sampleId === focused?.sampleId}
                       onClick={() => setFocusedId(sample.sampleId)}
                     >
-                      <strong>
+                      <strong style={isStructured ? { whiteSpace: 'nowrap', flexShrink: 0 } : undefined}>
                         {String(stripStart + offset + 1).padStart(2, '0')}
                       </strong>
                       <span>
                         {row?.status === '执行失败'
                           ? '失败'
                           : row
-                            ? row.label
+                            ? isStructured && row.entityResult
+                              ? `${row.entityResult.entities.length} 个实体`
+                              : row.label
                             : '待生成'}
                       </span>
                     </button>
@@ -330,12 +376,16 @@ export default function AiExecutionShowcase({
               <span>03 / 候选输出</span>
               <small>样本 {focusedIndex + 1}</small>
             </div>
-            <span className={ui.outputKicker}>AI 候选标签</span>
-            <strong className={ui.candidateLabel}>
-              {candidate?.status === '执行失败'
-                ? '执行失败'
-                : candidate?.label || (running ? '等待结果' : '暂无候选')}
-            </strong>
+            <span className={ui.outputKicker}>{isStructured ? 'AI 候选实体' : 'AI 候选标签'}</span>
+            {isStructured && candidate && candidate.status !== '执行失败' ? (
+              renderEntityCandidates(candidate, 'output')
+            ) : (
+              <strong className={ui.candidateLabel}>
+                {candidate?.status === '执行失败'
+                  ? '执行失败'
+                  : candidate?.label || (running ? '等待结果' : '暂无候选')}
+              </strong>
+            )}
             <div
               className={ui.confidenceRing}
               style={
@@ -527,10 +577,14 @@ export default function AiExecutionShowcase({
                 ),
               },
               {
-                title: 'AI 候选标签',
+                title: isStructured ? 'AI 候选实体' : 'AI 候选标签',
                 dataIndex: 'label',
                 width: 160,
-                render: (label: string) => <Tag color="blue">{label}</Tag>,
+                render: (label: string, row) => {
+                  if (!isStructured) return <Tag color="blue">{label}</Tag>;
+                  if (row.status === '执行失败') return '—';
+                  return renderEntityCandidates(row, 'table');
+                },
               },
               {
                 title: '候选置信度',

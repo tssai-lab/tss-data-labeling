@@ -4,6 +4,7 @@ import {
   Card,
   Image,
   Input,
+  Modal,
   Space,
   Table,
   Tag,
@@ -11,7 +12,8 @@ import {
 } from 'antd';
 import { useId, useState } from 'react';
 import { describeLabelingError } from '@/services/labeling';
-import type { NativeSample } from '@/services/nativeLabeling';
+import type { NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import RecordDataEditor from './RecordDataEditor';
 import type { DemoResult } from './NativeAi';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 import ui from './workspaceUi.less';
@@ -53,12 +55,14 @@ function ReviewImage({
 export default function AiDemoReview({
   projectId,
   showImages,
+  specification,
   results,
   onChange,
   readOnly = false,
 }: {
   projectId: string;
   showImages: boolean;
+  specification?: NativeSpec;
   results: DemoResult[];
   onChange: (results: DemoResult[]) => Promise<void>;
   readOnly?: boolean;
@@ -67,6 +71,10 @@ export default function AiDemoReview({
   const thresholdId = useId();
   const [saving, setSaving] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [previewSampleId, setPreviewSampleId] = useState<string>();
+  const preview = results.find(
+    (row) => row.sample.sampleId === previewSampleId && row.entityResult,
+  );
   const [reason, setReason] = useState('');
   const [lower, setLower] = useState('0.5');
   const [upper, setUpper] = useState('0.8');
@@ -163,6 +171,16 @@ export default function AiDemoReview({
             render: (_, row) =>
               showImages ? (
                 <ReviewImage projectId={projectId} sample={row.sample} />
+              ) : row.entityResult ? (
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0, maxWidth: '100%' }}
+                  title={aiSampleName(row.sample)}
+                  onClick={() => setPreviewSampleId(row.sample.sampleId)}
+                >
+                  <Typography.Text ellipsis>{aiSampleName(row.sample)}</Typography.Text>
+                </Button>
               ) : (
                 aiSampleName(row.sample)
               ),
@@ -230,6 +248,24 @@ export default function AiDemoReview({
           },
         ]}
       />
+      {preview?.entityResult && (
+        <Modal
+          open
+          title={aiSampleName(preview.sample)}
+          footer={null}
+          width={900}
+          onCancel={() => setPreviewSampleId(undefined)}
+        >
+          <RecordDataEditor
+            path={`/projects/${projectId}/samples/${preview.sample.sampleId}/data`}
+            mode="entity"
+            result={preview.entityResult}
+            resultSchemaId={preview.entityResult.schemaVersion}
+            entityLabels={specification?.editorConfig?.entityLabels ?? specification?.labels}
+            readOnly
+          />
+        </Modal>
+      )}
       <details>
         <summary>置信度分档阈值</summary>
         <Space wrap style={{ marginTop: 12 }}>

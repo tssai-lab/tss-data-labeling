@@ -29,6 +29,7 @@ test('AI review shows loaded candidates and only permits changes on writable pro
       Typography: { Paragraph: 'Paragraph', Text: 'Text' },
     },
     './workspaceUi.less': { default: {} },
+    './RecordDataEditor': { default: 'RecordDataEditor' },
     '@/services/labeling': { describeLabelingError: (error) => error.message },
   });
   r.render();
@@ -49,6 +50,47 @@ test('AI review shows loaded candidates and only permits changes on writable pro
   await confirm.props.onClick();
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0].status, '已确认');
+  r.dispose();
+});
+
+test('structured AI review opens the source and frozen candidate without changing the review selection', () => {
+  const sample = { sampleId: 'record-1', sourcePath: 'records.csv#row-2', metadata: {} };
+  const result = {
+    schemaVersion: 'structured-entity-result@1.0.0',
+    entities: [{ id: 'ent-1', path: '/description', start: 0, end: 3, labelId: 'person' }],
+    relations: [],
+  };
+  const specification = {
+    specVersionId: 'spec', templateId: 'structured-entity-extraction', templateVersion: '1.0.0',
+    labels: [{ id: 'person', name: '人物' }],
+  };
+  const row = { sample, entityResult: result, status: '待核查', reviewable: true };
+  const r = renderHooks(new URL('./AiDemoReview.tsx', import.meta.url), {
+    projectId: 'project', results: [row], specification,
+    onChange() { assert.fail('Opening the preview must not change the result'); },
+  }, {
+    antd: {
+      App: { useApp: () => ({ message: { error() {} } }) },
+      Button: 'Button', Card: 'Card', Input: 'Input', Modal: 'Modal', Space: 'Space', Table: 'Table', Tag: 'Tag',
+      Typography: { Paragraph: 'Paragraph', Text: 'Text' },
+    },
+    './workspaceUi.less': { default: {} },
+    './RecordDataEditor': { default: 'RecordDataEditor' },
+    '@/services/labeling': { describeLabelingError: (error) => error.message },
+  });
+  r.render();
+  const sampleColumn = r.nodes('Table')[0].props.columns.find(({ title }) => title === '样本');
+  sampleColumn.render(null, row).props.onClick();
+  r.render();
+  assert.equal(r.nodes('Table')[0].props.rowSelection.selectedRowKeys.length, 0);
+  const [preview] = r.nodes('RecordDataEditor');
+  assert.equal(preview.props.path, '/projects/project/samples/record-1/data');
+  assert.equal(preview.props.result, result);
+  assert.equal(preview.props.entityLabels, specification.labels);
+  assert.equal(preview.props.readOnly, true);
+  r.nodes('Modal')[0].props.onCancel();
+  r.render();
+  assert.equal(r.nodes('Modal').length, 0);
   r.dispose();
 });
 
@@ -93,6 +135,7 @@ test('demonstration displays sample results without loading or reviewing project
     '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
     antd: { Table: 'Table', Tag: 'Tag' }, './aiExecution.less': { default: {} },
     './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
+    './RecordDataEditor': { default: 'RecordDataEditor' },
     './useAiSampleImage': { aiSampleName: (item) => item.sourcePath, useAiSampleImage: (_project, _id, _media, enabled) => { if (enabled) imageRequests++; return { url: '', loading: false }; } },
   });
   r.render();
