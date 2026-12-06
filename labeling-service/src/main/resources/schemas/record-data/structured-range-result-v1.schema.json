@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tss:structured-range-result@1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "marks"],
+  "properties": {
+    "schemaVersion": {"const": "structured-range-result@1.0.0"},
+    "notes": {"type": "string", "maxLength": 10000},
+    "marks": {"type": "array", "maxItems": 1000, "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "scope", "paths", "labelId"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "maxLength": 200},
+        "scope": {"enum": ["row", "cells"]},
+        "paths": {"type": "array", "maxItems": 1000, "uniqueItems": true, "items": {"type": "string"}},
+        "labelId": {"type": "string", "minLength": 1}
+      }
+    }}
+  }
+}

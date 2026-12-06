@@ -7,6 +7,7 @@ import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.identity.ActorService.ActorContext;
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -91,10 +92,29 @@ public class OnlineModelConnections {
 
     @Transactional
     public JsonNode list(ActorContext actor) {
+        return list(actor,null);
+    }
+
+    @Transactional
+    public JsonNode list(ActorContext actor, String taskType) {
+        return list(actor,taskType,null,null);
+    }
+
+    @Transactional
+    public JsonNode list(ActorContext actor, String taskType, String templateId, String templateVersion) {
         store.enabled(actor);
         var result = store.json.createArrayNode();
+        String worker = workerFor(taskType);
+        boolean supportsReference = templateId != null && templateVersion != null
+                ? !capableWorkers(taskType,templateId,templateVersion,true).isEmpty()
+                : !worker.isBlank() && Boolean.TRUE.equals(store.db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM ai_agent_config WHERE id=CAST(? AS uuid) AND task_type=? AND enabled AND supports_reference)",Boolean.class,worker,taskType));
         store.db.query("SELECT configuration::text FROM online_model_connection WHERE enabled ORDER BY created_at,id",
-                (org.springframework.jdbc.core.RowCallbackHandler) rs -> result.add(summary(store.read(rs.getString(1)))));
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                    var value=(ObjectNode)summary(store.read(rs.getString(1)));
+                    value.put("supportsReference",supportsReference);
+                    result.add(value);
+                });
         return result;
     }
 
@@ -106,37 +126,49 @@ public class OnlineModelConnections {
     }
 
     public Selection select(UUID id, String taskType, String templateId, String templateVersion) {
+        return select(id,taskType,templateId,templateVersion,false);
+    }
+
+    public Selection select(UUID id, String taskType, String templateId, String templateVersion, boolean requireReference) {
         var rows = store.db.queryForList(
                 "SELECT configuration::text AS configuration FROM online_model_connection WHERE id=? AND enabled FOR SHARE", id);
         if (rows.isEmpty()) throw error(422, "MODEL_CONNECTION_UNAVAILABLE", "模型连接不存在或已停用");
-        var capable = store.db.queryForList("""
+        var capable=capableWorkers(taskType,templateId,templateVersion,requireReference);
+        if (capable.isEmpty())
+            throw error(422, requireReference ? "REFERENCE_UNSUPPORTED" : "ONLINE_WORKER_UNAVAILABLE",
+                    requireReference ? "没有支持当前插件及参考结果的在线 Worker" : "没有已启用且支持当前标注插件版本的在线 Worker");
+        return new Selection((UUID)capable.get(0).get("id"),store.read((String)rows.get(0).get("configuration")));
+    }
+
+    private List<Map<String,Object>> capableWorkers(String taskType, String templateId, String templateVersion, boolean requireReference) {
+        var capable=store.db.queryForList("""
                 SELECT a.id
                 FROM ai_agent_config a
-                WHERE a.enabled AND a.task_type = ?
+                WHERE a.enabled AND a.task_type = ? AND (NOT ? OR a.supports_reference)
                   AND jsonb_typeof(a.capabilities->'onlineTemplates') = 'array'
                   AND jsonb_exists(a.capabilities->'onlineTemplates', ?)
                 ORDER BY (SELECT count(*) FROM ai_execution e
                           WHERE e.agent_actor_id = a.actor_id AND e.status IN ('QUEUED','RUNNING')), a.id
                 LIMIT 1
-                """, taskType, templateId + "@" + templateVersion);
+                """,taskType,requireReference,templateId+"@"+templateVersion);
         if (capable.isEmpty()) {
-            // Existing deployments may still have a compatible explicitly configured Worker.
-            String legacy = switch (taskType) {
-                case "IMAGE_CLASSIFICATION" -> imageWorker;
-                case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
-                default -> "";
-            };
-            if (!legacy.isBlank()) {
-                capable = store.db.queryForList("""
-                        SELECT id FROM ai_agent_config
-                        WHERE id = ? AND enabled AND task_type = ?
-                          AND NOT jsonb_exists(capabilities, 'onlineTemplates')
-                        """, UUID.fromString(legacy), taskType);
-            }
+            String legacy=workerFor(taskType);
+            if(!legacy.isBlank()) capable=store.db.queryForList("""
+                    SELECT id FROM ai_agent_config
+                    WHERE id=? AND enabled AND task_type=? AND (NOT ? OR supports_reference)
+                      AND NOT jsonb_exists(capabilities,'onlineTemplates')
+                    """,UUID.fromString(legacy),taskType,requireReference);
         }
-        if (capable.isEmpty())
-            throw error(422, "ONLINE_WORKER_UNAVAILABLE", "没有已启用且支持当前标注插件版本的在线 Worker");
-        return new Selection((UUID) capable.get(0).get("id"), store.read((String) rows.get(0).get("configuration")));
+        return capable;
+    }
+
+    private String workerFor(String taskType) {
+        if(taskType==null) return "";
+        return switch (taskType) {
+            case "IMAGE_CLASSIFICATION" -> imageWorker;
+            case "TIMESERIES_ANNOTATION", "TIME_SERIES" -> seriesWorker;
+            default -> "";
+        };
     }
 
     void admin(ActorContext actor) {

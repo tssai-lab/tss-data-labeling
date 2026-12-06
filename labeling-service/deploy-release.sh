@@ -122,7 +122,8 @@ done
 for attempt in {1..15}; do
     log "就绪检查：第 $attempt/15 次"
     if systemctl is-active --quiet tss-labeling.service && \
-       curl -fsS --max-time 15 http://127.0.0.1:8083/api/labeling/v1/health/ready >/dev/null; then
+       readiness=$(curl -fsS --max-time 15 http://127.0.0.1:8083/api/labeling/v1/health/ready) && \
+       "$python_bin" -c 'import json,sys; r=json.load(sys.stdin); assert r.get("status")=="UP" and r.get("apiContract")=="labeling-record-workbench-v1" and int(r.get("databaseMigration","0"))>=45' <<< "$readiness"; then
         printf '%s\n' "$revision" > "$base/deployed-revision"
         printf '%s\n' "$backup" > "$base/previous-backup"
         echo "Labeling release activated: $revision"

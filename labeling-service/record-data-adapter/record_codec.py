@@ -435,8 +435,52 @@ def validate_result(record, result, labels, done, structured, config, require_re
     return {'issues': errors}
 
 
+def validate_ranges(record, result, labels, done, schema, allow_empty=False):
+    if not isinstance(result, dict) or set(result) - {'schemaVersion', 'marks', 'notes'} or result.get('schemaVersion') != schema:
+        raise ValueError('范围标注结果版本或字段无效')
+    marks = result.get('marks')
+    if not isinstance(marks, list) or len(marks) > 1000:
+        raise ValueError('范围标注列表无效')
+    if not isinstance(result.get('notes', ''), str) or len(result.get('notes', '')) > 10000:
+        raise ValueError('备注无效')
+    ids, targets = set(), set()
+    for mark in marks:
+        if not isinstance(mark, dict) or set(mark) != {'id', 'scope', 'paths', 'labelId'}:
+            raise ValueError('范围标注字段无效')
+        identity, scope, paths = mark['id'], mark['scope'], mark['paths']
+        if not isinstance(identity, str) or not identity or len(identity) > 200 or identity in ids or mark['labelId'] not in labels:
+            raise ValueError('范围标注标识或标签无效')
+        if scope not in ('row', 'cells') or not isinstance(paths, list) or len(paths) > 1000:
+            raise ValueError('范围标注类型无效')
+        if (scope == 'row' and paths) or (scope == 'cells' and not paths):
+            raise ValueError('请选择整行或至少一个单元格')
+        if any(not isinstance(path, str) for path in paths) or len(set(paths)) != len(paths):
+            raise ValueError('单元格路径无效或重复')
+        for path in paths:
+            # A structured cell is a top-level column, including nested Parquet values.
+            if not path.startswith('/') or '/' in path[1:]:
+                raise ValueError('单元格路径必须指向表格列')
+            pointer(record, path)
+        key = (scope, tuple(sorted(paths)))
+        if key in targets:
+            raise ValueError('同一范围只能有一个标签，请修改已有标注')
+        ids.add(identity)
+        targets.add(key)
+    if done and not allow_empty and not marks:
+        raise ValueError('至少标注一个范围后才能完成')
+    return {'issues': []}
+
+
 def run(job, request):
     action = request['action']
+    if action == 'recordsSourceView':
+        from source_view import source_view
+        result = source_view(job / 'source.input', request['sourceName'], request['sourceRow'])
+        data = dumps(result)
+        if len(data.encode('utf-8')) > MAX_BYTES:
+            raise ValueError('原文映射超过大小限制')
+        (job / 'source-view.json').write_text(data, encoding='utf-8')
+        return {'valid': True}
     if action == 'recordsParse':
         errors, count, size, error_count = [], 0, 0, 0
         with (job / 'records.jsonl').open('w', encoding='utf-8') as output:
@@ -459,6 +503,9 @@ def run(job, request):
     if action == 'recordsConfig':
         return {'valid': True}
     if action == 'recordsValidate':
+        if request.get('rangeResult', False):
+            return validate_ranges(request['record'], request['result'], request['labels'], request['done'],
+                                   request['resultSchemaVersion'], request.get('allowEmpty', False))
         return validate_result(request['record'], request['result'], request['labels'], request['done'], request['structured'], config,
                                request.get('requireRecordLabel', True), request.get('allowStructuredEntities', False),
                                request.get('allowPathRelations', False), request.get('resultSchemaVersion'),

@@ -55,7 +55,119 @@ class RecordWorkflowIntegrationTest {
         mvc.perform(post(API+"/imports/"+batch+"/complete").header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())).andExpect(status().isAccepted());imports.runOnce();
         assertEquals(expectedStatus,getApi("/imports/"+batch).path("status").asText());return batch;
     }
+    @Test void sharedTemplatesRequireAdminAndUseRevisionChecks() throws Exception {
+        var me=getApi("/me"); UUID owner=UUID.fromString(me.path("actorId").asText());
+        var body=json.valueToTree(Map.of("name","shared-test","taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0","enabled",true,"configuration",Map.of("labels",List.of(Map.of("id","ok","name","valid")),"instructions","Check fields","completion",Map.of("allowEmpty",false))));
+        postApi("/admin/business-templates",body,403);
+        db.update("INSERT INTO actor_role_grant(actor_id,role_code) VALUES (?,'LABELING_ADMIN') ON CONFLICT DO NOTHING",owner);
+        try {
+            String id=postApi("/admin/business-templates",body,201).path("id").asText();
+            assertTrue(getApi("/business-templates?taskType=STRUCTURED").toString().contains(id));
+            ((com.fasterxml.jackson.databind.node.ObjectNode)body).put("baseRevision",1).put("enabled",false);
+            var update=put(API+"/admin/business-templates/"+id).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body));
+            mvc.perform(update).andExpect(status().isOk());
+            mvc.perform(put(API+"/admin/business-templates/"+id).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isConflict());
+            assertFalse(getApi("/business-templates?taskType=STRUCTURED").toString().contains(id));
+            assertTrue(getApi("/admin/business-templates?taskType=STRUCTURED").toString().contains(id));
+        } finally { db.update("DELETE FROM actor_role_grant WHERE actor_id=?",owner); }
+    }
+
+    void verifyRework(String project,String spec,String sample,String submission,boolean human,boolean withAi) throws Exception {
+        var rows=getApi("/projects/"+project+"/results?specVersionId="+spec).path("items");
+        JsonNode row=rows.get(0); long revision=row.path("reviewRevision").asLong();
+        var reference=Map.of("kind",human?"HUMAN_SUBMISSION":"RESULT_CANDIDATE","id",human?submission:row.path("resultId").asText());
+        var scopeBody=Map.of("specVersionId",spec,"purpose","PUBLISH","intent","REWORK","items",List.of(Map.of("sampleId",sample,"reviewRevision",revision,"reference",reference)));
+        String selection=postApi("/projects/"+project+"/result-selections",scopeBody,201).path("selectionId").asText();
+        var body=new LinkedHashMap<String,Object>(Map.of("specVersionId",spec,"selectionId",selection,"intent","REWORK","human",human,"packageSize",1,"annotatorsPerSample",1,"reopenAccepted",true));
+        if(withAi) {
+            UUID actor=UUID.randomUUID(),agent=UUID.randomUUID();
+            db.update("INSERT INTO actor(id,kind,display_name) VALUES (?,'MODEL','reference-test')",actor);
+            db.update("INSERT INTO ai_agent_config(id,actor_id,task_type,display_name,model_version,supports_reference,worker_key_hash) SELECT ?,?,task_type,'reference-test','1',false,? FROM project WHERE id=?",agent,actor,UUID.randomUUID().toString().replace("-","").repeat(2),UUID.fromString(project));
+            body.put("agentIds",List.of(agent));
+            postApi("/projects/"+project+"/publication-groups",body,422);
+            UUID supported=UUID.randomUUID();
+            db.update("INSERT INTO ai_agent_config(id,actor_id,task_type,display_name,model_version,supports_reference,worker_key_hash) SELECT ?,?,task_type,'reference-supported','1',true,? FROM project WHERE id=?",supported,actor,UUID.randomUUID().toString().replace("-","").repeat(2),UUID.fromString(project));
+            body.put("agentIds",List.of(supported));
+        }
+        var mismatch=new LinkedHashMap<>(body);mismatch.put("intent","PUBLISH");
+        postApi("/projects/"+project+"/publication-groups",mismatch,409);
+        String key=UUID.randomUUID().toString();
+        var request=post(API+"/projects/"+project+"/publication-groups").header("Authorization","Bearer owner").header("Idempotency-Key",key).contentType("application/json").content(json.writeValueAsBytes(body));
+        var response=mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse();
+        var group=json.readTree(response.getContentAsString()).path("data");
+        assertEquals("REWORK",group.path("intent").asText());
+        assertEquals(response.getContentAsString().contains("publicationGroupId"),true);
+        var replay=mvc.perform(post(API+"/projects/"+project+"/publication-groups").header("Authorization","Bearer owner").header("Idempotency-Key",key).contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isCreated()).andReturn().getResponse();
+        assertEquals(group.path("publicationGroupId"),json.readTree(replay.getContentAsString()).path("data").path("publicationGroupId"));
+        if(human) {
+            String pkg=group.path("humanPlan").path("packages").get(0).path("packageId").asText();
+            String assignment=postApi("/packages/"+pkg+"/claims",Map.of(),201).path("assignmentId").asText();
+            assertTrue(getApi("/assignments/"+assignment+"/items").path("items").get(0).path("referenceResult").path("result").isObject());
+        }
+        if(withAi) {
+            UUID execution=UUID.fromString(group.path("executions").get(0).path("executionId").asText());
+            var ref=db.queryForMap("SELECT ri.reference_result_id,ri.reference_candidate_id FROM ai_execution e JOIN round_item ri ON ri.round_id=e.round_id WHERE e.id=?",execution);
+            assertNotNull(ref.get(human?"reference_result_id":"reference_candidate_id"));
+        }
+    }
+
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
+    @Test void rangeLabelsPreviewPackageBoundariesAndExports() throws Exception {
+        String project=postApi("/projects",Map.of("name","范围标注验收","taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0"),201).path("projectId").asText();
+        StringBuilder csv=new StringBuilder("id,amount,note\n");
+        for(int i=0;i<103;i++) csv.append(i).append(",71.75,\n");
+        upload(project,"orders.csv",csv.toString());
+        var samples=getApi("/projects/"+project+"/input-samples?limit=100").path("items");
+        String sample=samples.get(0).path("sampleId").asText(),other=samples.get(1).path("sampleId").asText();
+        var input=getApi("/projects/"+project+"/samples/"+sample+"/data");
+        String preview="/projects/"+project+"/record-preview?sourceResourceId="+input.path("sourceResourceId").asText();
+        var page=getApi(preview);
+        assertEquals(100,page.path("rows").size());assertEquals(103,page.path("totalRows").asInt());
+        assertEquals(2,page.path("rows").get(0).path("sourceRow").asInt());
+        assertEquals("id",page.path("columns").get(0).asText());
+        assertEquals(3,getApi(preview+"&cursor=100").path("rows").size());
+        mvc.perform(get(API+preview).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
+        mvc.perform(get(API+preview+"&limit=101").header("Authorization","Bearer owner")).andExpect(status().isBadRequest());
+        String spec=postApi("/projects/"+project+"/spec-versions",Map.of("taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0","schemaVersion","structured-range-result-v1","labels",List.of(Map.of("id","ok","name","有效")),"editorConfig",Map.of("completion",Map.of("allowEmpty",false))),201).path("specVersionId").asText();
+        var plan=postApi("/projects/"+project+"/package-plans",Map.of("samples",List.of(Map.of("sampleId",sample),Map.of("sampleId",other)),"specVersionId",spec,"packageSize",1,"annotatorsPerSample",1),201);
+        var published=postApi("/package-plans/"+plan.path("planId").asText()+"/publish",Map.of("selectionHash",plan.path("selectionHash").asText()),200);
+        String pkg=published.path("packages").get(0).path("packageId").asText();
+        String assignment=postApi("/packages/"+pkg+"/claims",Map.of(),201).path("assignmentId").asText();
+        var assigned=getApi("/assignments/"+assignment+"/record-preview?sourceResourceId="+input.path("sourceResourceId").asText());
+        assertEquals(1,assigned.path("rows").size());
+        String assignedSample=assigned.path("rows").get(0).path("sampleId").asText();
+        String outside=assignedSample.equals(sample)?other:sample;
+        mvc.perform(get(API+"/assignments/"+assignment+"/samples/"+outside+"/data").header("Authorization","Bearer owner")).andExpect(status().isNotFound());
+        var result=Map.of("schemaVersion","structured-range-result@1.0.0","marks",List.of(Map.of("id","row","scope","row","paths",List.of(),"labelId","ok"),Map.of("id","cells","scope","cells","paths",List.of("/amount","/note"),"labelId","ok")));
+        var body=Map.of("baseRevision",0,"explicitDone",true,"resultFormat","structured-range-result-v1","result",result);
+        mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+assignedSample).header("Authorization","Bearer owner").contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isOk());
+        assertEquals(2,getApi("/assignments/"+assignment+"/drafts/"+assignedSample).path("result").path("marks").size());
+        String submission=postApi("/assignments/"+assignment+"/submissions",Map.of("items",List.of(Map.of("sampleId",assignedSample,"revision",1))),201).path("submissionId").asText();
+        postApi("/submissions/"+submission+"/review/decide",Map.of("action","ACCEPT"),200);
+        String snapshot=postApi("/projects/"+project+"/final-snapshots",Map.of("name","范围成果","specVersionId",spec,"sampleIds",List.of(assignedSample)),201).path("finalSnapshotId").asText();
+        for(String format:List.of("structured-csv-zip","structured-jsonl-zip","structured-parquet-zip")) {
+            String export=postApi("/projects/"+project+"/exports",Map.of("format",format,"includeOriginals",false,"finalSnapshotIds",List.of(snapshot)),202).path("exportId").asText();
+            exports.runOnce();assertEquals("SUCCEEDED",getApi("/exports/"+export).path("status").asText());
+        }
+        verifyRework(project,spec,assignedSample,submission,true,true);
+    }
+    @Test void sourceViewPreservesCurrentJsonlRecordAndChecksOwner() throws Exception {
+        String project=postApi("/projects",Map.of("name","原文片段","taskType","SEMI_STRUCTURED"),201).path("projectId").asText();
+        upload(project,"orders.jsonl","{\"buyer\":\"first-only\"}\n{ \"buyer\" : \"second-only\\u4e2d😀\" }\n");
+        var samples=getApi("/projects/"+project+"/input-samples").path("items");
+        for(JsonNode sample:samples) {
+            String id=sample.path("sampleId").asText();
+            var input=getApi("/projects/"+project+"/samples/"+id+"/data");
+            String path="/projects/"+project+"/samples/"+id+"/source-view";
+            var view=getApi(path);
+            assertEquals(input.path("inputHash"),view.path("inputHash"));
+            assertTrue(view.path("fields").size()>0);
+            boolean second=input.path("sourceRow").asInt()==2;
+            assertTrue(view.path("raw").asText().contains(second?"second-only":"first-only"));
+            assertFalse(view.path("raw").asText().contains(second?"first-only":"second-only"));
+            mvc.perform(get(API+path).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
+        }
+    }
     @Test void onlineEntityWorkerReadsParsedRecordAndWritesReviewableCandidate() throws Exception {
         String template = "structured-entity-extraction";
         String project = postApi("/projects", Map.of("name", "AI 实体抽取", "taskType", "STRUCTURED",
@@ -309,6 +421,7 @@ class RecordWorkflowIntegrationTest {
                 if(exportFormat.contains("parquet")) assertArrayEquals("PAR1".getBytes(StandardCharsets.UTF_8),Arrays.copyOf(files.get("records.parquet"),4));
             }
         }
+        if(filename.equals("data.csv") || filename.equals("data.json")) verifyRework(project,spec,sample,submission,table,!table);
     }
 
     private static List<String> firstTextPaths(JsonNode value, String path, int limit) {
