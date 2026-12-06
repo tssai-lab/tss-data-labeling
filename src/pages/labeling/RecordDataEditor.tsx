@@ -10,6 +10,7 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
+import { annotationId } from '@/services/annotationId.mjs';
 import DocumentViews from './DocumentViews';
 import RecordTable from './RecordTable';
 import {
@@ -68,8 +69,14 @@ export default function RecordDataEditor(props: RecordEditorProps) {
     draft.setError('');
   };
   const addEntity = () => {
-    if (!selection || !currentLabel || typeof selectedField?.value !== 'string')
+    if (!selection || typeof selectedField?.value !== 'string') {
+      draft.setError('请先在文本字段中拖选要标注的文字');
       return;
+    }
+    if (!currentLabel || !entityLabels.some(label => label.id === currentLabel)) {
+      draft.setError('请选择所选片段的实体类型');
+      return;
+    }
     const text = selectedField.value;
     const splitPair = (offset: number) =>
       offset > 0 &&
@@ -77,21 +84,26 @@ export default function RecordDataEditor(props: RecordEditorProps) {
       /[\uD800-\uDBFF]/.test(text[offset - 1]) &&
       /[\uDC00-\uDFFF]/.test(text[offset]);
     if (
-      selection.start >= selection.end ||
+      selection.start < 0 || selection.end > text.length || selection.start >= selection.end ||
       splitPair(selection.start) ||
       splitPair(selection.end)
     ) {
       draft.setError('请选择完整的文本字符');
       return;
     }
-    draft.update({
-      ...draft.value,
-      entities: [
-        ...draft.value.entities,
-        { id: crypto.randomUUID(), ...selection, labelId: currentLabel },
-      ],
-    });
-    setSelection(undefined);
+    try {
+      const id = annotationId();
+      draft.update({
+        ...draft.value,
+        entities: [
+          ...draft.value.entities,
+          { id, ...selection, labelId: currentLabel },
+        ],
+      });
+      setSelection(undefined);
+    } catch {
+      draft.setError('无法创建标注标识，请刷新页面后重试');
+    }
   };
   const removeEntity = (id: string) =>
     draft.update({
@@ -141,19 +153,21 @@ export default function RecordDataEditor(props: RecordEditorProps) {
         <Typography.Paragraph code>{fieldText(value)}</Typography.Paragraph>
       )}
       {!readOnly && typeof value === 'string' && (
-        <Select
-          aria-label={`实体类型 ${pointer || '根节点'}`}
-          placeholder="选择此字段的实体类型"
-          value={fieldLabels[pointer]}
-          options={entityLabels.map((label) => ({
-            value: label.id,
-            label: label.name,
-          }))}
-          onChange={(labelId) =>
-            setFieldLabels((current) => ({ ...current, [pointer]: labelId }))
-          }
-          style={{ minWidth: 180, marginTop: 8 }}
-        />
+        <Space wrap style={{ marginTop: 8 }}>
+          <Select
+            aria-label={`实体类型 ${pointer || '根节点'}`}
+            placeholder="选择此字段的实体类型"
+            value={fieldLabels[pointer]}
+            options={entityLabels.map((label) => ({ value: label.id, label: label.name }))}
+            onChange={(labelId) => setFieldLabels((current) => ({ ...current, [pointer]: labelId }))}
+            style={{ minWidth: 180 }}
+            disabled={draft.saving}
+          />
+          {mode === 'entity' && <Button
+            disabled={selection?.path !== pointer || !fieldLabels[pointer] || draft.saving}
+            onMouseDown={event => event.preventDefault()}
+            onClick={addEntity}>标记所选实体</Button>}
+        </Space>
       )}
       <Space wrap style={{ marginTop: 8 }}>
         {draft.value.entities
@@ -218,7 +232,10 @@ export default function RecordDataEditor(props: RecordEditorProps) {
     <div className={styles.workbench}>
       {props.navigation}
       <AnnotationInstructions instructions={props.instructions} />
-      <DraftFeedback error={draft.error} notice={draft.notice} />
+      <DraftFeedback error={draft.error} />
+      {mode === 'entity' && !readOnly && <Alert type="info" showIcon
+        message="拖选字段文字，选择实体类型，再点击该字段的“标记所选实体”"
+        description="需要整行或单元格标注时，由需求方在项目标注设置选择“整行 / 单元格标注”并发布新任务。当前任务使用发布时的实体抽取规范。" />}
       <Card
         title={input.displayName || input.sourcePath}
         extra={<Tag>{mode === 'entity' ? '实体抽取（兼容）' : '关系标注'}</Tag>}
@@ -249,7 +266,7 @@ export default function RecordDataEditor(props: RecordEditorProps) {
           </>
         )}
       </Card>
-      {!readOnly && (
+      {!readOnly && mode === 'relation' && (
         <Card size="small" title="标记文本实体">
           <Space wrap>
             <Typography.Text>

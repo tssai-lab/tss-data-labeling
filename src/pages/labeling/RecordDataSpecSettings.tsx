@@ -138,7 +138,7 @@ export default function RecordDataSpecSettings({
               value={method}
               disabled={locked || saving}
               options={[
-                { value: 'structured-range-annotation', label: '范围打标签' },
+                { value: 'structured-range-annotation', label: '整行 / 单元格标注' },
                 {
                   value: 'structured-entity-extraction',
                   label: '文本实体抽取（兼容）',

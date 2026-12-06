@@ -10,6 +10,7 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
+import { annotationId } from '@/services/annotationId.mjs';
 import RecordTable from './RecordTable';
 import {
   AnnotationInstructions,
@@ -32,10 +33,11 @@ export default function StructuredRangeEditor(props: RecordEditorProps) {
     props.path,
     props,
   );
-  const [scope, setScope] = useState<'row' | 'cells'>('cells');
+  const [scope, setScope] = useState<'row' | 'cells'>('row');
   const [paths, setPaths] = useState<string[]>([]);
   const [label, setLabel] = useState<string>();
   useEffect(() => {
+    setScope('row');
     setPaths([]);
     setLabel(undefined);
   }, [props.path]);
@@ -49,7 +51,7 @@ export default function StructuredRangeEditor(props: RecordEditorProps) {
         JSON.stringify([...mark.paths].sort()) === JSON.stringify(targets),
     );
     const mark = {
-      id: existing?.id || crypto.randomUUID(),
+      id: existing?.id || annotationId(),
       scope,
       paths: targets,
       labelId: label,
@@ -77,8 +79,11 @@ export default function StructuredRangeEditor(props: RecordEditorProps) {
     <div className={styles.workbench}>
       {props.navigation}
       <AnnotationInstructions instructions={props.instructions} />
-      <DraftFeedback error={draft.error} notice={draft.notice} />
-      <Card title="表格范围标注" extra={<Tag>来源第 {input.sourceRow} 行</Tag>}>
+      <DraftFeedback error={draft.error} />
+      <Card title="整行 / 单元格标注" extra={<Tag>来源第 {input.sourceRow} 行</Tag>}>
+        {!props.readOnly && <Typography.Paragraph type="secondary">
+          整行标注：选择标签后点击“标注整行”。字段标注：点击当前行的一个或多个单元格，再应用标签。两类标注分别保留。
+        </Typography.Paragraph>}
         <RecordTable
           input={input}
           path={props.path}
@@ -100,8 +105,8 @@ export default function StructuredRangeEditor(props: RecordEditorProps) {
               aria-label="标注范围"
               value={scope}
               options={[
-                { value: 'row', label: '整行' },
-                { value: 'cells', label: '单元格 / 多字段' },
+                { value: 'row', label: '整行标注' },
+                { value: 'cells', label: '单元格 / 多字段标注' },
               ]}
               onChange={setScope}
             />
@@ -127,7 +132,7 @@ export default function StructuredRangeEditor(props: RecordEditorProps) {
                 !label || (scope === 'cells' && !paths.length) || draft.saving
               }
             >
-              应用标签
+              {scope === 'row' ? '标注整行' : '标注所选字段'}
             </Button>
             <Button disabled={!paths.length} onClick={() => setPaths([])}>
               清空选择

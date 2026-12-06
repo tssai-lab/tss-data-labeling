@@ -2,6 +2,8 @@ import { Alert, Button, Input, Space, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
+import { annotationId } from '@/services/annotationId.mjs';
+import { useSaveNotification } from './useSaveNotification';
 
 import type { Label, RecordResult, RangeResult } from '@/services/annotationResult';
 export type { Label, Entity, Relation, RecordResult, RangeMark, RangeResult } from '@/services/annotationResult';
@@ -93,7 +95,7 @@ export function useAnnotationDraft<T extends RecordResult | RangeResult>(
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const notification = useSaveNotification();
   const latest = useRef(initial);
   latest.current = initial;
   const serialized = JSON.stringify(initial);
@@ -101,7 +103,6 @@ export function useAnnotationDraft<T extends RecordResult | RangeResult>(
     setValue(latest.current);
     setDirty(false);
     setError('');
-    setNotice('');
   }, [identity, serialized]);
   useEffect(() => {
     props.onGuard?.(
@@ -127,7 +128,6 @@ export function useAnnotationDraft<T extends RecordResult | RangeResult>(
     if (props.readOnly || saving) return;
     setValue(next);
     setDirty(true);
-    setNotice('');
     setError('');
   };
   const save = async (done: boolean, inputHash?: string) => {
@@ -138,15 +138,15 @@ export function useAnnotationDraft<T extends RecordResult | RangeResult>(
       if (props.onSave) {
         await props.onSave(value, done, inputHash);
         setDirty(false);
-        setNotice(done ? '标注已完成并保存' : '草稿已保存');
-      } else setNotice('预览试标，不会写入任务结果');
+        notification.saved(done);
+      } else notification.preview();
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
       setSaving(false);
     }
   };
-  return { value, update, dirty, saving, error, setError, notice, save };
+  return { value, update, dirty, saving, error, setError, save };
 }
 
 export function AnnotationInstructions({
@@ -207,7 +207,7 @@ export function LabelDefinitionEditor({
         <Button
           disabled={disabled}
           onClick={() =>
-            onChange([...labels, { id: crypto.randomUUID(), name: '' }])
+            onChange([...labels, { id: annotationId(), name: '' }])
           }
         >
           添加标签
@@ -218,15 +218,12 @@ export function LabelDefinitionEditor({
 }
 export function DraftFeedback({
   error,
-  notice,
 }: {
   error?: string;
-  notice?: string;
 }) {
   return (
     <>
       {error && <Alert type="error" showIcon message={error} />}
-      {notice && <Alert type="success" message={notice} />}
     </>
   );
 }
