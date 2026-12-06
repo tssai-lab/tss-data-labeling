@@ -1033,6 +1033,60 @@ class ImportIntegrationTest {
         return json.readTree(response.getContentAsString()).path("data");
     }
 
+    @Test void directDeliveryFreezesOrReusesConfirmedResultsAtomically() throws Exception {
+        var fixture = fixture(1);
+        var submission = complete(fixture, "delivery-worker-" + UUID.randomUUID(), "normal");
+        String submissionId = submission.path("submissionId").asText();
+        reviewOne(submissionId, submission.at("/items/0/sampleId").asText(), "ACCEPT", "", 200);
+        assertTrue(resultGet("/projects/" + fixture.project + "/plugin-export-formats", "owner", 200).path("formats").toString().contains("JSON"));
+        taskPost("/projects/" + fixture.project + "/deliveries", "stranger", UUID.randomUUID().toString(), Map.of("format", "JSON"), 404);
+        taskPost("/projects/" + fixture.project + "/deliveries", "owner", UUID.randomUUID().toString(), Map.of("format", "unsupported"), 422);
+        assertEquals(0, db.queryForObject("SELECT count(*) FROM final_snapshot WHERE project_id=?::uuid", Integer.class, fixture.project));
+        String key = UUID.randomUUID().toString();
+        var input = Map.of("format", "JSONL", "includeOriginals", true);
+        var delivery = taskPost("/projects/" + fixture.project + "/deliveries", "owner", key, input, 202);
+        String snapshot = delivery.at("/snapshot/finalSnapshotId").asText();
+        String job = delivery.at("/export/exportId").asText();
+        assertEquals(1, delivery.at("/snapshot/sampleCount").asInt());
+        assertFalse(delivery.at("/snapshot/name").asText().isBlank());
+        assertEquals(job, taskPost("/projects/" + fixture.project + "/deliveries", "owner", key, input, 202).at("/export/exportId").asText());
+        var repeated = taskPost("/projects/" + fixture.project + "/deliveries", "owner", UUID.randomUUID().toString(), Map.of("name", "不覆盖原名", "format", "JSON"), 202);
+        assertEquals(snapshot, repeated.at("/snapshot/finalSnapshotId").asText());
+        assertEquals(delivery.at("/snapshot/name"), repeated.at("/snapshot/name"));
+        assertEquals(1, db.queryForObject("SELECT count(*) FROM final_snapshot WHERE project_id=?::uuid", Integer.class, fixture.project));
+        assertEquals(2, db.queryForObject("SELECT count(*) FROM export_job WHERE project_id=?::uuid", Integer.class, fixture.project));
+        taskPost("/projects/" + fixture.project + "/final-snapshots", "owner", UUID.randomUUID().toString(), Map.of("name", "仍拒绝手动重复保存"), 409);
+        reviewOne(submissionId, submission.at("/items/1/sampleId").asText(), "ACCEPT", "", 200);
+        var next = taskPost("/projects/" + fixture.project + "/deliveries", "owner", UUID.randomUUID().toString(), Map.of("name", "第二次交付", "format", "JSON"), 202);
+        assertNotEquals(snapshot, next.at("/snapshot/finalSnapshotId").asText());
+        assertEquals(2, next.at("/snapshot/sampleCount").asInt());
+        assertEquals(1, resultGet("/final-snapshots/" + snapshot, "owner", 200).path("sampleCount").asInt());
+        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
+        assertEquals("SUCCEEDED", resultGet("/exports/" + job, "owner", 200).path("status").asText());
+        byte[] archive = mvc.perform(get(API + "/exports/" + job + "/download").header("Authorization", "Bearer owner"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(archive))) {
+            boolean found = false;
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if ("results.jsonl".equals(entry.getName())) {
+                    var record = json.readTree(zip.readAllBytes());
+                    assertEquals("normal", record.at("/annotations/labelId").asText());
+                    assertEquals("1.0.0", record.path("exportContractVersion").asText());
+                    assertFalse(record.path("label").asText().isBlank());
+                    assertFalse(record.path("submittedAt").isNull());
+                    found = true;
+                }
+            }
+            assertTrue(found);
+        }
+        var jobs = resultGet("/projects/" + fixture.project + "/exports", "owner", 200).path("items");
+        assertEquals(3, jobs.size());
+        for (var record : jobs) {
+            assertEquals(1, record.path("finalSnapshotIds").size());
+            assertTrue(record.path("sampleCount").asInt() > 0);
+        }
+    }
+
     @Test void cancellationReopensAlternativesAndPreservesFrozenDelivery() throws Exception {
         var fixture = fixture(2);
         var first = complete(fixture, "cancel-first-" + UUID.randomUUID(), "normal");
@@ -1819,6 +1873,16 @@ class ImportIntegrationTest {
         assertEquals(2, manifest.path("sampleCount").asInt());
         assertFalse(manifest.path("specifications").isEmpty());
         assertFalse(manifest.path("finalSnapshots").isEmpty());
+        assertEquals("1.1.0", manifest.path("schemaVersion").asText());
+        assertEquals("tss-labeling-export", manifest.at("/exportContract/id").asText());
+        assertEquals("1.0.0", manifest.at("/exportContract/version").asText());
+        assertEquals(1, manifest.path("dataVersions").size());
+        assertEquals(2, manifest.at("/dataVersions/0/sampleCount").asInt());
+        assertEquals(64, manifest.at("/dataVersions/0/selectedInputHash").asText().length());
+        assertTrue(manifest.at("/dataVersions/0/declaredVersions").isEmpty());
+        assertEquals("image-classification", manifest.at("/pluginVersions/0/pluginId").asText());
+        assertEquals(1, manifest.path("labelVersions").size());
+        assertTrue(manifest.path("modelVersions").isEmpty());
         assertEquals(
                 sha(files.get("results.csv")),
                 manifest.path("files").get(0).path("sha256").asText());
@@ -1974,6 +2038,29 @@ class ImportIntegrationTest {
         assertEquals(sha(exportedFiles.get("results.jsonl")), manifest.path("files").get(0).path("sha256").asText());
         JsonNode exportedResult = json.readTree(exportedFiles.get("results.jsonl"));
         assertEquals("spike", exportedResult.at("/result/windows/0/labelId").asText());
+        assertEquals("time-series-window", manifest.at("/pluginVersions/0/pluginId").asText());
+        assertFalse(manifest.at("/dataVersions/0/declaredVersions").isEmpty());
+        assertFalse(exportedResult.path("submittedAt").isNull());
+        assertFalse(exportedResult.path("reviewedAt").isNull());
+        assertFalse(exportedResult.path("exportedAt").isNull());
+        var csvJob = taskPost("/projects/" + project + "/exports", "owner", UUID.randomUUID().toString(),
+                Map.of("format", "time-series-window-csv-zip", "finalSnapshotIds", List.of(snapshot)), 202);
+        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
+        assertEquals("SUCCEEDED", resultGet("/exports/" + csvJob.path("exportId").asText(), "owner", 200).path("status").asText());
+        byte[] csvArchive = mvc.perform(get(API + "/exports/" + csvJob.path("exportId").asText() + "/download").header("Authorization", "Bearer owner"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var csvZip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(csvArchive))) {
+            boolean found = false;
+            for (var entry = csvZip.getNextEntry(); entry != null; entry = csvZip.getNextEntry()) {
+                if ("windows.csv".equals(entry.getName())) {
+                    String csv = new String(csvZip.readAllBytes(), StandardCharsets.UTF_8);
+                    assertTrue(csv.contains("unix-milliseconds"));
+                    assertTrue(csv.contains("异常波动"));
+                    found = true;
+                }
+            }
+            assertTrue(found);
+        }
     }
 
     @Test

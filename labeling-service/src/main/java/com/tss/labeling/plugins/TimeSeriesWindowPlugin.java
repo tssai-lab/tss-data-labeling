@@ -7,6 +7,10 @@ import com.tss.labeling.imports.TimeSeriesWindowImport;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.util.Set;
+import java.util.List;
+import java.util.Map;
+import java.util.StringJoiner;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.UUID;
 
@@ -32,6 +36,39 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
         this.inputFormat = "time-series-window-input-v2";
         this.categoryVersion = "2.0.0";
         this.resultSchemaVersion = "2.0.0";
+    }
+
+    @Override
+    public Set<String> exportFormats() {
+        return Set.of("time-series-window-jsonl-zip", "time-series-window-csv-zip");
+    }
+
+    @Override
+    public ExportData export(String format, List<Map<String, Object>> rows) {
+        if (!"time-series-window-csv-zip".equals(format)) return super.export(format, rows);
+        var csv = new StringBuilder("\uFEFFsampleId,sourcePath,batchId,inputHash,specVersionId,resultId,windowId,startTime,endTime,timeUnit,labelId,label,annotator,reviewer,submittedAt,reviewedAt,exportedAt,modelVersion\r\n");
+        for (var row : rows) {
+            JsonNode windows = ((JsonNode) row.get("result")).path("windows");
+            // 空结果也保留样本行，不能在展平窗口时丢失已确认的无标注样本。
+            int count = Math.max(1, windows.size());
+            for (int index = 0; index < count; index++) {
+                var values = new java.util.ArrayList<Object>();
+                for (String field : List.of("sampleId", "sourcePath", "batchId", "inputHash", "specVersionId", "resultId")) values.add(row.get(field));
+                var window = windows.path(index);
+                values.add(window.path("id").asText(""));
+                values.add(window.path("startTime").asText(""));
+                values.add(window.path("endTime").asText(""));
+                values.add("unix-milliseconds");
+                String label = window.path("labelId").asText("");
+                values.add(label);
+                values.add(ExportContract.labelName((JsonNode) row.get("labelDefinitions"), label));
+                for (String field : List.of("annotator", "reviewer", "submittedAt", "reviewedAt", "exportedAt", "modelVersion")) values.add(row.get(field));
+                var line = new StringJoiner(",");
+                values.forEach(value -> line.add(ExportContract.csvCell(value)));
+                csv.append(line).append("\r\n");
+            }
+        }
+        return new ExportData("windows.csv", csv.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     @Override

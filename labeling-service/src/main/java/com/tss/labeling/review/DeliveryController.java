@@ -79,6 +79,22 @@ public class DeliveryController {
         return out(aggregation.items(actor(auth), aggregationId, limit, cursor), req);
     }
 
+    @GetMapping("/projects/{projectId}/plugin-export-formats")
+    public ApiResponse<JsonNode> currentExportFormats(
+            @RequestHeader(value="Authorization",required=false) String auth,
+            @PathVariable UUID projectId, HttpServletRequest req) {
+        return out(exports.projectFormats(actor(auth), projectId), req);
+    }
+
+    @PostMapping("/projects/{projectId}/deliveries")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ApiResponse<JsonNode> deliver(
+            @RequestHeader(value="Authorization",required=false) String auth,
+            @PathVariable UUID projectId, @RequestHeader("Idempotency-Key") String key,
+            @RequestBody ExportService.DeliveryInput body, HttpServletRequest req) {
+        return out(exports.deliver(actor(auth), projectId, body, key), req);
+    }
+
     @GetMapping("/final-snapshots/{snapshotId}/plugin-export-formats")
     public ApiResponse<JsonNode> pluginExportFormats(@RequestHeader(value="Authorization",required=false)String auth,
             @PathVariable UUID snapshotId,HttpServletRequest req) {
