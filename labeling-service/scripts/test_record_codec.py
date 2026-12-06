@@ -42,7 +42,13 @@ class RecordCodecTest(unittest.TestCase):
                     }
                 validator.validate(result)
                 self.assertFalse(validator.is_valid({'unexpected': True}))
-        self.assertEqual(4, len(list(folder.glob('*.schema.json'))))
+        self.assertEqual({
+            'structured-records-input-v1.schema.json',
+            'structured-records-result-v1.schema.json',
+            'structured-range-result-v1.schema.json',
+            'semi-structured-documents-input-v1.schema.json',
+            'semi-structured-documents-result-v1.schema.json',
+        }, {path.name for path in folder.glob('*.schema.json')})
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
