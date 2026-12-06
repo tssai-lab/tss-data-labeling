@@ -1,9 +1,9 @@
+import { nativeEditorResult } from './nativeEditorResult';
 import {
   LeftOutlined,
   RightOutlined,
-  UnorderedListOutlined,
 } from '@ant-design/icons';
-import { history, Link, useParams } from '@umijs/max';
+import { history, useParams } from '@umijs/max';
 import {
   Alert,
   Button,
@@ -27,6 +27,7 @@ import {
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import styles from './annotationWorkspace.less';
 import HistoryAnnotation from './HistoryAnnotation';
+import AssignmentToolbar from './AssignmentToolbar';
 import LegacyAssignment from './assignment';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
@@ -37,8 +38,8 @@ export default function NativeAssignment() {
   const [work, setWork] = useState<any>(),
     [sampleId, setSampleId] = useState(''),
     [error, setError] = useState(''),
-    [legacyError, setLegacyError] = useState(''),
-    [notice, setNotice] = useState('');
+    [legacyError, setLegacyError] = useState('');
+  const [editorReset, setEditorReset] = useState(0);
   const [reload, setReload] = useState(0),
     [busy, setBusy] = useState(false);
   const [listOpen, setListOpen] = useState(false),
@@ -122,7 +123,7 @@ export default function NativeAssignment() {
   const index =
     work?.items.findIndex((item: any) => item.sampleId === sampleId) ?? -1;
   const row = work?.items[index];
-  const readOnly = work?.readOnly || work?.status === 'SUBMITTED';
+  const readOnly = work?.readOnly || ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status);
   const envelope = row?.result;
   const completed =
     work?.items.filter((item: any) => item.explicitDone).length || 0;
@@ -144,7 +145,6 @@ export default function NativeAssignment() {
     }
     if (!saving.current && guard.current()) {
       setSampleId(id);
-        setNotice('');
       setError('');
       setListOpen(false);
     }
@@ -259,53 +259,41 @@ export default function NativeAssignment() {
       beforeAccountAction={() => !saving.current && guard.current()}
     >
       <div className={styles.workspace}>
-        <div className={styles.toolbar}>
-          <div className={styles.toolbarGroup}>
-            <Link className={styles.backLink} to="/labeling/assignments">
-              返回我的任务
-            </Link>
-            <Button
-              icon={<UnorderedListOutlined />}
-              aria-label="任务包样本"
-              disabled={!work || busy}
-              onClick={() => setListOpen(true)}
-            >
-              任务包样本
-            </Button>
-          </div>
-          <div className={styles.toolbarGroup}>
-            {work && (
-              <Tag>
-                {completed} / {work.items.length} 个样本已完成
-              </Tag>
-            )}
-            {row?.savedAt && (
-              <Typography.Text type="secondary">
-                最近保存：{formatDisplayDateTime(row.savedAt)}（
-                {row.explicitDone ? '已完成' : '草稿'}）
-              </Typography.Text>
-            )}
+        <AssignmentToolbar
+          navigation={sampleNavigation}
+          disabled={!work || busy}
+          sampleDisabled={!row}
+          readOnly={readOnly}
+          onBack={() => { if (!saving.current && guard.current()) history.push('/labeling/assignments'); }}
+          onSamples={() => setListOpen(true)}
+          onResetSample={() => {
+            if (!saving.current && guard.current()) {
+              void perform(async () => {
+                const draft = await labelingJson<any>(`/assignments/${assignmentId}/drafts/${sampleId}`);
+                setWork((current: any) => ({
+                  ...current,
+                  items: current.items.map((item: any) => item.sampleId === sampleId
+                    ? { ...item, draftRevision: draft.revision, savedAt: draft.savedAt,
+                        explicitDone: draft.explicitDone, result: draft.result, resultFormat: draft.resultFormat }
+                    : item),
+                }));
+                setEditorReset((value) => value + 1);
+              });
+            }
+          }}
+          onResetPackage={() => { if (!saving.current && guard.current()) setReload((value) => value + 1); }}
+          onRelease={release}
+          status={<>
+            {work && <Tag>{completed} / {work.items.length} 个样本已完成</Tag>}
+            {row?.savedAt && <Typography.Text type="secondary">最近保存：{formatDisplayDateTime(row.savedAt)}（{row.explicitDone ? '已完成' : '草稿'}）</Typography.Text>}
             {readOnly && <Tag>本包已提交，结果只读。</Tag>}
-            <Button
-              disabled={busy}
-              onClick={() => {
-                if (guard.current()) setReload((value) => value + 1);
-              }}
-            >
-              重新读取任务
-            </Button>
-            {work && !readOnly && (
-              <Button danger disabled={busy} onClick={release}>
-                释放任务包
-              </Button>
-            )}
-          </div>
-        </div>
+          </>}
+        />
         {work && (
           <section className={styles.instructionsPanel} aria-label="标注规范">
             <Typography.Text strong>标注规范</Typography.Text>
             <Typography.Paragraph className={styles.instructions}>
-              {work.specification.instructions?.trim() || '未填写标注说明。'}
+              {work.specification.instructions?.trim() || '未填写标注规范。'}
             </Typography.Paragraph>
             {!!work.roundInstructions && (
               <>
@@ -325,14 +313,6 @@ export default function NativeAssignment() {
             message={error}
           />
         )}
-        {notice && (
-          <Alert
-            className={styles.message}
-            type="success"
-            showIcon
-            message={notice}
-          />
-        )}
         {!work ? (
           !error && (
             <Spin tip="正在读取任务">
@@ -345,13 +325,12 @@ export default function NativeAssignment() {
             {row &&
               (editorKey === 'time-series-window-editor' ? (
                 <TimeSeriesWindowEditor
-                  key={`${sampleId}:${reload}`}
+                  key={`${sampleId}:${reload}:${editorReset}`}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
-                  result={envelope?.result}
+                  result={nativeEditorResult(envelope)}
                   labels={work.specification.labels || []}
                   resultSchemaVersion={work.specification.templateVersion || '2.0.0'}
                   readOnly={readOnly}
-                  navigation={sampleNavigation}
                   footerActions={
                     !readOnly && (
                       <Button
@@ -364,10 +343,6 @@ export default function NativeAssignment() {
                     )
                   }
                   allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                  instructions={[
-                    work.specification.instructions,
-                    work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
-                  ].filter(Boolean).join('\n\n')}
                   onGuard={(fn) => { guard.current = fn; }}
                   onSave={async (value, done) => {
                     const receipt = await labelingJson<any>(
@@ -379,7 +354,7 @@ export default function NativeAssignment() {
                           baseRevision: row.draftRevision || 0,
                           explicitDone: done,
                           resultFormat: work.specification.resultFormat || 'time-series-window-v2',
-                          result: { result: value },
+                          result: value,
                         }),
                       },
                     );
@@ -395,25 +370,19 @@ export default function NativeAssignment() {
                     }));
                     const next = done && receipt.explicitDone && work.items[index + 1];
                     if (next) { setSampleId(next.sampleId); }
-                    setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
                   }}
                 />
               ) : editorKey === 'structured-entity-extraction-editor' || editorKey === 'semi-structured-relation-annotation-editor' ? (
                 <RecordDataEditor
-                  key={`${sampleId}:${reload}`}
+                  key={`${sampleId}:${reload}:${editorReset}`}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   mode={recordMode}
-                  result={envelope?.result}
+                  result={nativeEditorResult(envelope)}
                   resultSchemaId={resultSchemaId}
                   entityLabels={entityLabels}
                   relationLabels={relationLabels}
                   allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                  instructions={[
-                    work.specification.instructions,
-                    work.roundInstructions && `本轮说明：\n${work.roundInstructions}`,
-                  ].filter(Boolean).join('\n\n')}
                   readOnly={readOnly}
-                  navigation={sampleNavigation}
                   footerActions={
                     !readOnly && (
                       <Button
@@ -436,7 +405,7 @@ export default function NativeAssignment() {
                           baseRevision: row.draftRevision || 0,
                           explicitDone: done,
                           resultFormat: work.specification.resultFormat,
-                          result: { result: value },
+                          result: value,
                         }),
                       },
                     );
@@ -452,7 +421,6 @@ export default function NativeAssignment() {
                     }));
                     const next = done && receipt.explicitDone && work.items[index + 1];
                     if (next) { setSampleId(next.sampleId); }
-                    setNotice(next ? '样本已完成并保存，已进入下一条。' : done ? '当前样本已完成并保存。' : '草稿已保存。');
                   }}
                 />
               ) : (

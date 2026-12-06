@@ -1,3 +1,5 @@
+import { annotationId } from '@/services/annotationId.mjs';
+import { useSaveNotification } from './useSaveNotification';
 import {
   Alert,
   Button,
@@ -61,7 +63,7 @@ export default function TimeSeriesWindowEditor({
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
+  const saveNotification = useSaveNotification();
   const [dirty, setDirty] = useState(false);
   const dragStart = useRef<number | undefined>(undefined);
   const times = task?.data?.series?.time || [];
@@ -111,10 +113,10 @@ export default function TimeSeriesWindowEditor({
 
   useEffect(() => {
     onGuard?.(
-      () => !dirty || window.confirm('当前窗口修改尚未保存，确认离开？'),
+      () => !saving && (!dirty || window.confirm('当前窗口修改尚未保存，确认离开？')),
     );
     return () => onGuard?.(() => true);
-  }, [dirty, onGuard]);
+  }, [dirty, saving, onGuard]);
 
   const x = (time: number) => 36 + ((time - minTime) / range) * 728;
   const known = values.filter(
@@ -142,6 +144,35 @@ export default function TimeSeriesWindowEditor({
     const index = Math.round(ratio * (times.length - 1));
     return times[index];
   };
+  const addWindow = () => {
+    if (readOnly || saving || !selection) return;
+    // Capture the selection before clearing it. Keep ID generation out of the
+    // React state updater: updater exceptions otherwise escape into rendering.
+    const [startTime, endTime] = selection;
+    if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime >= endTime) {
+      setError('请在曲线上选择有效的时间范围后再添加窗口');
+      return;
+    }
+    if (!labels.some((label) => label.id === selectedLabel)) {
+      setError('请先选择当前标注规范中的窗口标签');
+      return;
+    }
+    try {
+      const nextWindow: TimeWindow = {
+        id: annotationId(),
+        startTime,
+        endTime,
+        labelId: selectedLabel,
+      };
+      setWindows((current) => [...current, nextWindow]);
+      setSelection(undefined);
+      setDirty(true);
+      setError('');
+    } catch (reason) {
+      setError(`添加窗口失败：${describeLabelingError(reason)}`);
+    }
+  };
+
   const save = async (done: boolean) => {
     if (!onSave || readOnly || saving) return;
     if (done && !windows.length && !allowEmpty) {
@@ -153,7 +184,7 @@ export default function TimeSeriesWindowEditor({
     try {
       await onSave({ schemaVersion, windows }, done);
       setDirty(false);
-      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
+      saveNotification.saved(done);
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
@@ -175,9 +206,6 @@ export default function TimeSeriesWindowEditor({
             message={error}
             style={{ marginBottom: 12 }}
           />
-        )}
-        {notice && (
-          <Alert type="success" message={notice} style={{ marginBottom: 12 }} />
         )}
         {!task ? (
           !error && <Spin />
@@ -260,30 +288,12 @@ export default function TimeSeriesWindowEditor({
               <Button
                 disabled={
                   readOnly ||
+                  saving ||
                   !selection ||
                   selection[0] === selection[1] ||
                   !selectedLabel
                 }
-                onClick={() => {
-                  if (
-                    !selection ||
-                    selection[0] === selection[1] ||
-                    !selectedLabel
-                  )
-                    return;
-                  setWindows((current) => [
-                    ...current,
-                    {
-                      id: crypto.randomUUID(),
-                      startTime: selection[0],
-                      endTime: selection[1],
-                      labelId: selectedLabel,
-                    },
-                  ]);
-                  setSelection(undefined);
-                  setDirty(true);
-                  setNotice('');
-                }}
+                onClick={addWindow}
               >
                 添加窗口
               </Button>

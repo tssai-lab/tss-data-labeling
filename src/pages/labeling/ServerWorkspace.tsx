@@ -51,7 +51,7 @@ import styles from './index.less';
 import NativeAi, { type DemoResult } from './NativeAi';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
-import NativePublish, { type ReworkScope } from './NativePublish';
+import type { ReworkScope } from './publicationFlow';
 import NativeReview from './NativeReview';
 import NativeSpecSettings from './NativeSpecSettings';
 import ParallelPublish from './ParallelPublish';
@@ -155,9 +155,6 @@ export default function ServerWorkspace() {
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
   const [publishSelection, setPublishSelection] = useState<string[]>([]);
-  const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>(
-    'HUMAN',
-  );
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -183,7 +180,6 @@ export default function ServerWorkspace() {
   useEffect(() => {
     setAiSession(undefined);
     setGroupExecutions([]);
-    setPublishMode('HUMAN');
     setSpecId('');
     setRework(undefined);
     setPublishSelection([]);
@@ -916,7 +912,7 @@ export default function ServerWorkspace() {
                     </span>
                   ),
                 },
-                ...(publishMode !== 'HUMAN' || tab === 'ai' || aiSession
+                ...(tab === 'ai' || aiSession
                   ? [{ key: 'ai', label: 'AI 执行' }]
                   : []),
                 {
@@ -1038,15 +1034,16 @@ export default function ServerWorkspace() {
                 }
               />
             )}
-            {!rework && (
               <div hidden={tab !== 'publish'}>
                 <ParallelPublish
+                  key={JSON.stringify([projectId, rework || null])}
+                  rework={rework}
                   project={current}
                   samples={samples}
                   version={version}
                   specVersions={current.specVersions}
                   reviews={reviews}
-                  initialSelection={publishSelection}
+                  initialSelection={rework?.ids || publishSelection}
                   onVersionChange={setSpecId}
                   refresh={refresh}
                   onExecutions={setGroupExecutions}
@@ -1084,51 +1081,7 @@ export default function ServerWorkspace() {
                   }}
                 />
               </div>
-            )}
-            {tab === 'publish' && !!rework && (
-              <NativePublish
-                mode={publishMode}
-                onModeChange={(mode) => {
-                  setPublishMode(mode);
-                }}
-                onAiPublished={(selectedSamples, selectedVersion, plan) => {
-                  const executionId = plan.aiExecutions?.[0]?.executionId;
-                  if (!executionId) return;
-                  void ownerApi
-                    .execution(executionId)
-                    .then((execution) => {
-                      if (execution.projectId !== current.projectId) return;
-                      setAiSession({
-                        projectId: current.projectId,
-                        samples: selectedSamples,
-                        version: selectedVersion,
-                        config: {
-                          modelId:
-                            execution.agentDisplayName ||
-                            execution.modelVersion,
-                          instructions: '',
-                        },
-                        execution,
-                        results: [],
-                      });
-                      setTab('ai');
-                      navigate(`/labeling/projects/${projectId}?panel=ai`);
-                    })
-                    .catch((e) => setError(describeLabelingError(e)));
-                }}
-                initialSelection={publishSelection}
-                project={current}
-                samples={samples}
-                version={version}
-                specVersions={current.specVersions}
-                onVersionChange={(id) => setSpecId(id)}
-                reviews={reviews}
-                rework={rework}
-                run={run}
-                refresh={refresh}
-                busy={busy}
-              />
-            )}
+
             {tab === 'review' && (
               <NativeReview
                 samples={samples}
@@ -1222,8 +1175,7 @@ export default function ServerWorkspace() {
                       specVersionId: aiSession.version.specVersionId,
                     });
                     setSpecId(aiSession.version.specVersionId);
-                    setPublishMode('HUMAN');
-                    navigate(`/labeling/projects/${projectId}?panel=publish`);
+                                    navigate(`/labeling/projects/${projectId}?panel=publish`);
                   }
                   refresh();
                 }}

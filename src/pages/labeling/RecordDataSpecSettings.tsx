@@ -1,3 +1,4 @@
+import BusinessTemplatePicker from './BusinessTemplatePicker';
 import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { operationKey, post } from '@/services/labeling';
@@ -44,6 +45,7 @@ export default function RecordDataSpecSettings({
   const [instructions, setInstructions] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [sampleId, setSampleId] = useState('');
+  const [presetId, setPresetId] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const dirty = useRef(false);
@@ -63,6 +65,7 @@ export default function RecordDataSpecSettings({
     setInstructions(version?.instructions || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setError('');
+    setPresetId(undefined);
     dirty.current = false;
   }, [project.projectId, version?.specVersionId]);
 
@@ -125,6 +128,23 @@ export default function RecordDataSpecSettings({
           </section>
         )}
         {error && <Alert showIcon type="error" message={error} />}
+        <BusinessTemplatePicker
+          project={project} samples={samples}
+          templateId={version?.templateId || project.templateId || templateId}
+          templateVersion={version?.templateVersion || project.templateVersion || '1.0.0'}
+          selectedId={presetId} disabled={locked || saving}
+          hasUnsavedChanges={() => dirty.current}
+          onApply={(preset) => {
+            setEntities((structured ? preset.labels : preset.entityLabels || []).map((label) => ({ ...label })));
+            if (!structured) setRelations(preset.labels.map((label) => ({ ...label })));
+            setInstructions(preset.instructions); setAllowEmpty(!!preset.completion?.allowEmpty);
+            setPresetId(preset.id); dirty.current = true;
+          }}
+          onClear={() => {
+            setEntities([]); setRelations([]); setInstructions(''); setAllowEmpty(false);
+            setPresetId(undefined); dirty.current = true;
+          }}
+        />
         <Card size="small" title={structured ? '实体类型' : '实体类型（关系端点可使用实体或字段）'}>
           <Space direction="vertical" style={{ width: '100%' }}>
             {entities.map((label, index) => <Space key={label.id}>

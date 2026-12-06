@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
-import { timeSeriesBusinessPresets } from './timeSeriesBusinessPresets';
+import BusinessTemplatePicker from './BusinessTemplatePicker';
 
 type Label = { id: string; name: string };
 
@@ -101,29 +101,22 @@ export default function TimeSeriesWindowSpecSettings({
           </div>
         )}
 
-        {!locked && <section>
-          <Typography.Title level={5}>业务模板（可选）</Typography.Title>
-          <Typography.Paragraph type="secondary">模板预填标签和说明；标签、说明都可以继续修改。</Typography.Paragraph>
-          <Space wrap align="start">
-            {timeSeriesBusinessPresets.map((preset) => (
-              <Card key={preset.id} size="small" title={preset.name} style={{ width: 330 }}>
-                <Typography.Paragraph type="secondary">适用于站点日能耗数据，查看一天的小时变化并标记异常。</Typography.Paragraph>
-                <Typography.Paragraph>{preset.labels.map((label) => label.name).join('、')}</Typography.Paragraph>
-                <Button type={presetId === preset.id ? 'default' : 'primary'} block disabled={presetId === preset.id} onClick={() => {
-                  updateLabels(preset.labels.map((label) => ({ ...label })));
-                  setInstructions(preset.instructions);
-                  setPresetId(preset.id);
-                }}>{presetId === preset.id ? '已应用' : '使用此模板'}</Button>
-              </Card>
-            ))}
-            <Card size="small" title="自行配置" style={{ width: 330 }}>
-              <Typography.Paragraph type="secondary">从空白标签和说明开始设置。</Typography.Paragraph>
-              <Button onClick={() => { updateLabels([]); setInstructions(''); }}>清空预设</Button>
-            </Card>
-          </Space>
-        </section>}
-
-        {error && <Alert type="error" showIcon message={error} />}
+        <BusinessTemplatePicker
+          project={project} samples={samples}
+          templateId={version?.templateId || project.templateId || 'time-series-window'}
+          templateVersion={version?.templateVersion || project.templateVersion || '2.0.0'}
+          selectedId={presetId} disabled={locked || saving}
+          hasUnsavedChanges={() => dirty.current}
+          onApply={(preset) => {
+            setLabels(preset.labels.map((label) => ({ ...label })));
+            setInstructions(preset.instructions); setAllowEmpty(!!preset.completion?.allowEmpty);
+            setPresetId(preset.id); dirty.current = true;
+          }}
+          onClear={() => {
+            setLabels([]); setInstructions(''); setAllowEmpty(false); setPresetId(undefined);
+            dirty.current = true;
+          }}
+        />
         <section>
           <Typography.Title level={5}>窗口标签</Typography.Title>
           <Space direction="vertical" style={{ width: '100%' }}>

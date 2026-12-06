@@ -1,3 +1,6 @@
+import { usePublicationWizard } from './usePublicationWizard';
+import { publicationApi, type GroupExecution, type PublicationReceipt as Receipt } from '@/services/publication';
+import { publicationReference, type ReworkScope } from './publicationFlow';
 import {
   Alert,
   Button,
@@ -12,11 +15,10 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   describeLabelingError,
   labelingJson,
-  operationKey,
   post,
 } from '@/services/labeling';
 import {
@@ -25,7 +27,6 @@ import {
   type LiveResult,
   ownerApi,
 } from '@/services/labelingOwner';
-import type { Selection, SelectionItem } from '@/services/labelingWorkflow';
 import {
   collectPages,
   type NativeProject,
@@ -35,18 +36,8 @@ import {
 import ui from './workspaceUi.less';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
-type GroupExecution = LiveExecution & { agentConfigId: string };
-type Receipt = {
-  publicationGroupId: string;
-  selectionId: string;
-  specVersionId: string;
-  sampleCount: number;
-  sampleIds?: string[];
-  humanStatus?: string;
-  humanPlan: { packages: { packageId: string; sampleCount: number }[] } | null;
-  executions: GroupExecution[];
-};
 type Props = {
+  rework?: ReworkScope;
   project: NativeProject;
   samples: NativeSample[];
   version?: NativeSpec;
@@ -78,44 +69,29 @@ export default function ParallelPublish({
   specVersions,
   reviews,
   initialSelection,
+  rework,
   onVersionChange,
   refresh,
   onExecutions,
   onOpenExecution,
 }: Props) {
-  const [selected, setSelected] = useState<string[]>(initialSelection || []);
-  const [human, setHuman] = useState(true),
-    [ai, setAi] = useState(false),
-    [reopen, setReopen] = useState(false);
-  const [query, setQuery] = useState(''),
-    [status, setStatus] = useState('ALL'),
+  const {
+    selected, setSelected, human, setHuman, ai, setAi, reopen, setReopen,
+    size, setSize, people, setPeople, instructions, setInstructions, chosenAgents, setChosenAgents,
+    step, setStep, snapshot, setSnapshot, frozen, setFrozen, frozenAcceptedCount, setFrozenAcceptedCount,
+    receipt, setReceipt, busy, error, setError, execute, attemptKey, returnTo,
+  } = usePublicationWizard<Receipt>({ projectId: project.projectId, specVersionId: version?.specVersionId, initialSelection, rework });
+  const [query, setQuery] = useState(''), [status, setStatus] = useState('ALL'),
     [pageSize, setPageSize] = useState(5);
-  const [size, setSize] = useState(5),
-    [people, setPeople] = useState(1),
-    [instructions, setInstructions] = useState('');
   type ModelOption = Pick<
     LiveAgent,
     'agentId' | 'displayName' | 'modelVersion' | 'enabled'
-  > & { connectionId?: string };
-  const [agents, setAgents] = useState<ModelOption[]>([]),
-    [chosenAgents, setChosenAgents] = useState<string[]>([]);
-  const [step, setStep] = useState(0),
-    [snapshot, setSnapshot] = useState<Selection>(),
-    [frozen, setFrozen] = useState<SelectionItem[]>([]);
-  const [frozenAcceptedCount, setFrozenAcceptedCount] = useState(0);
-  const [receipt, setReceipt] = useState<Receipt>(),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+  > & { connectionId?: string; supportsReference?: boolean };
+  const [agents, setAgents] = useState<ModelOption[]>([]);
   const [history, setHistory] = useState<
     { publicationGroupId: string; specVersionId: string; createdAt: string }[]
   >([]);
-  const selectionAttempt = useRef<
-      { signature: string; key: string } | undefined
-    >(undefined),
-    publishAttempt = useRef<{ signature: string; key: string } | undefined>(
-      undefined,
-    );
-  const retryKeys = useRef<Record<string, string>>({});
+  const returnToSelection = () => returnTo(0);
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
   const [resultSpecs, setResultSpecs] = useState<Map<string, string[]> | null>(null);
   const [statusError, setStatusError] = useState(false);
@@ -148,6 +124,7 @@ export default function ParallelPublish({
   ])), [samples, reviews, resultSpecs, statusError]);
   const filtered = samples.filter(
     (sample) =>
+      (!rework || rework.ids.includes(sample.sampleId)) &&
       [sample.metadata.displayName || '', sample.sourcePath].some((value) =>
         value.toLowerCase().includes(query.trim().toLowerCase()),
       ) &&
@@ -168,12 +145,6 @@ export default function ParallelPublish({
     (_, index) => Math.min(size, selected.length - index * size),
   );
   useEffect(() => {
-    setSelected(initialSelection || []);
-    setSnapshot(undefined);
-    setReceipt(undefined);
-    setStep(0);
-  }, [project.projectId, version?.specVersionId, initialSelection]);
-  useEffect(() => {
     const controller = new AbortController();
     labelingJson<typeof history>(
       `/projects/${encodeURIComponent(project.projectId)}/publication-groups`,
@@ -188,26 +159,34 @@ export default function ParallelPublish({
     const controller = new AbortController();
     Promise.all([
       ownerApi.agents(controller.signal, project.taskType),
-      labelingJson<{ connectionId: string; modelVersion: string }[]>(
+      labelingJson<{ connectionId: string; modelVersion: string; supportsReference?: boolean }[]>(
         '/model-connections',
         { signal: controller.signal },
       ),
     ])
       .then(([existing, connections]) => {
         if (controller.signal.aborted) return;
-        const data = [
+        const data: ModelOption[] = [
           ...existing.filter((agent) => agent.enabled),
           ...connections.map((connection) => ({
             ...connection,
             agentId: connection.connectionId,
             displayName: connection.modelVersion,
             enabled: true,
+            // GitHub's model-connection contract does not declare reference support.
+            // Only agents that explicitly advertise it may receive rework references.
+            supportsReference: connection.supportsReference === true,
           })),
         ];
         setAgents(data);
         setChosenAgents((ids) =>
           ids.filter((id) =>
-            data.some((agent) => agent.enabled && agent.agentId === id),
+            data.some(
+              (agent) =>
+                agent.enabled &&
+                (!rework || agent.supportsReference === true) &&
+                agent.agentId === id,
+            ),
           ),
         );
       })
@@ -215,61 +194,39 @@ export default function ParallelPublish({
         if (!controller.signal.aborted) setError(describeLabelingError(e));
       });
     return () => controller.abort();
-  }, [ai, project.taskType]);
-  const execute = async (action: () => Promise<void>, operation = '操作') => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-    } catch (e) {
-      const problem = e as { status?: number; code?: string; message?: string };
-      if (
-        operation === '联合发布' &&
-        problem?.status === 404 &&
-        problem?.code === 'RESOURCE_NOT_FOUND' &&
-        problem?.message === '请求的资源不存在'
-      ) {
-        setError(
-          `联合发布接口或所需资源未找到。请确认当前连接的标注服务已部署联合发布接口和 V28 数据库迁移；如已部署，请使用请求编号核查项目、模型及固定范围。${describeLabelingError(e)}`,
-        );
-      } else {
-        setError(`${operation}失败：${describeLabelingError(e)}`);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [ai, project.taskType, project.templateId, project.templateVersion, version?.templateId, version?.templateVersion, rework]);
   const freeze = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version) return;
       const rows = await collectPages<LiveResult>(
         `/projects/${encodeURIComponent(project.projectId)}/results?specVersionId=${encodeURIComponent(version.specVersionId)}`,
       );
+      if (!isCurrent()) return;
       const byId = new Map(rows.map((row) => [row.sampleId, row]));
       if (selected.some((id) => !byId.has(id)))
         throw new Error('部分样本已发生变化，请刷新后重新选择');
       const items = selected.map((sampleId) => {
         const row = byId.get(sampleId);
         if (!row) throw new Error('部分样本已发生变化，请刷新后重新选择');
-        return { sampleId, resultId: null, reviewRevision: row.reviewRevision };
+        return {
+          sampleId,
+          resultId: null,
+          reviewRevision: row.reviewRevision,
+          ...(rework
+            ? { reference: publicationReference(rework, sampleId) }
+            : {}),
+        };
       });
       const body = {
         purpose: 'PUBLISH' as const,
+        intent: rework ? ('REWORK' as const) : ('PUBLISH' as const),
         specVersionId: version.specVersionId,
         items,
       };
       const signature = JSON.stringify([project.projectId, body]);
-      if (selectionAttempt.current?.signature !== signature)
-        selectionAttempt.current = { signature, key: operationKey() };
-      const scope = await ownerApi.select(
-        project.projectId,
-        body,
-        selectionAttempt.current.key,
-      );
-      const fixed = await collectPages<SelectionItem>(
-        `/result-selections/${encodeURIComponent(scope.selectionId)}/items`,
-      );
+      const scope = await ownerApi.select(project.projectId, body, attemptKey('selection', signature));
+      const fixed = await publicationApi.items(scope.selectionId);
+      if (!isCurrent()) return;
       if (
         fixed.length !== selected.length ||
         fixed.some((item) => !selectedSet.has(item.sampleId))
@@ -284,7 +241,7 @@ export default function ParallelPublish({
       setStep(2);
     }, '固定发布范围');
   const publish = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version || !snapshot) return;
       const connectionIds = ai
         ? chosenAgents.filter((id) =>
@@ -294,6 +251,7 @@ export default function ParallelPublish({
       const body = {
         specVersionId: version.specVersionId,
         selectionId: snapshot.selectionId,
+        intent: rework ? 'REWORK' : 'PUBLISH',
         human,
         packageSize: size,
         annotatorsPerSample: people,
@@ -305,13 +263,8 @@ export default function ParallelPublish({
         instructions,
       };
       const signature = JSON.stringify([project.projectId, body]);
-      if (publishAttempt.current?.signature !== signature)
-        publishAttempt.current = { signature, key: operationKey() };
-      const result = await post<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups`,
-        body,
-        publishAttempt.current.key,
-      );
+      const result = await publicationApi.publish(project.projectId, body, attemptKey('publish', signature));
+      if (!isCurrent()) return;
       setReceipt(result);
       setHistory((values) => [
         {
@@ -337,11 +290,10 @@ export default function ParallelPublish({
       refresh();
     }, '联合发布');
   const reload = () =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!receipt || !version) return;
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(receipt.publicationGroupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
+      if (!isCurrent()) return;
       setReceipt({ ...receipt, ...value });
       onExecutions(
         value.executions.map((execution) => ({
@@ -357,18 +309,16 @@ export default function ParallelPublish({
       );
     });
   const retry = (execution: GroupExecution) =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!receipt || !version) return;
       const fingerprint = `${execution.executionId}:${execution.revision}`;
-      retryKeys.current[fingerprint] ||= operationKey();
       await post(
         `/ai-executions/${encodeURIComponent(execution.executionId)}/retries`,
         { baseRevision: execution.revision },
-        retryKeys.current[fingerprint],
+        attemptKey('retry', fingerprint),
       );
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(receipt.publicationGroupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
+      if (!isCurrent()) return;
       setReceipt({ ...receipt, ...value });
       onExecutions(
         value.executions.map((item) => ({
@@ -384,14 +334,14 @@ export default function ParallelPublish({
       );
     });
   const openHistory = (groupId: string) =>
-    void execute(async () => {
+    void execute(async (isCurrent) => {
       if (!version) return;
-      const value = await labelingJson<Receipt>(
-        `/projects/${encodeURIComponent(project.projectId)}/publication-groups/${encodeURIComponent(groupId)}`,
-      );
+      const value = await publicationApi.get(project.projectId, groupId);
+      if (!isCurrent()) return;
       if (value.specVersionId !== version.specVersionId)
         throw new Error('请先选择该发布记录对应的规范版本');
       const modelList = await ownerApi.agents(undefined, project.taskType);
+      if (!isCurrent()) return;
       const fixedSamples = (value.sampleIds || [])
         .map((id) => samples.find((sample) => sample.sampleId === id))
         .filter((sample): sample is NativeSample => !!sample);
@@ -433,10 +383,7 @@ export default function ParallelPublish({
           current={Math.min(step, 2)}
           onChange={(target) => {
             if (busy || step === 3 || target >= step || target > 1) return;
-            selectionAttempt.current = undefined;
-            setSnapshot(undefined);
-            setError('');
-            setStep(target);
+            returnTo(target);
           }}
           items={[
             { title: '选择样本', disabled: busy || step === 3 },
@@ -448,6 +395,7 @@ export default function ParallelPublish({
       {error && <Alert type="error" showIcon message={error} />}
       {step === 0 && (
         <Card>
+          {rework && <Alert type="info" showIcon message="重标任务" description="沿用来源规范和上一轮参考结果；只能在本次待修正样本中选择。" style={{ marginBottom: 12 }} />}
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             {!version && <Alert type="warning" message="请先保存标注设置" />}
             <Space wrap>
@@ -455,7 +403,7 @@ export default function ParallelPublish({
               <Select
                 aria-label="选择本轮规范"
                 value={version?.specVersionId}
-                disabled={!specVersions.length}
+                disabled={!specVersions.length || !!rework}
                 onChange={onVersionChange}
                 options={specVersions.map((item) => ({
                   value: item.specVersionId,
@@ -605,7 +553,7 @@ export default function ParallelPublish({
                   selected.length > 10000 ||
                   (!human && !ai)
                 }
-                onClick={() => setStep(1)}
+                onClick={() => returnTo(1)}
               >
                 下一步：配置任务
               </Button>
@@ -659,6 +607,7 @@ export default function ParallelPublish({
                   rowSelection={{
                     selectedRowKeys: chosenAgents,
                     onChange: (keys) => setChosenAgents(keys.map(String)),
+                    getCheckboxProps: (row) => ({ disabled: !!rework && row.supportsReference !== true }),
                   }}
                   columns={[
                     { title: '模型', dataIndex: 'displayName' },
@@ -669,7 +618,7 @@ export default function ParallelPublish({
                     },
                     {
                       title: '状态',
-                      render: () => <Tag color="green">可选</Tag>,
+                      render: (_, row) => rework && row.supportsReference !== true ? <Tag>不支持参考结果</Tag> : <Tag color="green">可选</Tag>,
                     },
                   ]}
                   locale={{ emptyText: '暂无已启用的模型' }}
@@ -689,7 +638,7 @@ export default function ParallelPublish({
             )}
           </div>
           <div className={ui.publishActions}>
-            <Button onClick={() => setStep(0)}>返回选样</Button>
+            <Button onClick={() => returnTo(0)}>返回选样</Button>
             <Button
               type="primary"
               loading={busy}
@@ -772,9 +721,7 @@ export default function ParallelPublish({
                 style={{ marginTop: 8 }}
                 disabled={busy}
                 onClick={() => {
-                  selectionAttempt.current = undefined;
-                  setSnapshot(undefined);
-                  setStep(1);
+                  returnTo(1);
                 }}
               >
                 返回修改
