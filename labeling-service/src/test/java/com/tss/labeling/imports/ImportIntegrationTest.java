@@ -2656,12 +2656,21 @@ class ImportIntegrationTest {
                         "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动"))), 201)
                 .path("specVersionId").asText();
         String credential = UUID.randomUUID().toString();
-        String agentId = agent("TIME_SERIES", credential);
-        var execution = taskPost("/projects/" + project + "/ai-executions", "owner",
-                UUID.randomUUID().toString(), Map.of("specVersionId", spec, "agentId", agentId,
-                        "samples", java.util.List.of(Map.of("sampleId", sample))), 202);
+        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("time-series-window@2.0.0")));
+        var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(),
+                Map.of("protocol", "openai-chat", "model", "fixture-time-series",
+                        "endpoint", "https://models.example.test/v1/chat/completions"), 201);
+        var selection = taskPost("/projects/" + project + "/result-selections", "owner",
+                UUID.randomUUID().toString(), Map.of("purpose", "PUBLISH", "specVersionId", spec,
+                        "items", List.of(Map.of("sampleId", sample, "reviewRevision", 0))), 201);
+        var group = taskPost("/projects/" + project + "/publication-groups", "owner",
+                UUID.randomUUID().toString(), Map.of("specVersionId", spec, "human", false,
+                        "selectionId", selection.path("selectionId").asText(), "reopenAccepted", false,
+                        "connectionIds", List.of(connection.path("connectionId").asText())), 201);
+        var execution = group.path("executions").get(0);
         String executionId = execution.path("executionId").asText();
-        var claim = worker("POST", "/executions/claim", credential, null, 200);
+        var claim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
+        assertEquals("fixture-time-series", claim.path("onlineModel").path("model").asText());
         long generation = claim.path("generation").asLong();
         assertEquals("time-series-window-v2", claim.path("resultFormat").asText());
         var items = worker("GET", "/executions/" + executionId + "/items?generation=" + generation,
@@ -2694,8 +2703,11 @@ class ImportIntegrationTest {
                                         "labelId", "spike")))), 200);
         worker("POST", "/executions/" + executionId + "/finish", credential,
                 Map.of("generation", generation), 200);
-        assertTrue(resultGet("/ai-executions/" + executionId + "/results", "owner", 200)
-                .path("items").get(0).path("confidence").isNull());
+        var candidate = resultGet("/ai-executions/" + executionId + "/results", "owner", 200)
+                .path("items").get(0);
+        assertTrue(candidate.path("confidence").isNull());
+        assertTrue(candidate.path("reviewable").asBoolean());
+        assertEquals(start, candidate.at("/result/windows/0/startTime").asLong());
         worker("GET", "/executions/" + executionId + "/samples/" + sample
                 + "/data?generation=" + generation, credential, null, 409);
     }

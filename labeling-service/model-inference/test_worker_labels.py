@@ -19,6 +19,58 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_native_time_series_uses_original_time_axis_and_reports_invalid_bounds(self):
+        execution_id = uuid4()
+        good, bad = uuid4(), uuid4()
+        root = f"/executions/{execution_id}"
+        lease = {"generation": 2}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        times = [1700000000000, 1700003600000, 1700010800000]
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(good)}, {"sampleId": str(bad)}]}
+            if endpoint.endswith("/data"):
+                self.assertEqual(query, lease)
+                return {"inputFormat": "time-series-window-input-v2",
+                        "series": {"time": times, "value": [4.2, None, 9.3]}}
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        worker.request = Mock(side_effect=AssertionError("Unexpected file request"))
+        with patch.object(online_model, "predict", side_effect=[
+            {"windows": [{"startIndex": 1, "endIndex": 2, "labelId": "spike"}]},
+            {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
+        ]) as predict:
+            worker.execute({"executionId": str(execution_id), **lease, "templateId": "time-series-window",
+                            "templateVersion": "2.0.0", "onlineModel": {"protocol": "openai-chat"},
+                            "labels": [{"id": "spike", "name": "尖峰"}],
+                            "specInstructions": "区间内能耗突然升高时标记尖峰", "instructions": "重点看末尾"})
+        prompt = json.loads(predict.call_args_list[0].args[1]["messages"][0]["content"])
+        self.assertEqual(prompt["series"], {"time": times, "value": [4.2, None, 9.3]})
+        self.assertEqual(prompt["guidelines"], "区间内能耗突然升高时标记尖峰")
+        self.assertEqual(prompt["batchNotes"], "重点看末尾")
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{good}", dict(lease, status="SUCCEEDED",
+                                    result={"schemaVersion": "2.0.0", "windows": [
+                                        {"id": "prediction-0", "startTime": times[1], "endTime": times[2], "labelId": "spike"}]},
+                                    confidence=None))
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{bad}", dict(lease, status="FAILED",
+                                    errorCode="MODEL_OUTPUT_INVALID_WINDOW_BOUNDS",
+                                    errorMessage="Model inference or candidate validation failed"))
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
+    def test_native_time_series_empty_result_follows_frozen_completion_rule(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        worker.call = Mock(return_value={"inputFormat": "time-series-window-input-v2",
+                                        "series": {"time": [0, 1000], "value": [1, 1]}})
+        execution = {"labels": [{"id": "spike", "name": "尖峰"}], "onlineModel": {"protocol": "openai-chat"}}
+        with patch.object(online_model, "predict", return_value={"windows": []}):
+            with self.assertRaisesRegex(online_model.OnlineModelError, "^MODEL_OUTPUT_EMPTY_WINDOWS$"):
+                worker.annotate_time_series("/sample", {"generation": 1}, execution)
+            execution["editorConfig"] = {"completion": {"allowEmpty": True}}
+            self.assertEqual(worker.annotate_time_series("/sample", {"generation": 1}, execution),
+                             ({"schemaVersion": "2.0.0", "windows": []}, None))
+
     def test_native_classification_writes_plugin_result_and_rejects_unknown_label(self):
         execution_id = uuid4()
         sample_ids = [uuid4(), uuid4()]
