@@ -1,38 +1,42 @@
 .workspace {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   min-width: 0;
   color: #122c46;
 }
 
-.panel {
-  min-width: 0;
-  border-color: #d3dfeb;
-  border-radius: 12px;
-  background: #fff;
+.columns { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: 18px; align-items: start; }
+.panel { min-width: 0; overflow: hidden; border-color: #cbd9e5; border-radius: 10px; background: #fff; box-shadow: 0 2px 3px #112d4808; }
+.panel { transition: border-color .18s ease, box-shadow .18s ease; }
+@media (hover: hover) and (pointer: fine) { .panel:hover { border-color: #aabfd2; box-shadow: 0 5px 18px #10284212; } }
+@media (prefers-reduced-motion: reduce) { .panel { transition: none; } }
+.panel :global(.ant-card-head) { min-height: 47px; border-bottom-color: #dfe7ef; background: #fff; }
+.panel :global(.ant-card-head-title) { color: #173954; font-size: 16px; font-weight: 700; }
+.panel :global(.ant-card-body) { min-width: 0; background: #f8fafc; }
+.panel :global(.ant-typography) { color: #5c7186; font-size: 12px; }
+.panel :global(.ant-table-wrapper) { overflow: auto; }
+.panel :global(.ant-table-thead > tr > th) { border-bottom-color: #d6e2eb; background: #eaf1f6; color: #38546b; font-size: 12px; }
+.panel :global(.ant-table-cell) { font-size: 12px; }
+.actionRow { display: flex; align-items: center; margin: 3px 0 7px; }
+.saveRow { align-items: flex-end; }
+.saveRow :global(.ant-btn) { height: 40px; margin-bottom: 0; }
+.snapshotNameInput { height: 40px; }
+.actionRow :global(.ant-input) { width: min(245px, 100%); }
+.nameField { display: flex; flex-direction: column; gap: 5px; color: #38546d; font-size: 12px; font-weight: 600; }
+.specSelect { width: min(320px, 100%); margin-bottom: 10px; }
+.fieldHelp { margin: 0 0 14px; color: #71869a; font-size: 11px; }
+.selectedRow :global(td) { background: #eef5ff !important; }
+.completeButton { margin-top: 8px; }
+.selectedSnapshot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 13px 15px; border: 1px solid #d2dee8; border-left: 3px solid #3158bd; border-radius: 7px; background: #f5f8fc; }
+.selectedSnapshot span { color: #61798e; font-size: 11px; }
+.selectedSnapshot strong { min-width: 0; color: #15344e; font-size: 15px; overflow-wrap: anywhere; }
+.selectedSnapshot small { margin-left: auto; color: #61798e; font-size: 11px; }
 
-  :global(.ant-card-head) { min-height: 56px; border-bottom-color: #e5edf5; }
-  :global(.ant-card-head-title) { color: #173954; font-size: 17px; font-weight: 700; }
-  :global(.ant-card-body) { padding: 24px; }
-  :global(.ant-alert) { margin-bottom: 16px; }
-  :global(.ant-table-thead > tr > th) { background: #f2f6fa; color: #38546b; }
+@media (max-width: 1350px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
 }
-.scopeRow { display: flex; align-items: end; flex-wrap: wrap; gap: 16px 28px; margin-bottom: 16px; }
-.scopeField, .nameField { display: flex; flex-direction: column; gap: 8px; color: #38546d; font-size: 13px; }
-.scopeField { width: min(360px, 100%); }
-.scopeCount { display: flex; align-items: baseline; gap: 8px; padding-bottom: 5px; color: #61798e; }
-.scopeCount strong { color: #173954; font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1; }
-.exportControls { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin: 20px 0 18px; }
-.exportControls .nameField { width: min(320px, 100%); }
-.exportControls :global(.ant-input), .exportControls :global(.ant-select) { height: 40px; }
-.generateButton { height: 40px; min-width: 150px; }
-.fieldHelp { margin: 10px 0 0; color: #71869a; font-size: 12px; line-height: 1.7; }
-.sampleDetails, .historyDetails { color: #38546d; }
-.sampleDetails summary, .historyDetails summary { width: fit-content; padding: 7px 0; cursor: pointer; }
-.sampleDetails[open] summary, .historyDetails[open] summary { margin-bottom: 12px; }
-.historyDetails { margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5edf5; }
+
 @media (max-width: 720px) {
-  .panel :global(.ant-card-body) { padding: 16px; }
-  .exportControls .nameField, .generateButton { width: 100%; }
+  .selectedSnapshot small { margin-left: 0; }
 }

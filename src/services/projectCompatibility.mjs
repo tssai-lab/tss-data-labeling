@@ -25,16 +25,12 @@ export function isLegacyProjectSpec(version, taskType) {
   );
 }
 
-export function hasProjectAnswer(result, allowEmpty = false) {
+export function hasProjectAnswer(result) {
   return Boolean(
     result &&
-      (allowEmpty || result.labelId ||
+      (result.labelId ||
         result.labelIds?.length ||
         result.annotations?.length ||
-        result.marks?.length ||
-        result.entities?.length ||
-        result.relations?.length ||
-        result.windows?.length ||
         result.result?.length ||
         result.emptyReason),
   );

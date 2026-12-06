@@ -1,5 +1,3 @@
-import { annotationId } from '@/services/annotationId.mjs';
-import { useSaveNotification } from './useSaveNotification';
 import {
   Alert,
   Button,
@@ -14,7 +12,6 @@ import {
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
-import { AnnotationInstructions } from './recordEditing';
 
 type SeriesTask = {
   id?: string;
@@ -30,8 +27,7 @@ type TimeWindow = {
   endTime: number;
   labelId: string;
 };
-import type { WindowResult } from '@/services/annotationResult';
-export type { WindowResult } from '@/services/annotationResult';
+export type WindowResult = { schemaVersion: string; windows: TimeWindow[] };
 
 export default function TimeSeriesWindowEditor({
   path,
@@ -65,7 +61,7 @@ export default function TimeSeriesWindowEditor({
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
-  const notification = useSaveNotification();
+  const [notice, setNotice] = useState('');
   const [dirty, setDirty] = useState(false);
   const dragStart = useRef<number | undefined>(undefined);
   const times = task?.data?.series?.time || [];
@@ -157,7 +153,7 @@ export default function TimeSeriesWindowEditor({
     try {
       await onSave({ schemaVersion, windows }, done);
       setDirty(false);
-      notification.saved(done);
+      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
@@ -169,7 +165,9 @@ export default function TimeSeriesWindowEditor({
     <>
       {navigation}
       <Card title={task?.meta?.displayName || '时序窗口标注'}>
-        <AnnotationInstructions instructions={instructions} />
+        {instructions && (
+          <Typography.Paragraph>{instructions}</Typography.Paragraph>
+        )}
         {error && (
           <Alert
             type="error"
@@ -177,6 +175,9 @@ export default function TimeSeriesWindowEditor({
             message={error}
             style={{ marginBottom: 12 }}
           />
+        )}
+        {notice && (
+          <Alert type="success" message={notice} style={{ marginBottom: 12 }} />
         )}
         {!task ? (
           !error && <Spin />
@@ -273,7 +274,7 @@ export default function TimeSeriesWindowEditor({
                   setWindows((current) => [
                     ...current,
                     {
-                      id: annotationId(),
+                      id: crypto.randomUUID(),
                       startTime: selection[0],
                       endTime: selection[1],
                       labelId: selectedLabel,
@@ -281,6 +282,7 @@ export default function TimeSeriesWindowEditor({
                   ]);
                   setSelection(undefined);
                   setDirty(true);
+                  setNotice('');
                 }}
               >
                 添加窗口

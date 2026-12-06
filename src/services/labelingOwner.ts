@@ -484,7 +484,6 @@ export const ownerApi = {
     body: {
       specVersionId: string;
       purpose: 'PUBLISH' | 'REVIEW' | 'FINALIZE';
-      intent?: 'PUBLISH' | 'REWORK';
       reviewAction?: 'ACCEPT' | 'NEEDS_REVISION';
       filter?: ResultFilter;
       excludeSampleIds?: string[];

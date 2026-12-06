@@ -4,13 +4,14 @@ import {
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
-import { Alert, Table, Tag } from 'antd';
+import { Table, Tag } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
-import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
-import FrozenResultEditor from './FrozenResultEditor';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import RecordDataEditor from './RecordDataEditor';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 
 function SamplePreview({
@@ -114,7 +115,7 @@ export default function AiExecutionShowcase({
   confidenceDescription,
   instructions,
   versionNo,
-  specification,
+  specLabels,
   onReview,
   demonstration = false,
   onStart,
@@ -129,7 +130,7 @@ export default function AiExecutionShowcase({
   modelName: string;
   instructions: string;
   versionNo?: number;
-  specification?: NativeSpec;
+  specLabels?: readonly { id: string; name: string }[];
   onReview?: () => void;
   demonstration?: boolean;
   onStart?: () => void;
@@ -169,12 +170,12 @@ export default function AiExecutionShowcase({
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
-  const isImage = ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType);
+  const isStructured = project.taskType === 'STRUCTURED';
   const image = useAiSampleImage(
     project.projectId,
     focused?.sampleId,
     focused?.mediaType,
-    isImage && !demonstration,
+    !isTimeSeries && !isStructured && !demonstration,
   );
   const sampleName = (sample: NativeSample): string =>
     (sample.sampleId === focused?.sampleId && image.fileName) ||
@@ -204,12 +205,24 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            {!demonstration && (candidate?.contractError || (isImage && image.error)) ? (
-              <Alert type="error" showIcon message={candidate?.contractError || image.error} />
-            ) : focused && specification && !demonstration && project.taskType !== 'STRUCTURED' ? (
-              <FrozenResultEditor key={`${focused.sampleId}:${specification.specVersionId}`} spec={specification}
+            {isTimeSeries && focused && !demonstration ? (
+              <TimeSeriesWindowEditor
+                key={focused.sampleId}
                 path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
-                imageUrl={image.url} result={candidate?.result} readOnly />
+                result={candidate?.windowResult}
+                labels={specLabels}
+                readOnly
+              />
+            ) : isStructured && focused && !demonstration ? (
+              <RecordDataEditor
+                key={focused.sampleId}
+                path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
+                mode="entity"
+                result={candidate?.entityResult}
+                resultSchemaId="structured-entity-result@1.0.0"
+                entityLabels={specLabels}
+                readOnly
+              />
             ) : (
               <SamplePreview
                 sample={focused}
