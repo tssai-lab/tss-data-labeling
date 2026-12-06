@@ -30,3 +30,11 @@ test('formats a native classification result using the frozen spec labels', () =
   ]), '缺陷');
   assert.equal(formatAiCandidateLabel({ labelId: 'unknown' }), 'unknown');
 });
+
+test('summarizes native time windows with the frozen labels', () => {
+  const labels = [{ id: 'spike', name: '尖峰' }, { id: 'dip', name: '跌落' }];
+  assert.equal(formatAiCandidateLabel({ windows: [
+    { labelId: 'spike' }, { labelId: 'dip' }, { labelId: 'spike' },
+  ] }, {}, labels), '尖峰、跌落');
+  assert.equal(formatAiCandidateLabel({ windows: [] }, {}, labels), '无标注窗口');
+});
