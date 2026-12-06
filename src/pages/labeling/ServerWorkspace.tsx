@@ -64,10 +64,12 @@ type PrelabelOutput = {
   sampleId: string;
   resultId: string | null;
   status: string;
-  result: {
-    labelId?: string;
-    result?: { from_name?: string; value?: Record<string, unknown> }[];
-  } | null;
+  result:
+    | (Partial<NonNullable<DemoResult['windowResult']>> & {
+        labelId?: string;
+        result?: { from_name?: string; value?: Record<string, unknown> }[];
+      })
+    | null;
   confidence: number | null;
   errorMessage?: string;
   errorCode?: string;
@@ -372,6 +374,14 @@ export default function ServerWorkspace() {
             {
               sample,
               resultId: output.resultId || undefined,
+              windowResult:
+                output.result?.schemaVersion &&
+                Array.isArray(output.result.windows)
+                  ? {
+                      schemaVersion: output.result.schemaVersion,
+                      windows: output.result.windows,
+                    }
+                  : undefined,
               label: succeeded
                 ? formatAiCandidateLabel(
                     output.result,
