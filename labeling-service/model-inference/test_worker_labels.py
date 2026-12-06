@@ -28,6 +28,7 @@ class WorkerLabelsTest(unittest.TestCase):
         record = {"record_id": "REC-001", "title": "设备交付", "description": "😀周予清又遇到周予清"}
         execution = {"executionId": str(execution_id), **lease, "templateId": "structured-entity-extraction",
                      "templateVersion": "1.0.0", "onlineModel": {"protocol": "openai-chat"},
+                     "sampleProgressVersion": 1,
                      "labels": [{"id": "person", "name": "人物"}], "specInstructions": "只在 description 字段中标注人物。"}
 
         def respond(method, endpoint, body=None, query=None, key=None):
@@ -58,6 +59,25 @@ class WorkerLabelsTest(unittest.TestCase):
                 {"id": "prediction-1", "path": "/description", "start": 8, "end": 11, "labelId": "person"},
             ]}, confidence=None))
         worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-1")
+        writes = [(call.args[1], call.args[2].get("stage")) for call in worker.call.call_args_list
+                  if call.args[0] == "PUT"]
+        self.assertEqual(writes, [(path + "/progress", "SAMPLE_READ"),
+                                  (path + "/progress", "INFERENCE_STARTED"),
+                                  (path + "/progress", "INFERENCE_COMPLETED"),
+                                  (f"{root}/outputs/{sample_id}", None)])
+
+    def test_failed_model_call_does_not_report_inference_completed(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        worker.call = Mock(return_value={"inputFormat": "structured-record-input-v1",
+                                        "record": {"description": "周予清"}})
+        execution = {"sampleProgressVersion": 1, "onlineModel": {"protocol": "openai-chat"},
+                     "labels": [{"id": "person", "name": "人物"}]}
+        lease = {"generation": 2}
+        with patch.object(online_model, "predict", side_effect=online_model.OnlineModelError("MODEL_ERROR")):
+            with self.assertRaises(online_model.OnlineModelError):
+                worker.extract_structured_entities("/sample", lease, execution)
+        stages = [call.args[2] for call in worker.call.call_args_list if call.args[0] == "PUT"]
+        self.assertEqual(stages, [dict(lease, stage="SAMPLE_READ"), dict(lease, stage="INFERENCE_STARTED")])
 
     def test_structured_worker_rejects_unmatched_mentions_and_respects_empty_completion(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})

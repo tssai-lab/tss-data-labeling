@@ -123,6 +123,16 @@ class Worker:
         with self.request(method, path, body, query, key) as response:
             return None if response.status == 204 else json.load(response)
 
+    def report_stage(self, path, lease, execution, stage):
+        if execution.get("sampleProgressVersion") == 1:
+            self.call("PUT", path + "/progress", dict(lease, stage=stage))
+
+    def run_inference(self, path, lease, execution, predict, *args):
+        self.report_stage(path, lease, execution, "INFERENCE_STARTED")
+        result = predict(*args)
+        self.report_stage(path, lease, execution, "INFERENCE_COMPLETED")
+        return result
+
     def classify_image(self, path, lease, execution):
         connection = execution.get("onlineModel") or self.model.get("options", {}).get("onlineModel")
         if not connection:
@@ -140,6 +150,7 @@ class Worker:
             binary = response.read(MAX_MODEL_IMAGE_BYTES + 1)
         if not binary or len(binary) > MAX_MODEL_IMAGE_BYTES:
             raise OnlineModelError("MODEL_INPUT_INVALID")
+        self.report_stage(path, lease, execution, "SAMPLE_READ")
         image = base64.b64encode(binary).decode("ascii")
         prompt = {
             "task": (
@@ -165,7 +176,7 @@ class Worker:
                 },
             }},
         }
-        answer = online_model.predict(connection, completion)
+        answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)
         if answer["labelId"] not in label_ids:
             raise OnlineModelError("MODEL_LABEL_UNMAPPED")
         return {"labelId": answer["labelId"]}, answer.get("confidence")
@@ -175,6 +186,7 @@ class Worker:
         if not connection:
             raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
         sample = self.call("GET", path + "/data", query=lease)
+        self.report_stage(path, lease, execution, "SAMPLE_READ")
         if sample.get("inputFormat") != "time-series-window-input-v2":
             raise OnlineModelError("MODEL_INPUT_INVALID")
         series = sample["series"]
@@ -230,7 +242,7 @@ class Worker:
                 },
             }},
         }
-        answer = online_model.predict(connection, completion)
+        answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)
         proposed = answer["windows"]
         if not isinstance(proposed, list) or len(proposed) > 10000:
             raise OnlineModelError("MODEL_OUTPUT_INVALID_WINDOWS")
@@ -270,6 +282,7 @@ class Worker:
         if not connection:
             raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
         sample = self.call("GET", path + "/data", query=lease)
+        self.report_stage(path, lease, execution, "SAMPLE_READ")
         record = sample.get("record")
         if sample.get("inputFormat") != "structured-record-input-v1" or not isinstance(record, dict):
             raise OnlineModelError("MODEL_INPUT_INVALID")
@@ -323,10 +336,13 @@ class Worker:
                                              "additionalProperties": False, "properties": entity_properties}},
                       "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
                   }}
-        answer = online_model.predict(connection, {
+        completion = {
             "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}],
             "response_format": {"type": "json_object", "schema": schema},
-        }) if fields else {"entities": []}
+        }
+        answer = {"entities": []}
+        if fields:
+            answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)
         proposed = answer.get("entities")
         if not isinstance(proposed, list) or len(proposed) > MAX_RECORD_ENTITIES:
             raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
@@ -380,6 +396,7 @@ class Worker:
         if spec_instructions and batch_notes:
             request["batchNotes"] = batch_notes
         if mode == "timeseries":
+            self.report_stage(path, lease, execution, "SAMPLE_READ")
             columns = task_data[source]
             channel, = target.findall("Channel")
             request.update(mode="timeseries", times=columns[target.attrib["timeColumn"]],
@@ -399,7 +416,7 @@ class Worker:
                 for key in ("station", "date", "context"):
                     if key in task_data:
                         context[key] = task_data[key]
-            return prelabel.prompted_prediction(request)
+            return self.run_inference(path, lease, execution, prelabel.prompted_prediction, request)
 
         resource, = [item for item in input_data["resources"] if item["field"] == source]
         suffix = {"image/jpeg": ".jpg", "image/png": ".png"}.get(resource["mediaType"])
@@ -411,10 +428,11 @@ class Worker:
             with self.request("GET", f"{path}/resources/{resource_id}", query=lease) as response:
                 with image.open("wb") as output:
                     shutil.copyfileobj(response, output)
+            self.report_stage(path, lease, execution, "SAMPLE_READ")
             request["image"] = str(image)
             if mode == "image":
                 request.pop("mode", None)
-                return prelabel.prompted_prediction(request)
+                return self.run_inference(path, lease, execution, prelabel.prompted_prediction, request)
 
             from PIL import Image
 
@@ -424,7 +442,7 @@ class Worker:
             }
             if not request["classMap"]:
                 raise ValueError("No model classes map to the project labels")
-            candidates = prelabel.yolo(dict(request, mode="detection"))
+            candidates = self.run_inference(path, lease, execution, prelabel.yolo, dict(request, mode="detection"))
             with Image.open(image) as opened:
                 width, height = opened.size
             for candidate in candidates:

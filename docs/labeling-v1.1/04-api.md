@@ -388,6 +388,8 @@ AI 也可在发布前通过 `POST /projects/{id}/package-plans` 固定到本轮�
 
 GET /ai-executions/{id}，owner：返回上述字段及 revision、successCount/failedCount/pendingCount/cancelledCount、errorSummary、resultSnapshotId（未终结为null）。`errorSummary` 为 `{failedCount, byCode:[{errorCode,count}]}`，不返回可能含敏感信息的逐条错误文本；详细失败原因在结果列表中按权限查看。SUCCEEDED/PARTIAL/FAILED/CANCELLED 为终态。批次终结时固定成功结果和失败清单；PARTIAL 的成功结果可以先交需求方处理，失败项由需求方之后决定重试、换 Agent 或转人工。批次终态只表示 AI 已交回，不表示需求方审核通过或整个任务完成。
 
+`stageProgress` 包含已确认读取的 `sampleReadCount`、正在推理的 `inferenceRunningCount`、已完成推理的 `inferenceCompletedCount`、已校验入库的 `candidateCount`，以及是否已固定整轮结果快照的 `resultsSummarized`。读取与推理计数来自 Worker 上报，旧 Worker 或历史轮次可能缺少这两步的记录。已处理样本数仍可由 `sampleCount - pendingCount` 计算。
+
 GET /ai-executions/{id}/results?limit=20&cursor=...：响应含 `snapshotId`、`provisional`、`items`、`nextCursor`。运行中 `snapshotId=null`、`provisional=true`，每项 `resultId=null`、`reviewable=false`，结果仅供查看进度，不能作为审核候选。终结后 `snapshotId` 指向不可变 AI 结果快照，`provisional=false`；答案、置信度和失败信息均从快照读取。每个成功项有稳定 `resultId`、`reviewable=true`，失败或取消项 `resultId=null`、`reviewable=false`，且不包含标注答案；错误码保留，错误文本统一显示脱敏提示。结果 ID 在 V12 迁移中为既有成功快照回填，并对新快照持续生成；重试执行会有自己的快照和结果 ID。
 
 POST /ai-executions/{id}/cancel：baseRevision、reason，baseRevision 必须等于执行查询返回的 revision；领取、逐样本结果写入和执行终结会递增 revision。版本过期返回409 REVISION_CONFLICT。成功后冻结有效结果与取消范围，拒绝迟到写入；取消轮次保持 CANCELLED。
@@ -419,6 +421,7 @@ Worker 使用受限内部服务调用，executionId、generation、sampleId 必�
 | POST /executions/{id}/heartbeat | generation；200 leaseUntil | 默认租约120秒，每30秒续约；身份、generation、租约或状态失效返回409 EXECUTION_LEASE_LOST，停止写回 |
 | GET /executions/{id}/items | generation、limit/cursor；样本ID、outputStatus、受限fileUrl、referenceResult | 固定本轮全集，接管后跳过已持久化终结项；引用仅限本轮允许的参考答案 |
 | GET /executions/{id}/samples/{sampleId}/file | generation | 校验Worker身份、有效租约及RoundItems，返回原图流；无任意磁盘路径，无长期存储凭据 |
+| PUT /executions/{id}/samples/{sampleId}/progress | generation、stage；204 | 领取响应带 `sampleProgressVersion: 1` 时上报。阶段依次为 `SAMPLE_READ`、`INFERENCE_STARTED`、`INFERENCE_COMPLETED`。重复上报幂等，跳过阶段返回 409。接管时清空尚未终结样本的阶段记录 |
 | PUT /executions/{id}/outputs/{sampleId} | generation、status、result/confidence或errorCode/errorMessage；200 outputStatus | status仅SUCCEEDED或FAILED；成功与错误字段互斥；首次终结输出时同步更新进度计数；同内容重复写幂等且不重复计数，不同内容409 OUTPUT_CONFLICT |
 | POST /executions/{id}/finish | generation、幂等键；200终态、resultSnapshotId及计数 | 尚有PENDING返回409 EXECUTION_INCOMPLETE；状态由后端计算，Worker不能自行宣称成功 |
 | POST /executions/{id}/fail | generation、幂等键、errorCode/errorMessage | 模型不可用等整批故障：保留成功项，将剩余PENDING固定为FAILED，再由后端结算 |
