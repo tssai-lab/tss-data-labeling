@@ -135,6 +135,7 @@ export default function TimeSeriesWindowSpecSettings({
             onChange={(event) => { dirty.current = true; setInstructions(event.target.value); setPresetId(undefined); }} />
           <Space direction="vertical" style={{ marginTop: 12 }}>
             <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
+          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
           </Space>
         </section>
 

@@ -94,7 +94,7 @@ test('structured AI review opens the source and frozen candidate without changin
   r.dispose();
 });
 
-test('AI execution marks all stages complete only after batch success', () => {
+test('AI execution renders reported stage progress and supports older batch responses', () => {
   const props = {
     project: { projectId: 'p' }, samples: [], results: [], progress: 25,
     processedSampleCount: 1, running: false, executionStatus: 'FAILED', modelName: 'model', instructions: '',
@@ -136,6 +136,26 @@ test('AI execution marks all stages complete only after batch success', () => {
     assert.deepEqual(stages().map((stage) => stage.includes('完成')), Array(4).fill(complete));
     assert.equal(r.nodes('CheckOutlined').length, complete ? 4 : 0);
   }
+  Object.assign(props, {
+    executionStatus: 'RUNNING', running: true, executionSampleCount: 5,
+    stageProgress: {
+      sampleReadCount: 5, inferenceRunningCount: 1, inferenceCompletedCount: 3,
+      candidateCount: 3, resultsSummarized: false,
+    },
+  });
+  r.render();
+  const stageLabels = () => stages().map((stage) => stage.match(/等待|进行中|完成/)?.[0]);
+  assert.deepEqual(stageLabels(), ['完成', '进行中', '进行中', '等待']);
+  assert.equal(r.nodes('CheckOutlined').length, 1);
+  assert.equal(r.nodes('LoadingOutlined').length, 2);
+  assert.ok(stages().every((stage) => !/\d/.test(stage)));
+
+  props.executionStatus = 'PARTIAL';
+  props.running = false;
+  props.stageProgress = { ...props.stageProgress, inferenceRunningCount: 0, resultsSummarized: true };
+  r.render();
+  assert.deepEqual(stageLabels(), ['完成', undefined, undefined, '完成']);
+  assert.equal(r.nodes('LoadingOutlined').length, 0);
   r.dispose();
 });
 

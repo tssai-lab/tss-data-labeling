@@ -34,6 +34,7 @@ import {
   type NativeSpec,
 } from '@/services/nativeLabeling';
 import ui from './workspaceUi.less';
+import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
 type Props = {
   rework?: ReworkScope;
@@ -92,15 +93,35 @@ export default function ParallelPublish({
   >([]);
   const returnToSelection = () => returnTo(0);
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
-  const reviewMap = useMemo(
-    () =>
-      new Map(
-        reviews
-          .filter((r) => r.specVersionId === version?.specVersionId)
-          .map((r) => [r.sampleId, r.status]),
-      ),
-    [reviews, version?.specVersionId],
-  );
+  const [resultSpecs, setResultSpecs] = useState<Map<string, string[]> | null>(null);
+  const [statusError, setStatusError] = useState(false);
+  const versionIds = (project.specVersions || specVersions)
+    .map((spec) => spec.specVersionId).join(',');
+  useEffect(() => {
+    const controller = new AbortController();
+    const ids = versionIds ? versionIds.split(',') : [];
+    setResultSpecs(null);
+    setStatusError(false);
+    void Promise.all(ids.map((id) => collectPages<{ sampleId: string; hasResult: boolean }>(
+      `/projects/${project.projectId}/results?specVersionId=${encodeURIComponent(id)}`,
+      controller.signal,
+    ))).then((pages) => {
+      if (controller.signal.aborted) return;
+      const map = new Map<string, string[]>();
+      pages.forEach((rows, index) => rows.filter((row) => row.hasResult).forEach((row) => {
+        map.set(row.sampleId, [...(map.get(row.sampleId) || []), ids[index]]);
+      }));
+      setResultSpecs(map);
+    }).catch(() => { if (!controller.signal.aborted) setStatusError(true); });
+    return () => controller.abort();
+  }, [project.projectId, versionIds, reviews]);
+  const reviewMap = useMemo(() => new Map(samples.map((sample) => [
+    sample.sampleId,
+    statusError ? 'ERROR' : resultSpecs === null ? 'LOADING' : getProjectSampleStatus(
+      resultSpecs.get(sample.sampleId) || [],
+      reviews.filter((review) => review.sampleId === sample.sampleId),
+    ),
+  ])), [samples, reviews, resultSpecs, statusError]);
   const filtered = samples.filter(
     (sample) =>
       (!rework || rework.ids.includes(sample.sampleId)) &&
@@ -108,10 +129,11 @@ export default function ParallelPublish({
         value.toLowerCase().includes(query.trim().toLowerCase()),
       ) &&
       (status === 'ALL' ||
-        (reviewMap.get(sample.sampleId) || 'PENDING') === status),
+        reviewMap.get(sample.sampleId) === status),
   );
   const eligible = filtered
-    .filter((sample) => reopen || reviewMap.get(sample.sampleId) !== 'ACCEPTED')
+    .filter((sample) => !['LOADING', 'ERROR'].includes(reviewMap.get(sample.sampleId) || 'LOADING')
+      && (reopen || reviewMap.get(sample.sampleId) !== 'ACCEPTED'))
     .map((sample) => sample.sampleId);
   const selectedSet = new Set(selected),
     all = eligible.length > 0 && eligible.every((id) => selectedSet.has(id));
@@ -138,7 +160,7 @@ export default function ParallelPublish({
     Promise.all([
       ownerApi.agents(controller.signal, project.taskType),
       labelingJson<{ connectionId: string; modelVersion: string; supportsReference?: boolean }[]>(
-        `/model-connections?${new URLSearchParams({taskType:project.taskType, templateId:version?.templateId || project.templateId || '', templateVersion:version?.templateVersion || project.templateVersion || ''})}`,
+        '/model-connections',
         { signal: controller.signal },
       ),
     ])
@@ -151,6 +173,9 @@ export default function ParallelPublish({
             agentId: connection.connectionId,
             displayName: connection.modelVersion,
             enabled: true,
+            // GitHub's model-connection contract does not declare reference support.
+            // Only agents that explicitly advertise it may receive rework references.
+            supportsReference: connection.supportsReference === true,
           })),
         ];
         setAgents(data);
@@ -439,7 +464,8 @@ export default function ParallelPublish({
                 onChange={setStatus}
                 options={[
                   { value: 'ALL', label: '全部状态' },
-                  { value: 'PENDING', label: '待处理' },
+                  { value: 'NOT_ANNOTATED', label: '未标注' },
+                  { value: 'UNREVIEWED', label: '待核查' },
                   { value: 'NEEDS_REVISION', label: '需重标' },
                   { value: 'ACCEPTED', label: '已确认' },
                 ]}
@@ -490,6 +516,7 @@ export default function ParallelPublish({
                 getCheckboxProps: (item) => ({
                   disabled:
                     locked ||
+                    ['LOADING', 'ERROR'].includes(reviewMap.get(item.sampleId) || 'LOADING') ||
                     (!reopen && reviewMap.get(item.sampleId) === 'ACCEPTED'),
                 }),
               }}
@@ -507,8 +534,12 @@ export default function ParallelPublish({
                       ({
                         ACCEPTED: '已确认',
                         NEEDS_REVISION: '需重标',
+                        UNREVIEWED: '待核查',
+                        NOT_ANNOTATED: '未标注',
+                        LOADING: '读取中',
+                        ERROR: '读取失败',
                       }) as Record<string, string>
-                    )[reviewMap.get(row.sampleId) || ''] || '待处理',
+                    )[reviewMap.get(row.sampleId) || ''] || '读取中',
                 },
               ]}
             />

@@ -10,6 +10,7 @@ import {
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
+import type { AiStageProgress } from '@/services/labelingOwner';
 import type {
   NativeProject,
   NativeSample,
@@ -50,6 +51,8 @@ export default function NativeAi({
   progress = 0,
   running = false,
   executionStatus,
+  executionSampleCount,
+  stageProgress,
   confidenceDescription,
   submitting = false,
   onReview,
@@ -66,6 +69,8 @@ export default function NativeAi({
   progress?: number;
   running?: boolean;
   executionStatus?: string;
+  executionSampleCount?: number;
+  stageProgress?: AiStageProgress;
   confidenceDescription?: string;
   submitting?: boolean;
   onReview?: () => void;
@@ -136,6 +141,8 @@ export default function NativeAi({
         progress={progress}
         running={running}
         executionStatus={executionStatus}
+        executionSampleCount={executionSampleCount}
+        stageProgress={stageProgress}
         confidenceDescription={confidenceDescription}
         modelName={
           modelOptions.find((model) => model.value === execution.modelId)
