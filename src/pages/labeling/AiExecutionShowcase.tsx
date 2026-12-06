@@ -204,8 +204,9 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            {focused && specification && !demonstration ? (
-              (candidate?.contractError || (isImage && image.error)) ? <Alert type="error" showIcon message={candidate?.contractError || image.error} /> :
+            {!demonstration && (candidate?.contractError || (isImage && image.error)) ? (
+              <Alert type="error" showIcon message={candidate?.contractError || image.error} />
+            ) : focused && specification && !demonstration && project.taskType !== 'STRUCTURED' ? (
               <FrozenResultEditor key={`${focused.sampleId}:${specification.specVersionId}`} spec={specification}
                 path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
                 imageUrl={image.url} result={candidate?.result} readOnly />
