@@ -15,7 +15,7 @@ for (const [taskType, component] of [
     const sent = [];
     const version = {
       specVersionId: 'v1', versionNo: 1, labels: [{ id: 'ok', name: '正常' }],
-      instructions: '', editorConfig: {},
+      instructions: '', editorConfig: taskType === 'SEMI_STRUCTURED' ? { entityLabels: [{ id: 'person', name: '人物' }] } : {},
     };
     const props = {
       project: { projectId: 'p', status: 'OPEN', taskType },
@@ -24,7 +24,11 @@ for (const [taskType, component] of [
     };
     const input = Object.assign(() => {}, { TextArea: 'TextArea' });
     const r = renderHooks(new URL(`./${component}.tsx`, import.meta.url), props, {
-      antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Checkbox: 'Checkbox', Input: input, Select: 'Select', Space: 'Space', Typography: { Text: 'Text', Title: 'Title', Paragraph: 'Paragraph' } },
+      './SpecSettingsFrame': { SpecSettingsFrame: 'Frame', BusinessPresetPicker: 'Picker' },
+      './recordWorkbench.less': { default: {} },
+      './DocumentViews': { default: 'DocumentViews' },
+      './RecordTable': { default: 'RecordTable' },
+      antd: { App: { useApp: () => ({ message: { success() {}, info() {} } }) }, Alert: 'Alert', Button: 'Button', Card: 'Card', Checkbox: 'Checkbox', Input: input, Select: 'Select', Space: 'Space', Typography: { Text: 'Text', Title: 'Title', Paragraph: 'Paragraph' } },
       '@/services/labeling': { operationKey: () => 'key', post: async (_path, body) => { sent.push(body); return { specVersionId: 'v2' }; } },
       './FrozenResultEditor': { default: 'Preview' },
       './ProjectSampleEditor': { default: 'Preview' },
@@ -58,10 +62,14 @@ for (const [component, mode] of [
     const props = { path: '/sample', mode, resultSchemaId: 'test-result', allowEmpty: false,
       onSave: async (value, done) => saved.push({ value, done }) };
     const r = renderHooks(new URL(`./${component}.tsx`, import.meta.url), props, {
-      antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Empty: 'Empty', Input: { TextArea: 'TextArea' }, Select: 'Select', Space: 'Space', Spin: 'Spin', Tag: 'Tag', Typography: { Text: 'Text', Paragraph: 'Paragraph' } },
+      './SpecSettingsFrame': { SpecSettingsFrame: 'Frame', BusinessPresetPicker: 'Picker' },
+      './recordWorkbench.less': { default: {} },
+      './DocumentViews': { default: 'DocumentViews' },
+      './RecordTable': { default: 'RecordTable' },
+      antd: { App: { useApp: () => ({ message: { success() {}, info() {} } }) }, Alert: 'Alert', Button: 'Button', Card: 'Card', Empty: 'Empty', Input: { TextArea: 'TextArea' }, Select: 'Select', Space: 'Space', Spin: 'Spin', Tag: 'Tag', Typography: { Text: 'Text', Paragraph: 'Paragraph' } },
       '@/services/labeling': { describeLabelingError: (e) => e.message,
         labelingJson: async () => mode ? { record: { text: '测试记录' } } : { series: { time: [0, 1000], value: [1, 2] } } },
-    });
+    }, { window: { confirm: () => true, addEventListener() {}, removeEventListener() {} } });
     const complete = () => r.nodes('Button').find((node) => /标[记注]完成并保存/.test(text(node)));
     r.render(); await flushHooks(); r.render();
     assert.equal(complete().props.disabled, true);

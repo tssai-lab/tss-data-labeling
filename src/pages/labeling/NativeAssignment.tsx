@@ -38,8 +38,7 @@ export default function NativeAssignment() {
   const [work, setWork] = useState<any>(),
     [sampleId, setSampleId] = useState(''),
     [error, setError] = useState(''),
-    [legacyError, setLegacyError] = useState(''),
-    [notice, setNotice] = useState('');
+    [legacyError, setLegacyError] = useState('');
   const [reload, setReload] = useState(0),
     [busy, setBusy] = useState(false),
     [showReference, setShowReference] = useState(false);
@@ -167,13 +166,7 @@ export default function NativeAssignment() {
       setSampleId(next.sampleId);
       setShowReference(false);
     }
-    setNotice(
-      next
-        ? '样本已完成并保存，已进入下一条。'
-        : done
-          ? '当前样本已完成并保存。'
-          : '草稿已保存。',
-    );
+
   };
   const envelope = row?.result;
   const completed =
@@ -197,7 +190,6 @@ export default function NativeAssignment() {
     if (!saving.current && guard.current()) {
       setSampleId(id);
       setShowReference(false);
-      setNotice('');
       setError('');
       setListOpen(false);
     }
@@ -376,14 +368,6 @@ export default function NativeAssignment() {
             type="error"
             showIcon
             message={error}
-          />
-        )}
-        {notice && (
-          <Alert
-            className={styles.message}
-            type="success"
-            showIcon
-            message={notice}
           />
         )}
         {resolvedEditor?.error ? (

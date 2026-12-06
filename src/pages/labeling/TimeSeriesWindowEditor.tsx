@@ -1,3 +1,5 @@
+import { annotationId } from '@/services/annotationId.mjs';
+import { useSaveNotification } from './useSaveNotification';
 import {
   Alert,
   Button,
@@ -63,7 +65,7 @@ export default function TimeSeriesWindowEditor({
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState('');
+  const notification = useSaveNotification();
   const [dirty, setDirty] = useState(false);
   const dragStart = useRef<number | undefined>(undefined);
   const times = task?.data?.series?.time || [];
@@ -155,7 +157,7 @@ export default function TimeSeriesWindowEditor({
     try {
       await onSave({ schemaVersion, windows }, done);
       setDirty(false);
-      setNotice(done ? '标注已完成并保存。' : '草稿已保存。');
+      notification.saved(done);
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
@@ -175,9 +177,6 @@ export default function TimeSeriesWindowEditor({
             message={error}
             style={{ marginBottom: 12 }}
           />
-        )}
-        {notice && (
-          <Alert type="success" message={notice} style={{ marginBottom: 12 }} />
         )}
         {!task ? (
           !error && <Spin />
@@ -274,7 +273,7 @@ export default function TimeSeriesWindowEditor({
                   setWindows((current) => [
                     ...current,
                     {
-                      id: crypto.randomUUID(),
+                      id: annotationId(),
                       startTime: selection[0],
                       endTime: selection[1],
                       labelId: selectedLabel,
@@ -282,7 +281,6 @@ export default function TimeSeriesWindowEditor({
                   ]);
                   setSelection(undefined);
                   setDirty(true);
-                  setNotice('');
                 }}
               >
                 添加窗口

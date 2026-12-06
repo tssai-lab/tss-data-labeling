@@ -40,6 +40,7 @@ const labels = [
 ];
 function editor(filename, props = {}) {
   const calls = [];
+  const notices = [];
   const runtime = renderHooks(
     new URL(filename, import.meta.url),
     {
@@ -51,7 +52,9 @@ function editor(filename, props = {}) {
       ...props,
     },
     {
-      antd: ui,
+      antd: { ...ui, App: { useApp: () => ({ message: {
+        success: value => notices.push(value), info: value => notices.push(value),
+      } }) } },
       './recordWorkbench.less': { default: {} },
       './RecordTable': { default: 'RecordTable' },
       './DocumentViews': { default: 'DocumentViews' },
@@ -60,11 +63,11 @@ function editor(filename, props = {}) {
         describeLabelingError: (e) => e.message,
       },
     },
-    { crypto: webcrypto, window: { confirm: () => true } },
+    { crypto: { getRandomValues: webcrypto.getRandomValues.bind(webcrypto) }, window: { confirm: () => true } },
   );
-  return { runtime, calls };
+  return { runtime, calls, notices };
 }
-test('field labels and persisted entity edits are independent and save a flat result with its input hash', async () => {
+test('HTTP crypto without randomUUID adds independent entities and saves a flat result with its input hash', async () => {
   const { runtime: r, calls } = editor('./RecordDataEditor.tsx', {
     result: {
       entities: [
@@ -108,6 +111,49 @@ test('field labels and persisted entity edits are independent and save a flat re
   );
   assert.equal(calls[0][0].result, undefined);
   assert.equal(calls[0][2], 'hash');
+  assert.match(calls[0][0].entities.find(e => e.path === '/name').id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  r.dispose();
+});
+
+test('row annotation needs no cell selection and saving shows one temporary notification only after success', async () => {
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const saved = [];
+  const { runtime: r, notices } = editor('./StructuredRangeEditor.tsx', {
+    resultSchemaId: 'structured-range-result@1.0.0',
+    onSave: async value => { saved.push(value); await pending; },
+  });
+  r.render(); await flushHooks(); r.render();
+  assert.equal(notices.length, 0);
+  r.nodes('Select').find(n => n.props['aria-label'] === '范围标签').props.onChange('person');
+  r.render();
+  assert.equal(button(r, '标注整行').props.disabled, false);
+  button(r, '标注整行').props.onClick(); r.render();
+  button(r, '保存草稿').props.onClick();
+  assert.equal(saved[0].marks[0].scope, 'row');
+  assert.equal(saved[0].marks[0].paths.length, 0);
+  assert.equal(notices.length, 0);
+  finish(); await flushHooks(); r.render();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].content, '草稿已保存');
+  assert.equal(notices[0].duration, 3);
+  assert.equal(r.nodes('Alert').filter(n => n.props.type === 'success').length, 0);
+  r.render();
+  assert.equal(notices.length, 1);
+  r.dispose();
+});
+
+test('failed saves show an error and never show a saved notification', async () => {
+  const { runtime: r, notices } = editor('./StructuredRangeEditor.tsx', {
+    resultSchemaId: 'structured-range-result@1.0.0',
+    onSave: async () => { throw new Error('保存失败'); },
+  });
+  r.render(); await flushHooks(); r.render();
+  button(r, '保存草稿').props.onClick(); await flushHooks(); r.render();
+  assert.equal(notices.length, 0);
+  const feedback = r.render().props.children.find(node => node?.type?.name === 'DraftFeedback');
+  assert.equal(feedback.props.error, '保存失败');
+  assert.equal(r.nodes('Alert').filter(n => n.props.type === 'success').length, 0);
   r.dispose();
 });
 test('range labels preserve row marks while editing only the selected cell range', async () => {
@@ -128,7 +174,7 @@ test('range labels preserve row marks while editing only the selected cell range
     .find((n) => n.props['aria-label'] === '范围标签')
     .props.onChange('location');
   r.render();
-  button(r, '应用标签').props.onClick();
+  button(r, '标注所选字段').props.onClick();
   r.render();
   const cell = r
     .nodes('Select')
