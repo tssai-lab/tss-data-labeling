@@ -144,6 +144,35 @@ export default function TimeSeriesWindowEditor({
     const index = Math.round(ratio * (times.length - 1));
     return times[index];
   };
+  const addWindow = () => {
+    if (readOnly || saving || !selection) return;
+    // Capture the selection before clearing it. Keep ID generation out of the
+    // React state updater: updater exceptions otherwise escape into rendering.
+    const [startTime, endTime] = selection;
+    if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime >= endTime) {
+      setError('请在曲线上选择有效的时间范围后再添加窗口');
+      return;
+    }
+    if (!labels.some((label) => label.id === selectedLabel)) {
+      setError('请先选择当前标注规范中的窗口标签');
+      return;
+    }
+    try {
+      const nextWindow: TimeWindow = {
+        id: annotationId(),
+        startTime,
+        endTime,
+        labelId: selectedLabel,
+      };
+      setWindows((current) => [...current, nextWindow]);
+      setSelection(undefined);
+      setDirty(true);
+      setError('');
+    } catch (reason) {
+      setError(`添加窗口失败：${describeLabelingError(reason)}`);
+    }
+  };
+
   const save = async (done: boolean) => {
     if (!onSave || readOnly || saving) return;
     if (done && !windows.length && !allowEmpty) {
@@ -259,30 +288,12 @@ export default function TimeSeriesWindowEditor({
               <Button
                 disabled={
                   readOnly ||
+                  saving ||
                   !selection ||
                   selection[0] === selection[1] ||
                   !selectedLabel
                 }
-                onClick={() => {
-                  if (
-                    !selection ||
-                    selection[0] === selection[1] ||
-                    !selectedLabel
-                  )
-                    return;
-                  setWindows((current) => [
-                    ...current,
-                    {
-                      id: annotationId(),
-                      startTime: selection[0],
-                      endTime: selection[1],
-                      labelId: selectedLabel,
-                    },
-                  ]);
-                  setSelection(undefined);
-                  setDirty(true);
-                  
-                }}
+                onClick={addWindow}
               >
                 添加窗口
               </Button>
