@@ -19,6 +19,67 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_structured_worker_sends_only_the_specified_field_and_resolves_repeated_mentions(self):
+        execution_id, sample_id = uuid4(), uuid4()
+        root = f"/executions/{execution_id}"
+        path = f"{root}/samples/{sample_id}"
+        lease = {"generation": 1}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        record = {"record_id": "REC-001", "title": "设备交付", "description": "😀周予清又遇到周予清"}
+        execution = {"executionId": str(execution_id), **lease, "templateId": "structured-entity-extraction",
+                     "templateVersion": "1.0.0", "onlineModel": {"protocol": "openai-chat"},
+                     "labels": [{"id": "person", "name": "人物"}], "specInstructions": "只在 description 字段中标注人物。"}
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == "/executions/claim":
+                self.assertEqual(query, {"onlineModels": "true", "managedCredentials": "true"})
+                return execution
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(sample_id)}]}
+            if endpoint == path + "/data":
+                self.assertEqual(query, lease)
+                return {"inputFormat": "structured-record-input-v1", "record": record}
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
+                patch.object(online_model, "predict", return_value={"entities": [
+                    {"path": "/description", "text": "周予清", "occurrence": 1, "labelId": "person"},
+                    {"path": "/description", "text": "周予清", "occurrence": 2, "labelId": "person"},
+                ]}) as predict:
+            self.assertTrue(worker.run_once())
+        prompt = json.loads(predict.call_args.args[1]["messages"][0]["content"])
+        self.assertEqual(prompt["fields"], [{"path": "/description", "text": record["description"]}])
+        self.assertEqual(prompt["guidelines"], execution["specInstructions"])
+        self.assertEqual(prompt["labels"], execution["labels"])
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_id}", dict(lease, status="SUCCEEDED",
+            result={"schemaVersion": "structured-entity-result@1.0.0", "relations": [], "entities": [
+                {"id": "prediction-0", "path": "/description", "start": 2, "end": 5, "labelId": "person"},
+                {"id": "prediction-1", "path": "/description", "start": 8, "end": 11, "labelId": "person"},
+            ]}, confidence=None))
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-1")
+
+    def test_structured_worker_rejects_unmatched_mentions_and_respects_empty_completion(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        worker.call = Mock(return_value={"inputFormat": "structured-record-input-v1",
+                                        "record": {"description": "周予清", "title": "周予清"}})
+        execution = {"labels": [{"id": "person", "name": "人物"}], "onlineModel": {"protocol": "openai-chat"},
+                     "specInstructions": "仅在 `/description` 字段内抽取。"}
+        entity = {"path": "/description", "text": "周予清", "occurrence": 1, "labelId": "person"}
+        for entities, code in [([], "MODEL_OUTPUT_EMPTY_ENTITIES"),
+                               ([dict(entity, path="/title")], "MODEL_OUTPUT_ENTITY_NOT_FOUND"),
+                               ([dict(entity, occurrence=2)], "MODEL_OUTPUT_ENTITY_NOT_FOUND"),
+                               ([dict(entity, labelId="other")], "MODEL_LABEL_UNMAPPED"),
+                               ([entity, entity], "MODEL_OUTPUT_INVALID_ENTITIES")]:
+            with self.subTest(code=code), patch.object(online_model, "predict", return_value={"entities": entities}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.extract_structured_entities("/sample", {"generation": 1}, execution)
+        execution["editorConfig"] = {"completion": {"allowEmpty": True}}
+        with patch.object(online_model, "predict", return_value={"entities": []}):
+            result, confidence = worker.extract_structured_entities("/sample", {"generation": 1}, execution)
+        self.assertEqual(result, {"schemaVersion": "structured-entity-result@1.0.0", "entities": [], "relations": []})
+        self.assertIsNone(confidence)
+
     def test_native_time_series_uses_original_time_axis_and_reports_invalid_bounds(self):
         execution_id = uuid4()
         good, bad = uuid4(), uuid4()
@@ -39,33 +100,46 @@ class WorkerLabelsTest(unittest.TestCase):
         worker.call = Mock(side_effect=respond)
         worker.request = Mock(side_effect=AssertionError("Unexpected file request"))
         with patch.object(online_model, "predict", side_effect=[
-            {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
             {"windows": [{"startIndex": 1, "endIndex": 2, "labelId": "spike"}]},
             {"windows": [{"startIndex": 1, "endIndex": 3, "labelId": "spike"}]},
-            {"windows": [{"startIndex": 1, "endIndex": 1, "labelId": "spike"}]},
-        ]) as predict:
+        ]) as predict, patch("sys.stderr", new_callable=io.StringIO) as diagnostics:
             worker.execute({"executionId": str(execution_id), **lease, "templateId": "time-series-window",
                             "templateVersion": "2.0.0", "onlineModel": {"protocol": "openai-chat"},
                             "labels": [{"id": "spike", "name": "尖峰"}],
                             "specInstructions": "区间内能耗突然升高时标记尖峰", "instructions": "重点看末尾"})
         prompt = json.loads(predict.call_args_list[0].args[1]["messages"][0]["content"])
+        self.assertIn("from 0 through 2, inclusive", prompt["task"])
+        self.assertIn("startIndex=0 and endIndex=2", prompt["task"])
         self.assertEqual(prompt["series"], {"time": times, "value": [4.2, None, 9.3]})
         self.assertEqual(prompt["guidelines"], "区间内能耗突然升高时标记尖峰")
         self.assertEqual(prompt["batchNotes"], "重点看末尾")
-        self.assertEqual(prompt["windowBoundaries"]["fullSampleExample"]["endIndex"], 2)
-        self.assertNotIn("correction", prompt)
-        corrected_prompt = json.loads(predict.call_args_list[1].args[1]["messages"][0]["content"])
-        self.assertIn("0 <= startIndex < endIndex <= 2", corrected_prompt["correction"])
-        self.assertEqual(corrected_prompt["series"], prompt["series"])
-        self.assertEqual(predict.call_count, 4)
         worker.call.assert_any_call("PUT", f"{root}/outputs/{good}", dict(lease, status="SUCCEEDED",
                                     result={"schemaVersion": "2.0.0", "windows": [
                                         {"id": "prediction-0", "startTime": times[1], "endTime": times[2], "labelId": "spike"}]},
                                     confidence=None))
         worker.call.assert_any_call("PUT", f"{root}/outputs/{bad}", dict(lease, status="FAILED",
-                                    errorCode="MODEL_OUTPUT_INVALID_WINDOW_BOUNDS",
+                                    errorCode="MODEL_OUTPUT_WINDOW_INDEX_RANGE",
                                     errorMessage="Model inference or candidate validation failed"))
+        detail = json.loads(diagnostics.getvalue().split(": ", 1)[1])
+        self.assertEqual(detail["samplePath"], f"{root}/samples/{bad}")
+        self.assertEqual(detail["startIndex"], {"type": "int", "value": 1})
+        self.assertEqual(detail["endIndex"], {"type": "int", "value": 3})
+        self.assertEqual(detail["lastIndex"], 2)
         worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-2")
+
+    def test_native_time_series_distinguishes_order_from_type_and_omits_model_text(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        worker.call = Mock(return_value={"inputFormat": "time-series-window-input-v2",
+                                        "series": {"time": [0, 1000], "value": [1, 1]}})
+        execution = {"labels": [{"id": "spike", "name": "尖峰"}], "onlineModel": {"protocol": "openai-chat"}}
+        for start, end, code in [(1, 0, "MODEL_OUTPUT_WINDOW_INDEX_ORDER"),
+                                 ("untrusted model text", 1, "MODEL_OUTPUT_WINDOW_INDEX_TYPE")]:
+            with self.subTest(code=code), patch("sys.stderr", new_callable=io.StringIO) as diagnostics, \
+                    patch.object(online_model, "predict", return_value={
+                        "windows": [{"startIndex": start, "endIndex": end, "labelId": "spike"}]}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.annotate_time_series("/sample", {"generation": 1}, execution)
+                self.assertNotIn("untrusted model text", diagnostics.getvalue())
 
     def test_native_time_series_empty_result_follows_frozen_completion_rule(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
