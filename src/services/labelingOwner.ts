@@ -48,6 +48,13 @@ export type LiveAgent = {
   providerVersion: string;
   annotatorType: string;
 };
+export type AiStageProgress = {
+  sampleReadCount: number;
+  inferenceRunningCount: number;
+  inferenceCompletedCount: number;
+  candidateCount: number;
+  resultsSummarized: boolean;
+};
 export type LiveExecution = {
   executionId: string;
   roundId: string;
@@ -70,6 +77,7 @@ export type LiveExecution = {
   pendingCount: number;
   cancelledCount: number;
   resultSnapshotId: string | null;
+  stageProgress?: AiStageProgress;
   errorSummary?: {
     failedCount: number;
     byCode: { errorCode: string; count: number }[];

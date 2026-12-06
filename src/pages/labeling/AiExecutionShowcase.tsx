@@ -2,12 +2,14 @@ import {
   ArrowRightOutlined,
   CheckOutlined,
   LeftOutlined,
+  LoadingOutlined,
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
 import { Button, Space, Table, Tag } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
+import type { AiStageProgress } from '@/services/labelingOwner';
 import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
 import { formatAiEntityMentions } from '@/services/aiCandidateLabel.mjs';
 import ui from './aiExecution.less';
@@ -122,6 +124,8 @@ export default function AiExecutionShowcase({
   running,
   modelName,
   executionStatus,
+  executionSampleCount = samples.length,
+  stageProgress,
   confidenceDescription,
   instructions,
   versionNo,
@@ -137,6 +141,8 @@ export default function AiExecutionShowcase({
   progress: number;
   running: boolean;
   executionStatus?: string;
+  executionSampleCount?: number;
+  stageProgress?: AiStageProgress;
   confidenceDescription?: string;
   modelName: string;
   instructions: string;
@@ -182,6 +188,23 @@ export default function AiExecutionShowcase({
   const executionSucceeded = demonstration || executionStatus === 'SUCCEEDED';
   const executionPartial = executionStatus === 'PARTIAL';
   const executionQueued = executionStatus === 'QUEUED';
+  const completedAllSamples = (count: number) =>
+    executionSampleCount > 0 && count >= executionSampleCount;
+  const stages = stageProgress && {
+    read: {
+      complete: completedAllSamples(stageProgress.sampleReadCount),
+      started: stageProgress.sampleReadCount > 0,
+    },
+    infer: {
+      complete: completedAllSamples(stageProgress.inferenceCompletedCount),
+      started: stageProgress.inferenceRunningCount > 0 || stageProgress.inferenceCompletedCount > 0,
+    },
+    generate: {
+      complete: completedAllSamples(stageProgress.candidateCount),
+      started: stageProgress.candidateCount > 0,
+    },
+    summarize: { complete: stageProgress.resultsSummarized, started: false },
+  };
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
@@ -386,19 +409,26 @@ export default function AiExecutionShowcase({
               </div>
             </div>
             <ol className={ui.stageList} aria-label="处理流程" role="list">
-              {executionStages.map(({ key, title, detail }) => (
-                <li key={key} data-complete={executionSucceeded}>
-                  <span className={ui.stageMarker} aria-hidden="true">
-                    {executionSucceeded && <CheckOutlined />}
-                  </span>
-                  <div>
-                    <strong>{title}</strong>
-                    <small>{detail}</small>
-                  </div>
-                  {executionSucceeded && <span className={ui.stageStatus}>完成</span>}
-                  {executionQueued && <span className={ui.stageStatus}>等待</span>}
-                </li>
-              ))}
+              {executionStages.map(({ key, title, detail }) => {
+                const stage = stages?.[key];
+                const complete = stage?.complete ?? executionSucceeded;
+                const active = !complete && running && !executionQueued && stage?.started;
+                const waiting = !complete && !active && (executionQueued || (running && stage != null));
+                const label = complete ? '完成' : active ? '进行中' : waiting ? '等待' : null;
+                return (
+                  <li key={key} data-complete={complete} data-active={active}>
+                    <span className={ui.stageMarker} aria-hidden="true">
+                      {complete && <CheckOutlined />}
+                      {active && <LoadingOutlined />}
+                    </span>
+                    <div>
+                      <strong>{title}</strong>
+                      <small>{detail}</small>
+                    </div>
+                    {label && <span className={ui.stageStatus}>{label}</span>}
+                  </li>
+                );
+              })}
             </ol>
             <div className={ui.executionProgress}>
               <div>

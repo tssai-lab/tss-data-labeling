@@ -1016,6 +1016,8 @@ export default function ServerWorkspace() {
                   )}
                   running={!finishedExecutions.has(aiSession.execution.status)}
                   executionStatus={aiSession.execution.status}
+                  executionSampleCount={aiSession.execution.sampleCount}
+                  stageProgress={aiSession.execution.stageProgress}
                   confidenceDescription={
                     aiSession.execution.confidenceDescription
                   }

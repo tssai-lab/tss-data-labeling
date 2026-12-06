@@ -10,7 +10,11 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
   const project = { projectId: 'historical', name: '历史项目', taskType, status: 'OPEN', specVersions: [spec] };
   const sample = { sampleId: 'sample-1', metadata: {}, sourcePath: 'normal.jpg', mediaType: 'image/jpeg' };
   const requested = [];
-  const execution = { executionId: 'run-1', projectId: project.projectId, specVersionId: spec.specVersionId, status: 'SUCCEEDED', sampleCount: 1, pendingCount: 0 };
+  const stageProgress = {
+    sampleReadCount: 1, inferenceRunningCount: 0, inferenceCompletedCount: 1,
+    candidateCount: 1, resultsSummarized: true,
+  };
+  const execution = { executionId: 'run-1', projectId: project.projectId, specVersionId: spec.specVersionId, status: 'SUCCEEDED', sampleCount: 1, pendingCount: 0, stageProgress };
   const ui = Object.fromEntries(['Alert', 'Button', 'Card', 'Empty', 'Input', 'Modal', 'Select', 'Space', 'Spin', 'Table', 'Tabs', 'Tag'].map((name) => [name, name]));
   ui.DatePicker = { RangePicker: 'RangePicker' };
   ui.App = { useApp: () => ({ message: { success() {} } }) };
@@ -27,7 +31,7 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
   };
   for (const name of ['NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs']) dependencies[`./${name}`] = { default: name };
   const runtime = renderHooks(new URL('./ServerWorkspace.tsx', import.meta.url), {}, dependencies, { setTimeout, clearTimeout });
-  return { runtime, requested, project, spec, sample, location };
+  return { runtime, requested, project, spec, sample, location, stageProgress };
 }
 
 test('historical and native projects use the same workflow panels and load every data source', async () => {
@@ -45,13 +49,15 @@ test('historical and native projects use the same workflow panels and load every
 });
 
 test('opening a published AI execution preserves the real execution for review', async () => {
-  const { runtime: r, spec, sample, location, requested } = workspace();
+  const { runtime: r, spec, sample, location, stageProgress } = workspace();
   r.render(); await flushHooks(); r.render();
   r.nodes('ParallelPublish')[0].props.onOpenExecution({ executionId: 'run-1', projectId: 'historical', specVersionId: 'frozen', status: 'SUCCEEDED', sampleCount: 1, pendingCount: 0 }, [sample], spec, 'Qwen');
   await flushHooks(); r.render(); await flushHooks(); r.render();
   assert.ok(r.nodes('Tabs')[0].props.items.some((item) => item.key === 'ai'));
   assert.equal(r.nodes('Tabs')[0].props.activeKey, 'ai');
   assert.equal(r.nodes('NativeAi').length, 1);
+  assert.equal(r.nodes('NativeAi')[0].props.stageProgress, stageProgress);
+  assert.equal(r.nodes('NativeAi')[0].props.executionSampleCount, 1);
   location.search = '?panel=publish'; r.render(); r.render();
   assert.ok(r.nodes('ParallelPublish')[0]);
   assert.equal(r.nodes('Tabs')[0].props.items.some((item) => item.key === 'ai'), true);
