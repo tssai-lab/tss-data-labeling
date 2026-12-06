@@ -46,6 +46,7 @@ export default function NativeAi({
   execution,
   onPublish,
   results = [],
+  processedSampleCount,
   progress = 0,
   running = false,
   executionStatus,
@@ -61,6 +62,7 @@ export default function NativeAi({
   execution?: { modelId: string; instructions: string };
   onPublish?: (config: { modelId: string; instructions: string }) => void;
   results?: DemoResult[];
+  processedSampleCount?: number;
   progress?: number;
   running?: boolean;
   executionStatus?: string;
@@ -130,6 +132,7 @@ export default function NativeAi({
         project={project}
         samples={selectedSamples}
         results={results}
+        processedSampleCount={processedSampleCount}
         progress={progress}
         running={running}
         executionStatus={executionStatus}

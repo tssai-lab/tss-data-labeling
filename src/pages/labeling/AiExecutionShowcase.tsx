@@ -15,6 +15,13 @@ import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
 
+const executionStages = [
+  { key: 'read', title: '读取样本', detail: '载入本轮选定的样本' },
+  { key: 'infer', title: '模型推理', detail: '依据标注规范分析样本' },
+  { key: 'generate', title: '生成候选', detail: '保存可供核查的候选结果' },
+  { key: 'summarize', title: '汇总结果', detail: '整理候选结果与失败样本' },
+] as const;
+
 function SamplePreview({
   sample,
   running,
@@ -109,6 +116,7 @@ export default function AiExecutionShowcase({
   project,
   samples,
   results,
+  processedSampleCount = results.length,
   progress,
   running,
   modelName,
@@ -124,6 +132,7 @@ export default function AiExecutionShowcase({
   project: NativeProject;
   samples: NativeSample[];
   results: DemoResult[];
+  processedSampleCount?: number;
   progress: number;
   running: boolean;
   executionStatus?: string;
@@ -169,6 +178,9 @@ export default function AiExecutionShowcase({
       )[executionStatus || ''] ||
       executionStatus ||
       (running ? '执行中' : '执行已结束');
+  const executionSucceeded = demonstration || executionStatus === 'SUCCEEDED';
+  const executionPartial = executionStatus === 'PARTIAL';
+  const executionQueued = executionStatus === 'QUEUED';
   const isTimeSeries = ['TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
     project.taskType,
   );
@@ -194,7 +206,11 @@ export default function AiExecutionShowcase({
     const resultKey = `${surface}:${row.resultId || row.sample.sampleId}`;
     const expanded = expandedEntityResults.has(resultKey);
     const renderMentions = (items: typeof mentions) => (
-      <Space size={[0, 4]} wrap>
+      <Space
+        className={surface === 'output' ? ui.outputEntityTags : undefined}
+        size={surface === 'output' ? [6, 6] : [0, 4]}
+        wrap
+      >
         {items.map(({ id, text }) => (
           <Tag key={id} color="blue" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
             {text}
@@ -249,24 +265,32 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            {isTimeSeries && focused && !demonstration ? (
-              <TimeSeriesWindowEditor
+            {(isTimeSeries || isStructured) && focused && !demonstration ? (
+              <div
                 key={focused.sampleId}
-                path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
-                result={candidate?.windowResult}
-                labels={specLabels}
-                readOnly
-              />
-            ) : isStructured && focused && !demonstration ? (
-              <RecordDataEditor
-                key={focused.sampleId}
-                path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
-                mode="entity"
-                result={candidate?.entityResult}
-                resultSchemaId="structured-entity-result@1.0.0"
-                entityLabels={specLabels}
-                readOnly
-              />
+                className={ui.scrollablePreview}
+                role="region"
+                aria-label="原始样本预览"
+                tabIndex={0}
+              >
+                {isTimeSeries ? (
+                  <TimeSeriesWindowEditor
+                    path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
+                    result={candidate?.windowResult}
+                    labels={specLabels}
+                    readOnly
+                  />
+                ) : (
+                  <RecordDataEditor
+                    path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
+                    mode="entity"
+                    result={candidate?.entityResult}
+                    resultSchemaId="structured-entity-result@1.0.0"
+                    entityLabels={specLabels}
+                    readOnly
+                  />
+                )}
+              </div>
             ) : (
               <SamplePreview
                 sample={focused}
@@ -349,17 +373,31 @@ export default function AiExecutionShowcase({
             <div className={ui.engineTitle}>
               <ScanOutlined />
               <div>
-                <strong>{statusText}</strong>
-                <span>
-                  {running
-                    ? '进度按服务器返回的样本处理数更新'
-                    : '已生成的候选可在结果明细中查看'}
-                </span>
+                <strong>
+                  {executionSucceeded && !demonstration ? '候选生成完成' : statusText}
+                </strong>
+                {(executionSucceeded || executionPartial) && (
+                  <span>已生成的候选可在结果明细中查看</span>
+                )}
+                {running && !executionQueued && (
+                  <span>进度按服务器返回的样本处理数更新</span>
+                )}
               </div>
             </div>
+            <div className={ui.flowHeading}>处理流程</div>
+            <ol className={ui.stageList} aria-label="处理流程">
+              {executionStages.map(({ key, title, detail }) => (
+                <li key={key}>
+                  <div>
+                    <strong>{title}</strong>
+                    <span>{detail}</span>
+                  </div>
+                </li>
+              ))}
+            </ol>
             <div className={ui.executionProgress}>
               <div>
-                <span>已处理样本比例</span>
+                <span>已处理 {processedSampleCount} 个样本</span>
                 <strong>
                   {progress}
                   <small>%</small>
@@ -376,16 +414,18 @@ export default function AiExecutionShowcase({
               <span>03 / 候选输出</span>
               <small>样本 {focusedIndex + 1}</small>
             </div>
-            <span className={ui.outputKicker}>{isStructured ? 'AI 候选实体' : 'AI 候选标签'}</span>
-            {isStructured && candidate && candidate.status !== '执行失败' ? (
-              renderEntityCandidates(candidate, 'output')
-            ) : (
-              <strong className={ui.candidateLabel}>
-                {candidate?.status === '执行失败'
-                  ? '执行失败'
-                  : candidate?.label || (running ? '等待结果' : '暂无候选')}
-              </strong>
-            )}
+            <div className={isStructured ? ui.outputEntities : ui.outputLabel}>
+              <span className={ui.outputKicker}>{isStructured ? 'AI 候选实体' : 'AI 候选标签'}</span>
+              {isStructured && candidate && candidate.status !== '执行失败' ? (
+                renderEntityCandidates(candidate, 'output')
+              ) : (
+                <strong className={ui.candidateLabel}>
+                  {candidate?.status === '执行失败'
+                    ? '执行失败'
+                    : candidate?.label || (running ? '等待结果' : '暂无候选')}
+                </strong>
+              )}
+            </div>
             <div
               className={ui.confidenceRing}
               style={
@@ -428,7 +468,7 @@ export default function AiExecutionShowcase({
               {samples.length}
               <small>个</small>
             </strong>
-            <p>{results.length} 个已处理</p>
+            <p>{processedSampleCount} 个已处理</p>
           </div>
           <div>
             <span>已生成候选</span>

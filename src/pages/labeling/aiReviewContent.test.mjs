@@ -94,10 +94,10 @@ test('structured AI review opens the source and frozen candidate without changin
   r.dispose();
 });
 
-test('AI execution displays server status and does not present failed or queued runs as completed', () => {
+test('AI execution displays server progress separately from the static process', () => {
   const props = {
     project: { projectId: 'p' }, samples: [], results: [], progress: 25,
-    running: false, executionStatus: 'FAILED', modelName: 'model', instructions: '',
+    processedSampleCount: 1, running: false, executionStatus: 'FAILED', modelName: 'model', instructions: '',
   };
   const r = renderHooks(new URL('./AiExecutionShowcase.tsx', import.meta.url), props, {
     '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
@@ -108,7 +108,11 @@ test('AI execution displays server status and does not present failed or queued 
   });
   r.render();
   assert.match(text(r.nodes('section')[0]), /执行失败/);
-  assert.match(text(r.nodes('section')[0]), /执行失败/);
+  const stages = () => r.nodes('li').map(text);
+  const process = stages();
+  assert.equal(process.length, 4);
+  assert.match(process.join(' '), /读取样本.*模型推理.*生成候选.*汇总结果/);
+  assert.match(text(r.nodes('section')[0]), /已处理\s*1\s*个样本/);
   assert.equal(r.nodes('button').at(-1).props.disabled, true);
   assert.equal(r.nodes('Table')[0].props.locale.emptyText, '本轮暂无候选结果。');
   const statusColumn = r.nodes('Table')[0].props.columns.find((column) => column.title === '执行状态');
@@ -119,7 +123,15 @@ test('AI execution displays server status and does not present failed or queued 
   props.executionStatus = 'QUEUED';
   r.render();
   assert.match(text(r.nodes('section')[0]), /等待执行/);
-  assert.match(text(r.nodes('section')[0]), /等待执行/);
+  for (const [status, label] of [
+    ['RUNNING', '执行中'], ['PARTIAL', '部分完成'], ['SUCCEEDED', '候选生成完成'],
+  ]) {
+    props.executionStatus = status;
+    props.running = status === 'RUNNING';
+    r.render();
+    assert.ok(text(r.nodes('section')[0]).includes(label));
+    assert.deepEqual(stages(), process);
+  }
   r.dispose();
 });
 

@@ -999,6 +999,9 @@ export default function ServerWorkspace() {
                   version={aiSession.version}
                   execution={aiSession.config}
                   results={aiSession.results}
+                  processedSampleCount={
+                    aiSession.execution.sampleCount - aiSession.execution.pendingCount
+                  }
                   progress={Math.max(
                     0,
                     Math.min(

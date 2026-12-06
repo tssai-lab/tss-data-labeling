@@ -31,16 +31,46 @@
 .scanLine { position: absolute; inset: 0 0 auto; height: 24%; background: linear-gradient(transparent,#53d9d31c); border-bottom: 1px solid #7ce2d8; box-shadow: 0 5px 20px #53d9d32b; animation: scan 2.8s linear infinite; pointer-events: none; }
 .sampleCaption { display: flex; gap: 12px; justify-content: space-between; margin-top: 9px; span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #d0e2f2; font-size: 11px; } small { flex-shrink: 0; color: #7690a7; font-size: 10px; } }
 .engineTitle { display: flex; gap: 14px; align-items: center; margin: 2px 0 18px; > :global(.anticon) { display: grid; place-items: center; width: 43px; height: 43px; font-size: 24px; color: #9ecbff; background: #315c8e35; border: 1px solid #507aa74a; border-radius: 10px; } div { display: flex; flex-direction: column; gap: 5px; } strong { color: #f0f7fd; font-size: 20px; font-weight: 650; } span { color: #809cb4; font-size: 11px; } }
-.stageList { display: flex; flex-direction: column; gap: 0; padding: 0; margin: 0; list-style: none;
-  li { position: relative; display: flex; gap: 12px; align-items: flex-start; padding-bottom: 15px; &:not(:last-child):before { content: ''; position: absolute; top: 28px; left: 12px; bottom: 2px; width: 1px; background: #345067; } > b { z-index: 1; display: grid; place-items: center; width: 26px; height: 26px; flex-shrink: 0; border: 1px solid #3b566d; border-radius: 50%; color: #718da5; font-size: 9px; font-family: monospace; } div { flex: 1; display: flex; flex-direction: column; gap: 3px; } strong { color: #9ab0c3; font-weight: 500; font-size: 12px; } span { color: #66839d; font-size: 10px; } small { padding-top: 4px; color: #66839d; font-size: 10px; }
-    &[data-done='true'] { > b { background: #153f43; color: #79dec1; border-color: #79dec142; } strong { color: #d0e7e9; } small { color: #71bca8; } }
-    &[data-active='true'] { > b { color: #d7eaff; border-color: #6ba9ff; background: #2c62af; box-shadow: 0 0 0 4px #407bcb1a; } strong { color: white; } small { color: #88bbff; } }
-  }
+.flowHeading { margin-bottom: 8px; color: #9db4c9; font-size: 11px; }
+.stageList {
+  margin: 0 0 14px;
+  padding-inline-start: 20px;
+  border-bottom: 1px solid #ffffff16;
+
+  li { padding: 0 0 9px 4px; color: #a4bdd1; }
+  li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  strong { color: #d0e2f2; font-size: 12px; font-weight: 500; }
+  span { color: #9db4c9; font-size: 10px; }
+}
+.scrollablePreview {
+  max-height: clamp(220px, 34vh, 340px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: #7896af #152f46;
+  border-radius: 8px;
+
+  &:focus-visible { outline: 2px solid #72b6ff; outline-offset: 2px; }
 }
 .executionProgress { margin-top: 0; > div:first-child { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; span { color: #7898b2; font-size: 10px; } strong { color: #8ce2cd; font: 22px/1.2 'SFMono-Regular', Consolas, monospace; } small { font-size: 11px; margin-left: 3px; } } }
 .progressTrack { height: 3px; background: #243e53; border-radius: 2px; overflow: hidden; i { display: block; height: 100%; background: #76dfc1; transition: width .4s; box-shadow: 0 0 12px #76dfc1; } }
 .outputPanel { display: flex; flex-direction: column; align-items: center; text-align: center; background: radial-gradient(ellipse at 50% 45%,#19455655,transparent 70%); .panelHeading { width: 100%; } }
 .outputKicker { margin: 3px 0 10px; color: #8ba5bc; font-size: 11px; }
+.outputLabel { display: contents; }
+.outputEntities {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+
+  .outputKicker { margin-bottom: 8px; }
+}
+.outputEntityTags {
+  max-width: 100%;
+
+  > :global(.ant-space-item) { min-width: 0; max-width: 100%; }
+  :global(.ant-tag) { margin-inline-end: 0; }
+}
 .candidateLabel { max-width: 100%; overflow-wrap: anywhere; color: #edfaf7; font-size: clamp(24px,2.5vw,40px); line-height: 1.2; letter-spacing: -.03em; font-weight: 750; }
 .confidenceRing { --confidence: 0%; display: grid; width: 162px; height: 162px; place-items: center; margin: 24px 0; border-radius: 50%; background: conic-gradient(from -90deg,#7bdfc2 var(--confidence),#213e51 0); box-shadow: 0 0 45px #7bdfc20b;
   > div { display: flex; justify-content: center; align-items: center; flex-direction: column; gap: 8px; width: 150px; height: 150px; border: 7px solid #102e40; border-radius: 50%; background: #10283a; }
