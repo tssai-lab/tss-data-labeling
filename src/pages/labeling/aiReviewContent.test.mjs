@@ -94,7 +94,7 @@ test('structured AI review opens the source and frozen candidate without changin
   r.dispose();
 });
 
-test('AI execution displays server progress separately from the static process', () => {
+test('AI execution marks all stages complete only after batch success', () => {
   const props = {
     project: { projectId: 'p' }, samples: [], results: [], progress: 25,
     processedSampleCount: 1, running: false, executionStatus: 'FAILED', modelName: 'model', instructions: '',
@@ -123,6 +123,8 @@ test('AI execution displays server progress separately from the static process',
   props.executionStatus = 'QUEUED';
   r.render();
   assert.match(text(r.nodes('section')[0]), /等待执行/);
+  assert.ok(stages().every((stage) => stage.includes('等待')));
+  assert.equal(r.nodes('CheckOutlined').length, 0);
   for (const [status, label] of [
     ['RUNNING', '执行中'], ['PARTIAL', '部分完成'], ['SUCCEEDED', '候选生成完成'],
   ]) {
@@ -130,7 +132,9 @@ test('AI execution displays server progress separately from the static process',
     props.running = status === 'RUNNING';
     r.render();
     assert.ok(text(r.nodes('section')[0]).includes(label));
-    assert.deepEqual(stages(), process);
+    const complete = status === 'SUCCEEDED';
+    assert.deepEqual(stages().map((stage) => stage.includes('完成')), Array(4).fill(complete));
+    assert.equal(r.nodes('CheckOutlined').length, complete ? 4 : 0);
   }
   r.dispose();
 });
