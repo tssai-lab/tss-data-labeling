@@ -30,9 +30,6 @@ def execute(job: Path) -> dict:
 
 
 if __name__ == "__main__":
-    # Worker output is a UTF-8 protocol, independent of the Windows console code page.
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     socket.socket.connect = deny_network
     socket.socket.connect_ex = deny_network

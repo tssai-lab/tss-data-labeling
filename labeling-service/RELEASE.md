@@ -1,7 +1,5 @@
 # 标注服务发布与恢复
 
-本次 V45 共享模板、记录工作台与重标发布的配套顺序、数据库边界及就绪契约见 [V45 配套发布](RELEASE-V45.md)。历史验证记录不代表本次发布结果。
-
 功能分支 `feat/backend_LS` 和目标为 `backend` 的 PR 先运行 build；仅 `backend` 分支的 push／手动触发运行依赖 build 的 deploy。前端对应 `feat/frontend_LS`／`frontend`。合并后的自动部署保留，功能分支不会执行 SSH。
 
 ## 发布包
@@ -60,5 +58,3 @@ CI 下载锁定 wheels，在独立环境执行平台原生记录适配器运行�
 
 
 图片格式补齐使用 Maven 固定的 TwelveMonkeys 3.15.0 WebP/TIFF 纯 Java 解码器，随 JAR 一起发布。记录适配器的 Python 依赖仅用于 CSV/XLSX/Parquet、JSON/JSONL/XML/YAML 的读取、校验和转换，不提供旧 Label Studio 成果转换。图片结果导出由当前注册的图片插件提供；未注册的区域/掩码导出格式不属于当前可用能力。V36 扩展 `sample` MIME 约束，不重写历史数据；目标环境仍需按本文件核验、备份和迁移。本地源码状态不代表已部署。
-
-本轮本地源码整合及后续模板种子说明见 [V46 本地交付](RELEASE-V46.md)（未验证、未执行迁移）。

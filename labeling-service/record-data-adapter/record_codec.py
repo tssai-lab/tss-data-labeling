@@ -10,9 +10,6 @@ from pathlib import Path
 MAX_RECORDS = 10000
 MAX_NODES = 20000
 MAX_BYTES = 64 * 1024 * 1024
-MAX_XLSX_COLUMNS = 1000
-MAX_XLSX_SCANNED_ROWS = 100000
-MAX_XLSX_SCANNED_CELLS = 10000000
 
 
 def dumps(value):
@@ -65,151 +62,6 @@ def headers(values):
     return values
 
 
-def _xlsx_blank(value):
-    return value is None or isinstance(value, str) and not value.strip()
-
-
-def _xlsx_error(message, *, sheet=None, row=None, column=None, code='INVALID_RECORD'):
-    result = {'code': code}
-    location = []
-    if sheet is not None:
-        result['sheet'] = sheet
-        location.append('工作表「' + sheet + '」')
-    if row is not None:
-        result['row'] = row
-        location.append('第 ' + str(row) + ' 行')
-    if column is not None:
-        from openpyxl.utils import get_column_letter
-        result['column'] = get_column_letter(column)
-        location.append(result['column'] + ' 列')
-    result['error'] = ('，'.join(location) + '：' if location else '') + message
-    return result
-
-
-class _XlsxLimitExceeded(ValueError):
-    """Resource limits reject the file; they must not be swallowed as sheet errors."""
-
-
-def _parse_xlsx(path):
-    import zipfile
-    from openpyxl import load_workbook
-    from openpyxl.utils.exceptions import InvalidFileException
-    from xml.etree.ElementTree import ParseError
-
-    with path.open('rb') as source:
-        signature = source.read(4)
-    if signature not in (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08'):
-        yield _xlsx_error('文件不是有效的 XLSX 工作簿；请另存为未加密的 .xlsx，不能只修改扩展名', code='FILE_FORMAT_MISMATCH')
-        return
-    try:
-        # Bound the nested ZIP before openpyxl reads worksheet XML.
-        with zipfile.ZipFile(path) as archive:
-            if len(archive.infolist()) > 10000 or sum(e.file_size for e in archive.infolist()) > MAX_BYTES:
-                raise _XlsxLimitExceeded('XLSX 展开大小超过限制')
-            if 'xl/workbook.xml' not in archive.namelist():
-                yield _xlsx_error('ZIP 内容不是 XLSX 工作簿，请上传真实的 .xlsx 文件', code='FILE_FORMAT_MISMATCH')
-                return
-    except zipfile.BadZipFile:
-        yield _xlsx_error('XLSX 文件已损坏或不完整，请重新另存并上传', code='INVALID_XLSX')
-        return
-    invalid_workbook = (InvalidFileException, zipfile.BadZipFile, ParseError, KeyError, TypeError, ValueError, IndexError)
-    try:
-        book = load_workbook(io.BytesIO(path.read_bytes()), read_only=True, data_only=False, keep_links=False)
-    except invalid_workbook:
-        yield _xlsx_error('无法读取 XLSX 工作簿，请重新另存为未加密的 .xlsx 文件', code='INVALID_XLSX')
-        return
-
-    scanned_rows = scanned_cells = 0
-
-    def rows(sheet):
-        nonlocal scanned_rows, scanned_cells
-        # Some producers write stale or enormous dimensions. Scan actual XML rows.
-        sheet.reset_dimensions()
-        for cells in sheet.iter_rows():
-            scanned_rows += 1
-            scanned_cells += len(cells)
-            if scanned_rows > MAX_XLSX_SCANNED_ROWS or scanned_cells > MAX_XLSX_SCANNED_CELLS:
-                raise _XlsxLimitExceeded('工作表「' + sheet.title + '」超过 XLSX 扫描上限，请清理多余空行、列或格式')
-            cells = list(cells)
-            # Ignore formatting-only cells, but preserve text, 0 and false.
-            while cells and cells[-1].value is None:
-                cells.pop()
-            if len(cells) > MAX_XLSX_COLUMNS:
-                raise _XlsxLimitExceeded('工作表「' + sheet.title + '」超过 1000 列扫描上限')
-            yield cells
-
-    def parse_sheet(sheet, iterator):
-        first = next(iterator, ())
-        names = [cell.value for cell in first]
-        while names and _xlsx_blank(names[-1]):
-            names.pop()
-        if not names:
-            for line, cells in enumerate(iterator, 2):
-                if any(not _xlsx_blank(cell.value) for cell in cells):
-                    yield _xlsx_error('第一行没有表头，但第 ' + str(line) + ' 行存在数据；请在第一行填写文本列名',
-                                      sheet=sheet.title, row=1, column=1, code='INVALID_RECORD_HEADER')
-                    break
-            return  # Entirely blank or formatting-only sheet.
-        seen = set()
-        for column, (name, cell) in enumerate(zip(names, first), 1):
-            message = None
-            if cell.data_type in {'f', 'e'}:
-                message = '表头不能包含公式或 Excel 错误值，请填写静态文本列名'
-            elif _xlsx_blank(name):
-                message = '表头为空，请填写文本列名'
-            elif not isinstance(name, str):
-                message = '表头必须是文本，不能使用数字、日期或布尔值作为列名'
-            elif name in seen:
-                message = '表头重复，请为每一列设置唯一名称'
-            if message:
-                yield _xlsx_error(message, sheet=sheet.title, row=1, column=column, code='INVALID_RECORD_HEADER')
-                return
-            seen.add(name)
-        for line, cells in enumerate(iterator, 2):
-            values = [cell.value for cell in cells]
-            if all(_xlsx_blank(value) for value in values):
-                continue
-            extra = next((i for i, value in enumerate(values[len(names):], len(names) + 1) if not _xlsx_blank(value)), None)
-            if extra is not None:
-                yield _xlsx_error('该列存在数据，但第一行缺少表头；请补齐文本列名',
-                                  sheet=sheet.title, row=line, column=extra, code='INVALID_RECORD_HEADER')
-                continue
-            invalid = next(((i, cell.data_type) for i, cell in enumerate(cells[:len(names)], 1) if cell.data_type in {'f', 'e'}), None)
-            if invalid is not None:
-                column, kind = invalid
-                message = '含公式，请先转换为静态值' if kind == 'f' else '单元格包含 Excel 错误值，请修正后上传'
-                yield _xlsx_error(message, sheet=sheet.title, row=line, column=column)
-                continue
-            values.extend([None] * max(0, len(names) - len(values)))
-            try:
-                record = normalize(dict(zip(names, values[:len(names)])))
-            except ValueError as error:
-                yield _xlsx_error(str(error), sheet=sheet.title, row=line)
-                continue
-            yield {'record': record, 'row': line, 'sheet': sheet.title}
-
-    found_record = found_error = False
-    try:
-        for sheet in book:
-            iterator = rows(sheet)
-            try:
-                for item in parse_sheet(sheet, iterator):
-                    found_record |= 'record' in item
-                    found_error |= 'error' in item
-                    yield item
-            except _XlsxLimitExceeded:
-                raise
-            except invalid_workbook:
-                found_error = True
-                yield _xlsx_error('工作表单元格数据损坏或无法读取，请重新另存为 XLSX', sheet=sheet.title, code='INVALID_XLSX')
-            finally:
-                iterator.close()
-        if not found_record and not found_error:
-            yield _xlsx_error('工作簿中没有可导入的数据记录；空白、仅格式或只有表头的工作表不会生成样本', code='EMPTY_RECORD_FILE')
-    finally:
-        book.close()
-
-
 def parse_file(path, name, structured):
     suffix = Path(name).suffix.lower()
     if structured and suffix == '.csv':
@@ -227,7 +79,28 @@ def parse_file(path, name, structured):
                 else:
                     yield {'record': dict(zip(names, values)), 'row': index}
     elif structured and suffix == '.xlsx':
-        yield from _parse_xlsx(path)
+        from openpyxl import load_workbook
+        # An XLSX is itself a ZIP; bound expansion before the workbook parser.
+        import zipfile
+        with zipfile.ZipFile(path) as archive:
+            if len(archive.infolist()) > 10000 or sum(e.file_size for e in archive.infolist()) > MAX_BYTES:
+                raise ValueError('XLSX 展开大小超过限制')
+        book = load_workbook(io.BytesIO(path.read_bytes()), read_only=True, data_only=False, keep_links=False)
+        try:
+            for sheet in book:
+                iterator = sheet.iter_rows()
+                first = next(iterator, [])
+                names = headers([cell.value for cell in first])
+                for index, cells in enumerate(iterator, 2):
+                    if any(cell.data_type == 'f' for cell in cells):
+                        yield {'error': '含公式，请先转换为静态值', 'row': index, 'sheet': sheet.title}
+                        continue
+                    values = [cell.value for cell in cells]
+                    if all(value is None for value in values):
+                        continue
+                    yield {'record': normalize(dict(zip(names, values))), 'row': index, 'sheet': sheet.title}
+        finally:
+            book.close()
     elif structured and suffix == '.parquet':
         import pyarrow.parquet as pq
         parquet = pq.ParquetFile(path)
@@ -435,52 +308,8 @@ def validate_result(record, result, labels, done, structured, config, require_re
     return {'issues': errors}
 
 
-def validate_ranges(record, result, labels, done, schema, allow_empty=False):
-    if not isinstance(result, dict) or set(result) - {'schemaVersion', 'marks', 'notes'} or result.get('schemaVersion') != schema:
-        raise ValueError('范围标注结果版本或字段无效')
-    marks = result.get('marks')
-    if not isinstance(marks, list) or len(marks) > 1000:
-        raise ValueError('范围标注列表无效')
-    if not isinstance(result.get('notes', ''), str) or len(result.get('notes', '')) > 10000:
-        raise ValueError('备注无效')
-    ids, targets = set(), set()
-    for mark in marks:
-        if not isinstance(mark, dict) or set(mark) != {'id', 'scope', 'paths', 'labelId'}:
-            raise ValueError('范围标注字段无效')
-        identity, scope, paths = mark['id'], mark['scope'], mark['paths']
-        if not isinstance(identity, str) or not identity or len(identity) > 200 or identity in ids or mark['labelId'] not in labels:
-            raise ValueError('范围标注标识或标签无效')
-        if scope not in ('row', 'cells') or not isinstance(paths, list) or len(paths) > 1000:
-            raise ValueError('范围标注类型无效')
-        if (scope == 'row' and paths) or (scope == 'cells' and not paths):
-            raise ValueError('请选择整行或至少一个单元格')
-        if any(not isinstance(path, str) for path in paths) or len(set(paths)) != len(paths):
-            raise ValueError('单元格路径无效或重复')
-        for path in paths:
-            # A structured cell is a top-level column, including nested Parquet values.
-            if not path.startswith('/') or '/' in path[1:]:
-                raise ValueError('单元格路径必须指向表格列')
-            pointer(record, path)
-        key = (scope, tuple(sorted(paths)))
-        if key in targets:
-            raise ValueError('同一范围只能有一个标签，请修改已有标注')
-        ids.add(identity)
-        targets.add(key)
-    if done and not allow_empty and not marks:
-        raise ValueError('至少标注一个范围后才能完成')
-    return {'issues': []}
-
-
 def run(job, request):
     action = request['action']
-    if action == 'recordsSourceView':
-        from source_view import source_view
-        result = source_view(job / 'source.input', request['sourceName'], request['sourceRow'])
-        data = dumps(result)
-        if len(data.encode('utf-8')) > MAX_BYTES:
-            raise ValueError('原文映射超过大小限制')
-        (job / 'source-view.json').write_text(data, encoding='utf-8')
-        return {'valid': True}
     if action == 'recordsParse':
         errors, count, size, error_count = [], 0, 0, 0
         with (job / 'records.jsonl').open('w', encoding='utf-8') as output:
@@ -503,9 +332,6 @@ def run(job, request):
     if action == 'recordsConfig':
         return {'valid': True}
     if action == 'recordsValidate':
-        if request.get('rangeResult', False):
-            return validate_ranges(request['record'], request['result'], request['labels'], request['done'],
-                                   request['resultSchemaVersion'], request.get('allowEmpty', False))
         return validate_result(request['record'], request['result'], request['labels'], request['done'], request['structured'], config,
                                request.get('requireRecordLabel', True), request.get('allowStructuredEntities', False),
                                request.get('allowPathRelations', False), request.get('resultSchemaVersion'),

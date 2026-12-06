@@ -287,11 +287,6 @@ FROM spec_version WHERE project_id = ? AND schema_version <> 'label-studio-v1' O
     }
 
     private SpecVersionView specVersion(ResultSet result) throws SQLException {
-        var binding = new java.util.HashMap<String,Object>();
-        for (String field : List.of("task_type","template_id","template_version","input_schema_id","result_schema_id","schema_digest")) {
-            binding.put(field,result.getString(field));
-        }
-        var descriptor = "label-studio-v1".equals(result.getString("schema_version")) ? null : plugins.frozen(binding).descriptor();
         return new SpecVersionView(
                 result.getObject("id", UUID.class).toString(),
                 result.getObject("project_id", UUID.class).toString(),
@@ -306,10 +301,7 @@ FROM spec_version WHERE project_id = ? AND schema_version <> 'label-studio-v1' O
                 result.getString("input_schema_id"),
                 result.getString("result_schema_id"),
                 result.getString("schema_digest"),
-                result.getTimestamp("created_at").toInstant(),
-                descriptor == null ? null : descriptor.editorKey(),
-                descriptor == null ? null : descriptor.inputFormat(),
-                descriptor == null ? null : descriptor.resultFormat()
+                result.getTimestamp("created_at").toInstant()
         );
     }
 
@@ -507,8 +499,7 @@ ON CONFLICT (actor_id, operation, idempotency_key) DO NOTHING
             String inputSchemaId,
             String resultSchemaId,
             String schemaDigest,
-            Instant createdAt,
-            String editorKey, String inputFormat, String resultFormat
+            Instant createdAt
     ) {
     }
 

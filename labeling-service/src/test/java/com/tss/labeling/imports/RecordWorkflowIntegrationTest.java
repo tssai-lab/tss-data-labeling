@@ -44,130 +44,15 @@ class RecordWorkflowIntegrationTest {
     }
     String upload(String project,String filename,byte[] source) throws Exception {
         byte[] bytes=ImportIntegrationTest.zip(Map.of(filename,source));
-        return uploadArchive(project,bytes,"READY");
-    }
-    String uploadArchive(String project,byte[] bytes,String expectedStatus) throws Exception {
         String batch=postApi("/projects/"+project+"/imports",Map.of("filename","records.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes)),201).path("batchId").asText();
         for(int offset=0;offset<bytes.length;offset+=256) {
             byte[] chunk=Arrays.copyOfRange(bytes,offset,Math.min(offset+256,bytes.length));
             mvc.perform(put(API+"/imports/"+batch+"/chunks?offset="+offset).header("Authorization","Bearer owner").header("X-Chunk-SHA256",ImportIntegrationTest.sha(chunk)).contentType("application/octet-stream").content(chunk)).andExpect(status().isOk());
         }
         mvc.perform(post(API+"/imports/"+batch+"/complete").header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())).andExpect(status().isAccepted());imports.runOnce();
-        assertEquals(expectedStatus,getApi("/imports/"+batch).path("status").asText());return batch;
+        assertEquals("READY",getApi("/imports/"+batch).path("status").asText());return batch;
     }
-    @Test void sharedTemplatesRequireAdminAndUseRevisionChecks() throws Exception {
-        var me=getApi("/me"); UUID owner=UUID.fromString(me.path("actorId").asText());
-        var body=json.valueToTree(Map.of("name","shared-test","taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0","enabled",true,"configuration",Map.of("labels",List.of(Map.of("id","ok","name","valid")),"instructions","Check fields","completion",Map.of("allowEmpty",false))));
-        postApi("/admin/business-templates",body,403);
-        db.update("INSERT INTO actor_role_grant(actor_id,role_code) VALUES (?,'LABELING_ADMIN') ON CONFLICT DO NOTHING",owner);
-        try {
-            String id=postApi("/admin/business-templates",body,201).path("id").asText();
-            assertTrue(getApi("/business-templates?taskType=STRUCTURED").toString().contains(id));
-            ((com.fasterxml.jackson.databind.node.ObjectNode)body).put("baseRevision",1).put("enabled",false);
-            var update=put(API+"/admin/business-templates/"+id).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body));
-            mvc.perform(update).andExpect(status().isOk());
-            mvc.perform(put(API+"/admin/business-templates/"+id).header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString()).contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isConflict());
-            assertFalse(getApi("/business-templates?taskType=STRUCTURED").toString().contains(id));
-            assertTrue(getApi("/admin/business-templates?taskType=STRUCTURED").toString().contains(id));
-        } finally { db.update("DELETE FROM actor_role_grant WHERE actor_id=?",owner); }
-    }
-
-    void verifyRework(String project,String spec,String sample,String submission,boolean human,boolean withAi) throws Exception {
-        var rows=getApi("/projects/"+project+"/results?specVersionId="+spec).path("items");
-        JsonNode row=rows.get(0); long revision=row.path("reviewRevision").asLong();
-        var reference=Map.of("kind",human?"HUMAN_SUBMISSION":"RESULT_CANDIDATE","id",human?submission:row.path("resultId").asText());
-        var scopeBody=Map.of("specVersionId",spec,"purpose","PUBLISH","intent","REWORK","items",List.of(Map.of("sampleId",sample,"reviewRevision",revision,"reference",reference)));
-        String selection=postApi("/projects/"+project+"/result-selections",scopeBody,201).path("selectionId").asText();
-        var body=new LinkedHashMap<String,Object>(Map.of("specVersionId",spec,"selectionId",selection,"intent","REWORK","human",human,"packageSize",1,"annotatorsPerSample",1,"reopenAccepted",true));
-        if(withAi) {
-            UUID actor=UUID.randomUUID(),agent=UUID.randomUUID();
-            db.update("INSERT INTO actor(id,kind,display_name) VALUES (?,'MODEL','reference-test')",actor);
-            db.update("INSERT INTO ai_agent_config(id,actor_id,task_type,display_name,model_version,supports_reference,worker_key_hash) SELECT ?,?,task_type,'reference-test','1',false,? FROM project WHERE id=?",agent,actor,UUID.randomUUID().toString().replace("-","").repeat(2),UUID.fromString(project));
-            body.put("agentIds",List.of(agent));
-            postApi("/projects/"+project+"/publication-groups",body,422);
-            UUID supported=UUID.randomUUID();
-            db.update("INSERT INTO ai_agent_config(id,actor_id,task_type,display_name,model_version,supports_reference,worker_key_hash) SELECT ?,?,task_type,'reference-supported','1',true,? FROM project WHERE id=?",supported,actor,UUID.randomUUID().toString().replace("-","").repeat(2),UUID.fromString(project));
-            body.put("agentIds",List.of(supported));
-        }
-        var mismatch=new LinkedHashMap<>(body);mismatch.put("intent","PUBLISH");
-        postApi("/projects/"+project+"/publication-groups",mismatch,409);
-        String key=UUID.randomUUID().toString();
-        var request=post(API+"/projects/"+project+"/publication-groups").header("Authorization","Bearer owner").header("Idempotency-Key",key).contentType("application/json").content(json.writeValueAsBytes(body));
-        var response=mvc.perform(request).andExpect(status().isCreated()).andReturn().getResponse();
-        var group=json.readTree(response.getContentAsString()).path("data");
-        assertEquals("REWORK",group.path("intent").asText());
-        assertEquals(response.getContentAsString().contains("publicationGroupId"),true);
-        var replay=mvc.perform(post(API+"/projects/"+project+"/publication-groups").header("Authorization","Bearer owner").header("Idempotency-Key",key).contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isCreated()).andReturn().getResponse();
-        assertEquals(group.path("publicationGroupId"),json.readTree(replay.getContentAsString()).path("data").path("publicationGroupId"));
-        if(human) {
-            String pkg=group.path("humanPlan").path("packages").get(0).path("packageId").asText();
-            String assignment=postApi("/packages/"+pkg+"/claims",Map.of(),201).path("assignmentId").asText();
-            assertTrue(getApi("/assignments/"+assignment+"/items").path("items").get(0).path("referenceResult").path("result").isObject());
-        }
-        if(withAi) {
-            UUID execution=UUID.fromString(group.path("executions").get(0).path("executionId").asText());
-            var ref=db.queryForMap("SELECT ri.reference_result_id,ri.reference_candidate_id FROM ai_execution e JOIN round_item ri ON ri.round_id=e.round_id WHERE e.id=?",execution);
-            assertNotNull(ref.get(human?"reference_result_id":"reference_candidate_id"));
-        }
-    }
-
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
-    @Test void rangeLabelsPreviewPackageBoundariesAndExports() throws Exception {
-        String project=postApi("/projects",Map.of("name","范围标注验收","taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0"),201).path("projectId").asText();
-        StringBuilder csv=new StringBuilder("id,amount,note\n");
-        for(int i=0;i<103;i++) csv.append(i).append(",71.75,\n");
-        upload(project,"orders.csv",csv.toString());
-        var samples=getApi("/projects/"+project+"/input-samples?limit=100").path("items");
-        String sample=samples.get(0).path("sampleId").asText(),other=samples.get(1).path("sampleId").asText();
-        var input=getApi("/projects/"+project+"/samples/"+sample+"/data");
-        String preview="/projects/"+project+"/record-preview?sourceResourceId="+input.path("sourceResourceId").asText();
-        var page=getApi(preview);
-        assertEquals(100,page.path("rows").size());assertEquals(103,page.path("totalRows").asInt());
-        assertEquals(2,page.path("rows").get(0).path("sourceRow").asInt());
-        assertEquals("id",page.path("columns").get(0).asText());
-        assertEquals(3,getApi(preview+"&cursor=100").path("rows").size());
-        mvc.perform(get(API+preview).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
-        mvc.perform(get(API+preview+"&limit=101").header("Authorization","Bearer owner")).andExpect(status().isBadRequest());
-        String spec=postApi("/projects/"+project+"/spec-versions",Map.of("taskType","STRUCTURED","templateId","structured-range-annotation","templateVersion","1.0.0","schemaVersion","structured-range-result-v1","labels",List.of(Map.of("id","ok","name","有效")),"editorConfig",Map.of("completion",Map.of("allowEmpty",false))),201).path("specVersionId").asText();
-        var plan=postApi("/projects/"+project+"/package-plans",Map.of("samples",List.of(Map.of("sampleId",sample),Map.of("sampleId",other)),"specVersionId",spec,"packageSize",1,"annotatorsPerSample",1),201);
-        var published=postApi("/package-plans/"+plan.path("planId").asText()+"/publish",Map.of("selectionHash",plan.path("selectionHash").asText()),200);
-        String pkg=published.path("packages").get(0).path("packageId").asText();
-        String assignment=postApi("/packages/"+pkg+"/claims",Map.of(),201).path("assignmentId").asText();
-        var assigned=getApi("/assignments/"+assignment+"/record-preview?sourceResourceId="+input.path("sourceResourceId").asText());
-        assertEquals(1,assigned.path("rows").size());
-        String assignedSample=assigned.path("rows").get(0).path("sampleId").asText();
-        String outside=assignedSample.equals(sample)?other:sample;
-        mvc.perform(get(API+"/assignments/"+assignment+"/samples/"+outside+"/data").header("Authorization","Bearer owner")).andExpect(status().isNotFound());
-        var result=Map.of("schemaVersion","structured-range-result@1.0.0","marks",List.of(Map.of("id","row","scope","row","paths",List.of(),"labelId","ok"),Map.of("id","cells","scope","cells","paths",List.of("/amount","/note"),"labelId","ok")));
-        var body=Map.of("baseRevision",0,"explicitDone",true,"resultFormat","structured-range-result-v1","result",result);
-        mvc.perform(put(API+"/assignments/"+assignment+"/drafts/"+assignedSample).header("Authorization","Bearer owner").contentType("application/json").content(json.writeValueAsBytes(body))).andExpect(status().isOk());
-        assertEquals(2,getApi("/assignments/"+assignment+"/drafts/"+assignedSample).path("result").path("marks").size());
-        String submission=postApi("/assignments/"+assignment+"/submissions",Map.of("items",List.of(Map.of("sampleId",assignedSample,"revision",1))),201).path("submissionId").asText();
-        postApi("/submissions/"+submission+"/review/decide",Map.of("action","ACCEPT"),200);
-        String snapshot=postApi("/projects/"+project+"/final-snapshots",Map.of("name","范围成果","specVersionId",spec,"sampleIds",List.of(assignedSample)),201).path("finalSnapshotId").asText();
-        for(String format:List.of("structured-csv-zip","structured-jsonl-zip","structured-parquet-zip")) {
-            String export=postApi("/projects/"+project+"/exports",Map.of("format",format,"includeOriginals",false,"finalSnapshotIds",List.of(snapshot)),202).path("exportId").asText();
-            exports.runOnce();assertEquals("SUCCEEDED",getApi("/exports/"+export).path("status").asText());
-        }
-        verifyRework(project,spec,assignedSample,submission,true,true);
-    }
-    @Test void sourceViewPreservesCurrentJsonlRecordAndChecksOwner() throws Exception {
-        String project=postApi("/projects",Map.of("name","原文片段","taskType","SEMI_STRUCTURED"),201).path("projectId").asText();
-        upload(project,"orders.jsonl","{\"buyer\":\"first-only\"}\n{ \"buyer\" : \"second-only\\u4e2d😀\" }\n");
-        var samples=getApi("/projects/"+project+"/input-samples").path("items");
-        for(JsonNode sample:samples) {
-            String id=sample.path("sampleId").asText();
-            var input=getApi("/projects/"+project+"/samples/"+id+"/data");
-            String path="/projects/"+project+"/samples/"+id+"/source-view";
-            var view=getApi(path);
-            assertEquals(input.path("inputHash"),view.path("inputHash"));
-            assertTrue(view.path("fields").size()>0);
-            boolean second=input.path("sourceRow").asInt()==2;
-            assertTrue(view.path("raw").asText().contains(second?"second-only":"first-only"));
-            assertFalse(view.path("raw").asText().contains(second?"first-only":"second-only"));
-            mvc.perform(get(API+path).header("Authorization","Bearer outsider")).andExpect(status().isNotFound());
-        }
-    }
     @Test void onlineEntityWorkerReadsParsedRecordAndWritesReviewableCandidate() throws Exception {
         String template = "structured-entity-extraction";
         String project = postApi("/projects", Map.of("name", "AI 实体抽取", "taskType", "STRUCTURED",
@@ -258,97 +143,6 @@ class RecordWorkflowIntegrationTest {
             assertTrue(imported.path("errors").toString().contains("#row-"));
         }
     }
-    @Test void xlsxBlankSheetsAndFormattingDoNotBlockFullWorkflowOrOriginalExports() throws Exception {
-        workflow(true,"books/data.xlsx",xlsxFixture(true,false));
-    }
-    @Test void xlsxBadSheetsAndRowsKeepDetailedErrorsAndValidRecords() throws Exception {
-        String project=postApi("/projects",Map.of("name","XLSX工作表隔离","taskType","STRUCTURED"),201).path("projectId").asText();
-        String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of("books/data.xlsx",xlsxFixture(true,true))),"READY");
-        var report=getApi("/imports/"+batch);
-        assertEquals(1,report.path("validSampleCount").asInt(),report.toString());
-        assertEquals(2,report.path("errorCount").asInt(),report.toString());
-        String details=report.path("errors").toString();
-        assertTrue(details.contains("books/data.xlsx#sheet-有效数据#row-3"),details);
-        assertTrue(details.contains("books/data.xlsx#sheet-重复列#row-1"),details);
-        assertTrue(details.contains("INVALID_RECORD_HEADER"),details);
-        assertTrue(details.contains("工作表「有效数据」，第 3 行，B 列"),details);
-        assertFalse(details.contains("Sheet2"),details);
-        String sample=getApi("/projects/"+project+"/input-samples").path("items").get(0).path("sampleId").asText();
-        var input=getApi("/projects/"+project+"/samples/"+sample+"/data");
-        assertEquals("001",input.at("/record/id").asText());
-        assertEquals(0,input.at("/record/amount").asInt());
-        assertFalse(input.at("/record/enabled").asBoolean());
-        assertEquals("有效数据",input.path("sheet").asText());
-    }
-    @Test void emptyOrMisnamedXlsxUploadsHaveActionableFileErrors() throws Exception {
-        var files=Map.of("empty.xlsx",xlsxFixture(false,false),
-                "wrong.xlsx","id,amount\n001,0\n".getBytes(StandardCharsets.UTF_8));
-        for(var file:files.entrySet()) {
-            String project=postApi("/projects",Map.of("name","XLSX文件错误","taskType","STRUCTURED"),201).path("projectId").asText();
-            String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of(file.getKey(),file.getValue())),"FAILED");
-            var report=getApi("/imports/"+batch);
-            assertEquals(0,report.path("validSampleCount").asInt());
-            assertEquals(1,report.path("errorCount").asInt());
-            var error=report.path("errors").get(0);
-            assertEquals(file.getKey().equals("empty.xlsx")?"EMPTY_RECORD_FILE":"FILE_FORMAT_MISMATCH",error.path("code").asText());
-            assertEquals(file.getKey(),error.path("sourcePath").asText());
-        }
-    }
-    @Test void malformedXlsxDoesNotDiscardAnotherValidArchiveEntry() throws Exception {
-        String project=postApi("/projects",Map.of("name","混合归档隔离","taskType","STRUCTURED"),201).path("projectId").asText();
-        String batch=uploadArchive(project,ImportIntegrationTest.zip(Map.of(
-                "valid.csv","id,amount\n001,0\n".getBytes(StandardCharsets.UTF_8),
-                "broken.xlsx","PK\003\004broken".getBytes(StandardCharsets.UTF_8))),"READY");
-        var report=getApi("/imports/"+batch);
-        assertEquals(1,report.path("validSampleCount").asInt());
-        assertEquals(1,report.path("errorCount").asInt());
-        assertEquals("INVALID_XLSX",report.path("errors").get(0).path("code").asText());
-        assertEquals("broken.xlsx",report.path("errors").get(0).path("sourcePath").asText());
-    }
-    private static byte[] xlsxFixture(boolean populated,boolean withErrors) throws Exception {
-        String empty="""
-                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-                <row r="20"><c r="G20" s="0" t="n"/></row></sheetData></worksheet>
-                """;
-        String data="""
-                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-                <dimension ref="A1:XFD1048576"/><sheetData>
-                <row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>amount</t></is></c><c r="C1" t="inlineStr"><is><t>enabled</t></is></c><c r="G1" s="0" t="n"/></row>
-                <row r="2"><c r="A2" t="inlineStr"><is><t>001</t></is></c><c r="B2" t="n"><v>0</v></c><c r="C2" t="b"><v>0</v></c></row>
-                %s</sheetData></worksheet>
-                """.formatted(withErrors?"<row r=\"3\"><c r=\"B3\"><f>1+1</f><v>2</v></c></row>":"");
-        String duplicate="""
-                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
-                <row r="1"><c r="A1" t="inlineStr"><is><t>id</t></is></c><c r="B1" t="inlineStr"><is><t>id</t></is></c></row>
-                </sheetData></worksheet>
-                """;
-        Map<String,byte[]> parts=new LinkedHashMap<>();
-        parts.put("[Content_Types].xml",("""
-                <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-                <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-                <Default Extension="xml" ContentType="application/xml"/>
-                <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-                <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-                <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-                <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-                </Types>
-                """).getBytes(StandardCharsets.UTF_8));
-        parts.put("xl/workbook.xml",("""
-                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-                <sheets><sheet name="有效数据" sheetId="1" r:id="rId1"/><sheet name="Sheet2" sheetId="2" r:id="rId2"/><sheet name="重复列" sheetId="3" r:id="rId3"/></sheets></workbook>
-                """).getBytes(StandardCharsets.UTF_8));
-        parts.put("xl/_rels/workbook.xml.rels",("""
-                <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-                <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-                <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-                <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
-                </Relationships>
-                """).getBytes(StandardCharsets.UTF_8));
-        parts.put("xl/worksheets/sheet1.xml",(populated?data:empty).getBytes(StandardCharsets.UTF_8));
-        parts.put("xl/worksheets/sheet2.xml",empty.getBytes(StandardCharsets.UTF_8));
-        parts.put("xl/worksheets/sheet3.xml",(withErrors?duplicate:empty).getBytes(StandardCharsets.UTF_8));
-        return ImportIntegrationTest.zip(parts);
-    }
     void workflow(boolean table) throws Exception {
         String filename = table ? "data.csv" : "data.json";
         String raw = "{ \"id\": \"001\", \"a/b\": \"甲😀乙\", \"label\": \"原值\" }";
@@ -421,7 +215,6 @@ class RecordWorkflowIntegrationTest {
                 if(exportFormat.contains("parquet")) assertArrayEquals("PAR1".getBytes(StandardCharsets.UTF_8),Arrays.copyOf(files.get("records.parquet"),4));
             }
         }
-        if(filename.equals("data.csv") || filename.equals("data.json")) verifyRework(project,spec,sample,submission,table,!table);
     }
 
     private static List<String> firstTextPaths(JsonNode value, String path, int limit) {

@@ -61,7 +61,7 @@ public class TaskInputService {
                         """
 SELECT r.project_id,p.status AS project_status,a.status FROM assignment a
 JOIN publication_round r ON r.id=a.round_id JOIN project p ON p.id=r.project_id
-JOIN package_item i ON i.package_id=a.package_id AND i.sample_id=?
+JOIN round_item i ON i.round_id=r.id AND i.sample_id=?
 WHERE a.id=? AND a.actor_id=? AND p.deleted_at IS NULL
 """,
                         sample,
