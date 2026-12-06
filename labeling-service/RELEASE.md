@@ -1,5 +1,7 @@
 # 标注服务发布与恢复
 
+本次 V45 共享模板、记录工作台与重标发布的配套顺序、数据库边界及就绪契约见 [V45 配套发布](RELEASE-V45.md)。历史验证记录不代表本次发布结果。
+
 功能分支 `feat/backend_LS` 和目标为 `backend` 的 PR 先运行 build；仅 `backend` 分支的 push／手动触发运行依赖 build 的 deploy。前端对应 `feat/frontend_LS`／`frontend`。合并后的自动部署保留，功能分支不会执行 SSH。
 
 ## 发布包

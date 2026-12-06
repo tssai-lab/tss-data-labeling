@@ -18,16 +18,23 @@ public class PublicationGroupService {
     private final TaskService tasks;
     private final AiService ai;
     private final OnlineModelConnections onlineModels;
+    private final com.tss.labeling.review.PublicationReferences references;
 
     public PublicationGroupService(WorkflowStore store, ResultScopeService scopes, TaskService tasks, AiService ai,
-                                   OnlineModelConnections onlineModels) {
+                                   OnlineModelConnections onlineModels, com.tss.labeling.review.PublicationReferences references) {
         this.store = store; this.scopes = scopes; this.tasks = tasks; this.ai = ai;
-        this.onlineModels = onlineModels;
+        this.onlineModels = onlineModels; this.references=references;
     }
 
     public record Input(UUID specVersionId, UUID selectionId, Boolean human, Integer packageSize,
                         Integer annotatorsPerSample, List<UUID> agentIds, Boolean reopenAccepted,
-                        String instructions, @JsonInclude(JsonInclude.Include.NON_NULL) List<UUID> connectionIds) {}
+                        String instructions, @JsonInclude(JsonInclude.Include.NON_NULL) List<UUID> connectionIds, String intent) {
+        public Input { if(intent==null) intent="PUBLISH"; }
+        public Input(UUID specVersionId, UUID selectionId, Boolean human, Integer packageSize,
+                     Integer annotatorsPerSample,List<UUID> agentIds,Boolean reopenAccepted,String instructions,List<UUID> connectionIds) {
+            this(specVersionId,selectionId,human,packageSize,annotatorsPerSample,agentIds,reopenAccepted,instructions,connectionIds,"PUBLISH");
+        }
+    }
 
     @Transactional
     public JsonNode publish(ActorContext actor, UUID project, Input input, String key) {
@@ -52,6 +59,7 @@ public class PublicationGroupService {
         if (!scope.specVersionId().equals(input.specVersionId()))
             throw WorkflowStore.error(409, "SPEC_MISMATCH", "范围规范不一致");
         scopes.validate(project, input.specVersionId(), scope.items(), false, true);
+        var refs=references.validate(project,input.specVersionId(),input.selectionId(),input.intent());
         var chosen = new LinkedHashMap<UUID, OnlineModelConnections.Selection>();
         for (UUID agent : agents) chosen.put(agent, new OnlineModelConnections.Selection(agent, null));
         if (!connections.isEmpty()) {
@@ -59,17 +67,17 @@ public class PublicationGroupService {
                     input.specVersionId(), project);
             for (UUID connection : connections) {
                 chosen.put(connection, onlineModels.select(connection, (String) spec.get("task_type"),
-                        (String) spec.get("template_id"), (String) spec.get("template_version")));
+                        (String) spec.get("template_id"), (String) spec.get("template_version"), "REWORK".equals(input.intent())));
             }
         }
         var ids = scope.items().stream().map(ResultScopeService.Item::sampleId).toList();
         scopes.checkReopen(project, input.specVersionId(), ids, input.reopenAccepted());
         UUID group = UUID.randomUUID();
-        store.db.update("INSERT INTO publication_group(id,project_id,spec_version_id,selection_id,created_by) VALUES (?,?,?,?,?)",
-                group, project, input.specVersionId(), input.selectionId(), actor.actorId());
+        store.db.update("INSERT INTO publication_group(id,project_id,spec_version_id,selection_id,created_by,intent) VALUES (?,?,?,?,?,?)",
+                group, project, input.specVersionId(), input.selectionId(), actor.actorId(), input.intent());
         JsonNode plan = null;
         if (Boolean.TRUE.equals(input.human())) {
-            var samples = ids.stream().map(id -> new TaskService.SelectionSample(id, null)).toList();
+            var samples = ids.stream().map(id -> new TaskService.SelectionSample(id, refs.containsKey(id) && "HUMAN_SUBMISSION".equals(refs.get(id).kind()) ? refs.get(id).id() : null, refs.containsKey(id) && "RESULT_CANDIDATE".equals(refs.get(id).kind()) ? refs.get(id).id() : null)).toList();
             var created = tasks.createPlan(actor, project, new TaskService.PlanInput(null, input.specVersionId(),
                     input.packageSize(), input.annotatorsPerSample(), samples, input.instructions(), null, null, input.reopenAccepted()), "group-plan-" + group);
             plan = tasks.publishForGroup(actor, UUID.fromString(created.path("planId").asText()), created.path("selectionHash").asText(), "group-publish-" + group, group);
@@ -77,7 +85,7 @@ public class PublicationGroupService {
         var executions = new ArrayList<JsonNode>();
         for (var choice : chosen.entrySet()) {
             UUID agent = choice.getValue().workerId();
-            var samples = ids.stream().map(id -> new AiService.SelectionSample(id, null)).toList();
+            var samples = ids.stream().map(id -> new AiService.SelectionSample(id, refs.containsKey(id) && "HUMAN_SUBMISSION".equals(refs.get(id).kind()) ? refs.get(id).id() : null, refs.containsKey(id) && "RESULT_CANDIDATE".equals(refs.get(id).kind()) ? refs.get(id).id() : null)).toList();
             var execution = ai.createExecutionForGroup(actor, project,
                     new AiService.CreateInput(input.specVersionId(), agent, samples, input.instructions(), null, "NONE", input.reopenAccepted()),
                     "group-ai-" + group + "-" + choice.getKey(), group, choice.getValue().configuration());
@@ -86,7 +94,7 @@ public class PublicationGroupService {
             executions.add(execution);
         }
         Map<String,Object> receipt = new LinkedHashMap<>();
-        receipt.put("publicationGroupId", group); receipt.put("selectionId", input.selectionId());
+        receipt.put("intent",input.intent()); receipt.put("publicationGroupId", group); receipt.put("selectionId", input.selectionId());
         receipt.put("specVersionId", input.specVersionId()); receipt.put("sampleCount", ids.size());
         receipt.put("humanPlan", plan); receipt.put("humanStatus", plan == null ? null : "待领取"); receipt.put("executions", executions);
         return store.remember(actor, op, key, input, group, receipt);
@@ -99,7 +107,7 @@ public class PublicationGroupService {
         var plans = store.db.queryForList("SELECT DISTINCT tp.plan_id FROM publication_round r JOIN task_package tp ON tp.id=r.package_id WHERE r.publication_group_id=?", UUID.class, group);
         var executions = store.db.queryForList("SELECT e.id, ge.agent_id FROM ai_execution e JOIN publication_group_execution ge ON ge.execution_id=e.id WHERE ge.publication_group_id=? ORDER BY e.created_at,e.id", group);
         Map<String,Object> result = new LinkedHashMap<>();
-        result.put("publicationGroupId", group); result.put("selectionId", row.get("selection_id"));
+        result.put("intent",row.get("intent")); result.put("publicationGroupId", group); result.put("selectionId", row.get("selection_id"));
         result.put("specVersionId", row.get("spec_version_id"));
         var sampleIds = store.db.queryForList("SELECT sample_id FROM result_selection_item WHERE selection_id=? ORDER BY ordinal", UUID.class, row.get("selection_id"));
         result.put("sampleIds", sampleIds); result.put("sampleCount", sampleIds.size());

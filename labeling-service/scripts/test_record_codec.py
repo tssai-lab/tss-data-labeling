@@ -19,7 +19,12 @@ class RecordCodecTest(unittest.TestCase):
             Draft202012Validator.check_schema(schema)
             if path.name.endswith('result-v1.schema.json'):
                 validator = Draft202012Validator(schema)
-                if 'structured-entity-result' in schema['$id']:
+                if 'structured-range-result' in schema['$id']:
+                    result = {
+                        'schemaVersion': 'structured-range-result@1.0.0',
+                        'marks': [{'id': 'row-1', 'scope': 'row', 'paths': [], 'labelId': 'valid'}],
+                    }
+                elif 'structured-entity-result' in schema['$id']:
                     result = {
                         'schemaVersion': 'structured-entity-result@1.0.0',
                         'entities': [{'id': 'e1', 'path': '/name', 'start': 0, 'end': 1, 'labelId': 'person'}],
