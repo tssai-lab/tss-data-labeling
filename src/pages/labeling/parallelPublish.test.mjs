@@ -21,7 +21,7 @@ test('freezes the selected scope and submits legacy agents and an online model i
     '@/services/nativeLabeling': { collectPages: async (path) => path.includes('/results?') ? samples.map((s) => ({ sampleId: s.sampleId, reviewRevision: 0, reviewStatus: 'PENDING' })) : samples.map((s) => ({ sampleId: s.sampleId, reviewRevision: 0, resultId: null })) },
     './workspaceUi.less': { default: {} },
   });
-  r.render();
+  r.render(); await flushHooks(); r.render();
   r.nodes('Table')[0].props.rowSelection.columnTitle.props.onChange({ target: { checked: true } });
   r.nodes('Checkbox')[1].props.onChange({ target: { checked: true } });
   r.render(); await flushHooks(); r.render();
@@ -47,5 +47,51 @@ test('freezes the selected scope and submits legacy agents and an online model i
   assert.equal(calls[1].body.human, true);
   assert.deepEqual(Array.from(calls[1].body.agentIds), ['agent-1', 'agent-2']);
   assert.deepEqual(Array.from(calls[1].body.connectionIds), ['online-1']);
+  r.dispose();
+});
+
+test('publication uses project-wide statuses across specifications and refreshes after review changes', async () => {
+  const samples = ['accepted', 'pending', 'rework', 'empty'].map((sampleId) => ({
+    sampleId, sourcePath: `${sampleId}.jpg`, metadata: {},
+  }));
+  const props = {
+    project: { projectId: 'p', status: 'OPEN', specVersions: [{ specVersionId: 'old' }, { specVersionId: 'new' }] },
+    samples, version: { specVersionId: 'new' }, specVersions: [],
+    reviews: [
+      { sampleId: 'accepted', specVersionId: 'old', status: 'ACCEPTED' },
+      { sampleId: 'rework', specVersionId: 'old', status: 'NEEDS_REVISION' },
+    ],
+    onVersionChange() {}, refresh() {}, onExecutions() {}, onOpenExecution() {},
+  };
+  const input = Object.assign(() => {}, { Search: 'Search', TextArea: 'TextArea' });
+  const requested = [];
+  const r = renderHooks(new URL('./ParallelPublish.tsx', import.meta.url), props, {
+    antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Checkbox: 'Checkbox', Input: input, InputNumber: 'InputNumber', Select: 'Select', Space: 'Space', Steps: 'Steps', Table: 'Table', Tag: 'Tag', Typography: { Text: 'Text' } },
+    '@/services/labeling': { labelingJson: async () => [], describeLabelingError: (e) => e.message, operationKey() {}, post() {} },
+    '@/services/labelingOwner': { ownerApi: {} },
+    '@/services/nativeLabeling': { collectPages: async (path) => {
+      requested.push(path);
+      return path.endsWith('old') ? ['accepted', 'pending', 'rework'].map((sampleId) => ({ sampleId, hasResult: true })) : [];
+    } },
+    './workspaceUi.less': { default: {} },
+  });
+  const statuses = () => {
+    const table = r.nodes('Table')[0];
+    return Array.from(table.props.dataSource, (row) => table.props.columns[2].render(undefined, row));
+  };
+  r.render(); await flushHooks(); r.render();
+  assert.deepEqual(requested.sort(), ['/projects/p/results?specVersionId=new', '/projects/p/results?specVersionId=old']);
+  assert.deepEqual(statuses(), ['已确认', '待核查', '需重标', '未标注']);
+  assert.equal(r.nodes('Table')[0].props.rowSelection.getCheckboxProps(samples[0]).disabled, true);
+  const filter = r.nodes('Select').find((node) => node.props['aria-label'] === '审核状态');
+  assert.deepEqual(Array.from(filter.props.options, (option) => option.label), ['全部状态', '未标注', '待核查', '需重标', '已确认']);
+  filter.props.onChange('UNREVIEWED'); r.render();
+  assert.deepEqual(statuses(), ['待核查']);
+  props.reviews = [...props.reviews, { sampleId: 'pending', specVersionId: 'old', status: 'ACCEPTED' }];
+  r.render(); await flushHooks(); r.render();
+  assert.deepEqual(statuses(), []);
+  r.nodes('Select').find((node) => node.props['aria-label'] === '审核状态').props.onChange('ALL');
+  r.render();
+  assert.deepEqual(statuses(), ['已确认', '已确认', '需重标', '未标注']);
   r.dispose();
 });
