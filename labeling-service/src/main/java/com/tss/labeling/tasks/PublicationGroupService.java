@@ -28,8 +28,15 @@ public class PublicationGroupService {
 
     public record Input(UUID specVersionId, UUID selectionId, Boolean human, Integer packageSize,
                         Integer annotatorsPerSample, List<UUID> agentIds, Boolean reopenAccepted,
-                        String instructions, @JsonInclude(JsonInclude.Include.NON_NULL) List<UUID> connectionIds, String intent) {
+                        String instructions, @JsonInclude(JsonInclude.Include.NON_NULL) List<UUID> connectionIds, String intent,
+                        @JsonInclude(JsonInclude.Include.NON_NULL) String aiReferenceMode) {
         public Input { if(intent==null) intent="PUBLISH"; }
+        public Input(UUID specVersionId, UUID selectionId, Boolean human, Integer packageSize,
+                     Integer annotatorsPerSample, List<UUID> agentIds, Boolean reopenAccepted,
+                     String instructions, List<UUID> connectionIds, String intent) {
+            this(specVersionId, selectionId, human, packageSize, annotatorsPerSample, agentIds,
+                    reopenAccepted, instructions, connectionIds, intent, null);
+        }
         public Input(UUID specVersionId, UUID selectionId, Boolean human, Integer packageSize,
                      Integer annotatorsPerSample,List<UUID> agentIds,Boolean reopenAccepted,String instructions,List<UUID> connectionIds) {
             this(specVersionId,selectionId,human,packageSize,annotatorsPerSample,agentIds,reopenAccepted,instructions,connectionIds,"PUBLISH");
@@ -50,6 +57,8 @@ public class PublicationGroupService {
                 || agents.stream().anyMatch(Objects::isNull) || new HashSet<>(agents).size() != agents.size()
                 || connections.stream().anyMatch(Objects::isNull) || new HashSet<>(connections).size() != connections.size())
             throw WorkflowStore.error(422, "INVALID_REQUEST", "请选择人工或不超过十个不同的模型");
+        if (input.aiReferenceMode() != null && !Set.of("NONE", "SELECTED").contains(input.aiReferenceMode()))
+            throw WorkflowStore.error(422, "INVALID_REQUEST", "AI 参考模式必须为 NONE 或 SELECTED");
         if (input.instructions() != null && input.instructions().length() > 500)
             throw WorkflowStore.error(422, "INVALID_REQUEST", "任务说明不能超过500字");
         String op = "POST:/projects/" + project + "/publication-groups";
@@ -82,10 +91,14 @@ public class PublicationGroupService {
                     input.packageSize(), input.annotatorsPerSample(), samples, input.instructions(), null, null, input.reopenAccepted()), "group-plan-" + group);
             plan = tasks.publishForGroup(actor, UUID.fromString(created.path("planId").asText()), created.path("selectionHash").asText(), "group-publish-" + group, group);
         }
+        // Older callers keep their reference behavior. New rework requests can
+        // explicitly ask AI to infer again without changing human references.
+        var aiRefs = "NONE".equals(input.aiReferenceMode())
+                ? Map.<UUID, com.tss.labeling.review.PublicationReferences.Reference>of() : refs;
         var executions = new ArrayList<JsonNode>();
         for (var choice : chosen.entrySet()) {
             UUID agent = choice.getValue().workerId();
-            var samples = ids.stream().map(id -> new AiService.SelectionSample(id, refs.containsKey(id) && "HUMAN_SUBMISSION".equals(refs.get(id).kind()) ? refs.get(id).id() : null, refs.containsKey(id) && "RESULT_CANDIDATE".equals(refs.get(id).kind()) ? refs.get(id).id() : null)).toList();
+            var samples = ids.stream().map(id -> new AiService.SelectionSample(id, aiRefs.containsKey(id) && "HUMAN_SUBMISSION".equals(aiRefs.get(id).kind()) ? aiRefs.get(id).id() : null, aiRefs.containsKey(id) && "RESULT_CANDIDATE".equals(aiRefs.get(id).kind()) ? aiRefs.get(id).id() : null)).toList();
             var execution = ai.createExecutionForGroup(actor, project,
                     new AiService.CreateInput(input.specVersionId(), agent, samples, input.instructions(), null, "NONE", input.reopenAccepted()),
                     "group-ai-" + group + "-" + choice.getKey(), group, choice.getValue().configuration());
