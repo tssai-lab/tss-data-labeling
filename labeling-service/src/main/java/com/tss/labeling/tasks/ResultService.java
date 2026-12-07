@@ -272,6 +272,7 @@ WHERE a.id=? AND a.actor_id=?
                             + " sample_id=?",assignment,sample);
         Map<String,Object> value=new LinkedHashMap<>();
         value.put("assignmentId",assignment);value.put("sampleId",sample);
+        value.put("assignmentRevision", one("SELECT revision FROM assignment WHERE id=?", assignment).get("revision"));
         value.put(
                 "inputHash",
                 one("SELECT content_sha256 FROM sample WHERE id=?", sample).get("content_sha256"));
