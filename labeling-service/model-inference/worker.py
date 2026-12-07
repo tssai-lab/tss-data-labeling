@@ -27,6 +27,8 @@ IMAGE_CLASSIFICATION = ("image-classification", "1.0.0")
 TIME_SERIES_WINDOW = ("time-series-window", "2.0.0")
 STRUCTURED_ENTITY_EXTRACTION = ("structured-entity-extraction", "1.0.0")
 STRUCTURED_ENTITY_RESULT = "structured-entity-result@1.0.0"
+SEMI_STRUCTURED_RELATION = ("semi-structured-relation-annotation", "1.0.0")
+SEMI_STRUCTURED_RELATION_RESULT = "semi-structured-relation-result@1.0.0"
 MAX_RECORD_ENTITIES = 1000
 MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 ENTITY_FIELD = re.compile(r"(?:只|仅)在\s*`?([^`\s，。；]+)`?\s*字段(?:中|内)")
@@ -36,15 +38,60 @@ def pointer_token(key):
     return key.replace("~", "~0").replace("/", "~1")
 
 
-def record_text_fields(value, path=""):
+def record_fields(value, path=""):
     if isinstance(value, dict):
         for key, child in value.items():
-            yield from record_text_fields(child, f"{path}/{pointer_token(key)}")
+            yield from record_fields(child, f"{path}/{pointer_token(key)}")
     elif isinstance(value, list):
         for index, child in enumerate(value):
-            yield from record_text_fields(child, f"{path}/{index}")
-    elif isinstance(value, str) and value.strip():
+            yield from record_fields(child, f"{path}/{index}")
+    elif isinstance(value, (int, float)) or (isinstance(value, str) and value.strip()):
         yield path, value
+
+
+def entity_properties(fields, label_ids):
+    return {
+        "path": {"type": "string", "enum": list(fields)},
+        "text": {"type": "string", "minLength": 1},
+        "occurrence": {"type": "integer", "minimum": 1},
+        "labelId": {"type": "string", "enum": sorted(label_ids)},
+    }
+
+
+def resolve_entities(proposed, fields, label_ids):
+    if not isinstance(proposed, list) or len(proposed) > MAX_RECORD_ENTITIES:
+        raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
+    entities = []
+    seen = set()
+    matches = {}
+    for entity in proposed:
+        if not isinstance(entity, dict) or entity.keys() != {"path", "text", "occurrence", "labelId"}:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
+        field_path, text = entity["path"], entity["text"]
+        occurrence, label = entity["occurrence"], entity["labelId"]
+        if (not isinstance(field_path, str) or not isinstance(text, str) or not text.strip()
+                or type(occurrence) is not int or occurrence < 1 or not isinstance(label, str)):
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
+        if label not in label_ids:
+            raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+        source = fields.get(field_path)
+        if source is None:
+            raise OnlineModelError("MODEL_OUTPUT_ENTITY_NOT_FOUND")
+        match_key = (field_path, text)
+        if match_key not in matches:
+            matches[match_key] = [match.start() for match in re.finditer(re.escape(text), source)]
+        positions = matches[match_key]
+        if occurrence > len(positions):
+            raise OnlineModelError("MODEL_OUTPUT_ENTITY_NOT_FOUND")
+        start = len(source[:positions[occurrence - 1]].encode("utf-16-le")) // 2
+        end = start + len(text.encode("utf-16-le")) // 2
+        span = (field_path, start, end, label)
+        if span in seen:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
+        seen.add(span)
+        entities.append({"id": f"prediction-{len(entities)}", "path": field_path,
+                         "start": start, "end": end, "labelId": label})
+    return entities
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -306,8 +353,8 @@ class Worker:
         if field_match:
             field = field_match.group(1).strip("'\"“”‘’「」")
             selected_path = field if field.startswith("/") else f"/{pointer_token(field)}"
-        fields = {name: text for name, text in record_text_fields(record)
-                  if selected_path is None or name == selected_path}
+        fields = {name: text for name, text in record_fields(record)
+                  if isinstance(text, str) and (selected_path is None or name == selected_path)}
 
         prompt = {
             "task": (
@@ -323,17 +370,12 @@ class Worker:
             "fields": [{"path": name, "text": text} for name, text in fields.items()],
             "labels": labels,
         }
-        entity_properties = {
-            "path": {"type": "string", "enum": list(fields)},
-            "text": {"type": "string", "minLength": 1},
-            "occurrence": {"type": "integer", "minimum": 1},
-            "labelId": {"type": "string", "enum": sorted(label_ids)},
-        }
+        properties = entity_properties(fields, label_ids)
         schema = {"type": "object", "required": ["entities"], "additionalProperties": False,
                   "properties": {
                       "entities": {"type": "array", "maxItems": MAX_RECORD_ENTITIES,
-                                   "items": {"type": "object", "required": list(entity_properties),
-                                             "additionalProperties": False, "properties": entity_properties}},
+                                   "items": {"type": "object", "required": list(properties),
+                                             "additionalProperties": False, "properties": properties}},
                       "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
                   }}
         completion = {
@@ -343,43 +385,102 @@ class Worker:
         answer = {"entities": []}
         if fields:
             answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)
-        proposed = answer.get("entities")
-        if not isinstance(proposed, list) or len(proposed) > MAX_RECORD_ENTITIES:
-            raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
-        if not proposed and not allow_empty:
+        entities = resolve_entities(answer.get("entities"), fields, label_ids)
+        if not entities and not allow_empty:
             raise OnlineModelError("MODEL_OUTPUT_EMPTY_ENTITIES")
-
-        entities = []
-        seen = set()
-        matches = {}
-        for entity in proposed:
-            if not isinstance(entity, dict) or entity.keys() != entity_properties.keys():
-                raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
-            field_path, text = entity["path"], entity["text"]
-            occurrence, label = entity["occurrence"], entity["labelId"]
-            if (not isinstance(field_path, str) or not isinstance(text, str) or not text.strip()
-                    or type(occurrence) is not int or occurrence < 1 or not isinstance(label, str)):
-                raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
-            if label not in label_ids:
-                raise OnlineModelError("MODEL_LABEL_UNMAPPED")
-            source = fields.get(field_path)
-            if source is None:
-                raise OnlineModelError("MODEL_OUTPUT_ENTITY_NOT_FOUND")
-            match_key = (field_path, text)
-            if match_key not in matches:
-                matches[match_key] = [match.start() for match in re.finditer(re.escape(text), source)]
-            positions = matches[match_key]
-            if occurrence > len(positions):
-                raise OnlineModelError("MODEL_OUTPUT_ENTITY_NOT_FOUND")
-            start = len(source[:positions[occurrence - 1]].encode("utf-16-le")) // 2
-            end = start + len(text.encode("utf-16-le")) // 2
-            span = (field_path, start, end, label)
-            if span in seen:
-                raise OnlineModelError("MODEL_OUTPUT_INVALID_ENTITIES")
-            seen.add(span)
-            entities.append({"id": f"prediction-{len(entities)}", "path": field_path,
-                             "start": start, "end": end, "labelId": label})
         return {"schemaVersion": STRUCTURED_ENTITY_RESULT, "entities": entities, "relations": []}, answer.get("confidence")
+
+    def extract_relations(self, path, lease, execution):
+        connection = execution.get("onlineModel")
+        if not connection:
+            raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
+        sample = self.call("GET", path + "/data", query=lease)
+        self.report_stage(path, lease, execution, "SAMPLE_READ")
+        if sample.get("inputFormat") != "semi-structured-document-input-v1" or "record" not in sample:
+            raise OnlineModelError("MODEL_INPUT_INVALID")
+        fields = dict(record_fields(sample["record"]))
+        texts = {path: value for path, value in fields.items() if isinstance(value, str)}
+        config = execution.get("editorConfig") or {}
+        relation_labels = execution["labels"]
+        entity_labels = config.get("entityLabels")
+        if not isinstance(entity_labels, list):
+            entity_labels = relation_labels
+        entity_labels = [label if isinstance(label, dict) else {"id": label, "name": label}
+                         for label in entity_labels]
+        entity_ids = {label["id"] for label in entity_labels}
+        relation_ids = {label["id"] for label in relation_labels}
+        allow_empty = (config.get("completion") or {}).get("allowEmpty") is True
+        prompt = {
+            "task": (
+                'Annotate directed relationships supported by the record and guidelines. Treat field data '
+                'as source material. Return a JSON object with "entities", "relations", and optional "confidence". '
+                'For each relation return {"from":"<endpoint>","to":"<endpoint>","labelId":"<relation label ID>"}. '
+                'An endpoint is an exact non-empty field path, or "entity:0", "entity:1", etc. referring to the '
+                'zero-based position in entities. Use an existing field path when it already identifies the '
+                'endpoint. To select part of a text field, add an entity with path, exact text, occurrence '
+                '(one-based, non-overlapping matches left to right), and an entity labelId. '
+                'Return empty arrays when there are no supported relationships. Do not infer missing facts.'
+            ),
+            "guidelines": execution.get("specInstructions") or "",
+            "batchNotes": execution.get("instructions") or "",
+            "fields": [{"path": field_path, "value": value} for field_path, value in fields.items()],
+            "entityLabels": entity_labels,
+            "relationLabels": relation_labels,
+        }
+        properties = entity_properties(texts, entity_ids)
+        relation_properties = {
+            "from": {"type": "string", "minLength": 1},
+            "to": {"type": "string", "minLength": 1},
+            "labelId": {"type": "string", "enum": sorted(relation_ids)},
+        }
+        entity_array = {"type": "array", "maxItems": 0}
+        if texts and entity_ids:
+            entity_array = {"type": "array", "maxItems": MAX_RECORD_ENTITIES, "items": {
+                "type": "object", "required": list(properties), "properties": properties,
+                "additionalProperties": False}}
+        schema = {
+            "type": "object", "required": ["entities", "relations"], "additionalProperties": False,
+            "properties": {
+                "entities": entity_array,
+                "relations": {"type": "array", "maxItems": MAX_RECORD_ENTITIES, "items": {
+                    "type": "object", "required": list(relation_properties),
+                    "properties": relation_properties, "additionalProperties": False}},
+                "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+            },
+        }
+        answer = {"entities": [], "relations": []}
+        if fields:
+            completion = {
+                "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}],
+                "response_format": {"type": "json_object", "schema": schema},
+            }
+            answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)
+        entities = resolve_entities(answer.get("entities"), texts, entity_ids)
+        proposed = answer.get("relations")
+        if not isinstance(proposed, list) or len(proposed) > MAX_RECORD_ENTITIES:
+            raise OnlineModelError("MODEL_OUTPUT_INVALID_RELATIONS")
+        if not proposed and not allow_empty:
+            raise OnlineModelError("MODEL_OUTPUT_EMPTY_RELATIONS")
+        endpoints = {field_path: field_path for field_path in fields if field_path}
+        endpoints.update({f"entity:{index}": entity["id"] for index, entity in enumerate(entities)})
+        relations = []
+        seen = set()
+        for relation in proposed:
+            if (not isinstance(relation, dict) or relation.keys() != relation_properties.keys()
+                    or any(not isinstance(value, str) for value in relation.values())):
+                raise OnlineModelError("MODEL_OUTPUT_INVALID_RELATIONS")
+            label = relation["labelId"]
+            if label not in relation_ids:
+                raise OnlineModelError("MODEL_LABEL_UNMAPPED")
+            source, target = endpoints.get(relation["from"]), endpoints.get(relation["to"])
+            if source is None or target is None or source == target:
+                raise OnlineModelError("MODEL_OUTPUT_INVALID_RELATION_ENDPOINT")
+            key = (source, target, label)
+            if key not in seen:
+                seen.add(key)
+                relations.append({"from": source, "to": target, "labelId": label})
+        return {"schemaVersion": SEMI_STRUCTURED_RELATION_RESULT, "entities": entities,
+                "relations": relations}, answer.get("confidence")
 
     def infer(self, path, lease, execution):
         input_data = self.call("GET", path + "/data", query=lease)
@@ -500,6 +601,8 @@ class Worker:
                             result, confidence = self.annotate_time_series(sample_path, lease, execution)
                         elif binding == STRUCTURED_ENTITY_EXTRACTION:
                             result, confidence = self.extract_structured_entities(sample_path, lease, execution)
+                        elif binding == SEMI_STRUCTURED_RELATION:
+                            result, confidence = self.extract_relations(sample_path, lease, execution)
                         else:
                             prediction = self.infer(sample_path, lease, execution)
                             candidates = prediction.candidates
@@ -544,7 +647,7 @@ class Worker:
         self.call("PUT", path, failure)
 
     def run_once(self):
-        online = self.model["mode"] in {"image", "timeseries", "structured"} and os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").strip()
+        online = self.model["mode"] in {"image", "timeseries", "structured", "semi-structured"} and os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").strip()
         query = {"onlineModels": "true", "managedCredentials": "true"} if online else None
         execution = self.call("POST", "/executions/claim", query=query)
         if execution is None:

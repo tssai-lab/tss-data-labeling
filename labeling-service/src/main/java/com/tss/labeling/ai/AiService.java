@@ -92,7 +92,7 @@ SELECT id AS "agentId", display_name AS "displayName", task_type AS "taskType",
 FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY display_name
 """, taskType, taskType).stream()
                 .filter(row -> !onlineOnlyAgentIds.contains(row.get("agentId")))
-                .filter(row -> !isOnlineEntityWorker(read((String) row.get("capabilitiesJson"))))
+                .filter(row -> !isOnlineRecordWorker(read((String) row.get("capabilitiesJson"))))
                 .toList();
         rows.forEach(row -> {
             JsonNode capabilities = read((String) row.remove("capabilitiesJson"));
@@ -242,8 +242,8 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
         if (agentRows.isEmpty()) throw error(422,"AGENT_UNAVAILABLE","所选模型不存在或已停用，请刷新模型列表后重新选择");
         Map<String,Object> agent = agentRows.get(0);
         if (!spec.get("task_type").equals(agent.get("task_type"))) throw error(422,"AGENT_INCOMPATIBLE","Agent 不支持该项目任务类型");
-        if (onlineModel == null && isOnlineEntityWorker(read(agent.get("capabilities").toString())))
-            throw error(422, "LOCAL_MODEL_DISABLED", "请选择在线模型后发布实体抽取任务");
+        if (onlineModel == null && isOnlineRecordWorker(read(agent.get("capabilities").toString())))
+            throw error(422, "LOCAL_MODEL_DISABLED", "请为当前标注任务选择在线模型后发布");
         UUID roundId = input.roundId();
         Map<String, Object> attachedRound = null;
         if (roundId == null && ((input.samples() == null) == (input.selectionId() == null)))
@@ -819,9 +819,10 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         return lowercase.startsWith("sk-") || lowercase.startsWith("bearer") ? null : value;
     }
 
-    private static boolean isOnlineEntityWorker(JsonNode capabilities) {
+    private static boolean isOnlineRecordWorker(JsonNode capabilities) {
         for (JsonNode binding : capabilities.path("onlineTemplates")) {
-            if ("structured-entity-extraction@1.0.0".equals(binding.asText())) return true;
+            if (Set.of("structured-entity-extraction@1.0.0", "semi-structured-relation-annotation@1.0.0")
+                    .contains(binding.asText())) return true;
         }
         return false;
     }
@@ -844,6 +845,9 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "MODEL_OUTPUT_WINDOW_INDEX_ORDER" -> "模型返回的窗口起点必须早于终点，不能相同或倒序。";
             case "MODEL_OUTPUT_INVALID_ENTITIES" -> "模型返回的实体结构无效或包含重复标注。";
             case "MODEL_OUTPUT_EMPTY_ENTITIES" -> "模型未返回实体，当前规范要求至少标注一个实体。";
+            case "MODEL_OUTPUT_INVALID_RELATIONS" -> "模型返回的关系结构无效。";
+            case "MODEL_OUTPUT_INVALID_RELATION_ENDPOINT" -> "模型返回的关系端点无效，请检查引用的原文字段或实体。";
+            case "MODEL_OUTPUT_EMPTY_RELATIONS" -> "模型未返回关系，当前规范要求至少标注一个关系。";
             case "MODEL_OUTPUT_ENTITY_NOT_FOUND" -> "模型返回的实体文本、字段或出现次序与样本原文不一致。";
             case "MODEL_LABEL_UNMAPPED" -> "模型返回的标签不在本轮标注规范的候选标签中。";
             case "MODEL_OUTPUT_TOO_LARGE" -> "模型服务返回的响应超过 1 MiB 大小限制。";
