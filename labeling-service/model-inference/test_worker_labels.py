@@ -19,6 +19,158 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_relation_worker_writes_field_and_entity_endpoints(self):
+        execution_id, sample_id = uuid4(), uuid4()
+        root = f"/executions/{execution_id}"
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "semi-structured"})
+        execution = {
+            "executionId": str(execution_id), "generation": 1, "sampleProgressVersion": 1,
+            "templateId": "semi-structured-relation-annotation", "templateVersion": "1.0.0",
+            "onlineModel": {"protocol": "openai-chat"},
+            "labels": [{"id": "works_for", "name": "任职于"}],
+            "editorConfig": {"entityLabels": [{"id": "person", "name": "人员"}]},
+        }
+        record = {"description": "😀周予清任职于云岫智造", "company": {"name": "云岫智造"}, "person": "周予清"}
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == "/executions/claim":
+                self.assertEqual(query, {"onlineModels": "true", "managedCredentials": "true"})
+                return execution
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(sample_id)}]}
+            if endpoint.endswith("/data"):
+                return {"inputFormat": "semi-structured-document-input-v1", "record": record}
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        answer = {
+            "entities": [{"path": "/description", "text": "周予清", "occurrence": 1, "labelId": "person"}],
+            "relations": [{"from": "entity:0", "to": "/company/name", "labelId": "works_for"},
+                          {"from": "/person", "to": "/company/name", "labelId": "works_for"}],
+        }
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
+                patch.object(online_model, "predict", return_value=answer) as predict:
+            self.assertTrue(worker.run_once())
+        completion = predict.call_args.args[1]
+        prompt = json.loads(completion["messages"][0]["content"])
+        examples = prompt["outputExamples"]
+        self.assertEqual(examples["fieldEndpoints"]["entities"], [])
+        span_output = examples["textSpanEndpoints"]["output"]
+        self.assertEqual([set(entity) for entity in span_output["entities"]],
+                         [{"path", "text", "occurrence", "labelId"}] * 2)
+        self.assertEqual(span_output["relations"][0]["from"], "entity:0")
+        self.assertEqual(span_output["relations"][0]["to"], "entity:1")
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_id}", {
+            "generation": 1, "status": "SUCCEEDED", "confidence": None,
+            "result": {
+                "schemaVersion": "semi-structured-relation-result@1.0.0",
+                "entities": [{"id": "prediction-0", "path": "/description", "start": 2, "end": 5, "labelId": "person"}],
+                "relations": [{**answer["relations"][0], "from": "prediction-0"}, answer["relations"][1]],
+            },
+        })
+
+    def test_relation_worker_validates_endpoints_labels_and_empty_results(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "semi-structured"})
+        worker.call = Mock(return_value={"inputFormat": "semi-structured-document-input-v1",
+                                        "record": {"person": "张三", "company": "星河科技"}})
+        execution = {"onlineModel": {"protocol": "openai-chat"},
+                     "labels": [{"id": "works_for", "name": "任职于"}]}
+        relation = {"from": "/person", "to": "/company", "labelId": "works_for"}
+        for proposed, code in [
+            ([dict(relation, to="entity:5")], "MODEL_OUTPUT_INVALID_RELATION_ENDPOINT"),
+            ([dict(relation, to="/person")], "MODEL_OUTPUT_INVALID_RELATION_ENDPOINT"),
+            ([dict(relation, labelId="unknown")], "MODEL_LABEL_UNMAPPED"),
+            ([], "MODEL_OUTPUT_EMPTY_RELATIONS"),
+        ]:
+            with self.subTest(code=code), patch.object(online_model, "predict", return_value={"entities": [], "relations": proposed}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.extract_relations("/sample", {"generation": 1}, execution)
+        execution["editorConfig"] = {"completion": {"allowEmpty": True}}
+        with patch.object(online_model, "predict", return_value={"entities": [], "relations": []}):
+            result, _ = worker.extract_relations("/sample", {"generation": 1}, execution)
+            self.assertEqual(result["relations"], [])
+
+    def test_structured_worker_sends_only_the_specified_field_and_resolves_repeated_mentions(self):
+        execution_id, sample_id = uuid4(), uuid4()
+        root = f"/executions/{execution_id}"
+        path = f"{root}/samples/{sample_id}"
+        lease = {"generation": 1}
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        record = {"record_id": "REC-001", "title": "设备交付", "description": "😀周予清又遇到周予清"}
+        execution = {"executionId": str(execution_id), **lease, "templateId": "structured-entity-extraction",
+                     "templateVersion": "1.0.0", "onlineModel": {"protocol": "openai-chat"},
+                     "sampleProgressVersion": 1,
+                     "labels": [{"id": "person", "name": "人物"}], "specInstructions": "只在 description 字段中标注人物。"}
+
+        def respond(method, endpoint, body=None, query=None, key=None):
+            if endpoint == "/executions/claim":
+                self.assertEqual(query, {"onlineModels": "true", "managedCredentials": "true"})
+                return execution
+            if endpoint == root + "/items":
+                return {"items": [{"sampleId": str(sample_id)}]}
+            if endpoint == path + "/data":
+                self.assertEqual(query, lease)
+                return {"inputFormat": "structured-record-input-v1", "record": record}
+            return None
+
+        worker.call = Mock(side_effect=respond)
+        with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
+                patch.object(online_model, "predict", return_value={"entities": [
+                    {"path": "/description", "text": "周予清", "occurrence": 1, "labelId": "person"},
+                    {"path": "/description", "text": "周予清", "occurrence": 2, "labelId": "person"},
+                ]}) as predict:
+            self.assertTrue(worker.run_once())
+        prompt = json.loads(predict.call_args.args[1]["messages"][0]["content"])
+        self.assertEqual(prompt["fields"], [{"path": "/description", "text": record["description"]}])
+        self.assertEqual(prompt["guidelines"], execution["specInstructions"])
+        self.assertEqual(prompt["labels"], execution["labels"])
+        worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_id}", dict(lease, status="SUCCEEDED",
+            result={"schemaVersion": "structured-entity-result@1.0.0", "relations": [], "entities": [
+                {"id": "prediction-0", "path": "/description", "start": 2, "end": 5, "labelId": "person"},
+                {"id": "prediction-1", "path": "/description", "start": 8, "end": 11, "labelId": "person"},
+            ]}, confidence=None))
+        worker.call.assert_any_call("POST", root + "/finish", lease, key=f"finish-{execution_id}-1")
+        writes = [(call.args[1], call.args[2].get("stage")) for call in worker.call.call_args_list
+                  if call.args[0] == "PUT"]
+        self.assertEqual(writes, [(path + "/progress", "SAMPLE_READ"),
+                                  (path + "/progress", "INFERENCE_STARTED"),
+                                  (path + "/progress", "INFERENCE_COMPLETED"),
+                                  (f"{root}/outputs/{sample_id}", None)])
+
+    def test_failed_model_call_does_not_report_inference_completed(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        worker.call = Mock(return_value={"inputFormat": "structured-record-input-v1",
+                                        "record": {"description": "周予清"}})
+        execution = {"sampleProgressVersion": 1, "onlineModel": {"protocol": "openai-chat"},
+                     "labels": [{"id": "person", "name": "人物"}]}
+        lease = {"generation": 2}
+        with patch.object(online_model, "predict", side_effect=online_model.OnlineModelError("MODEL_ERROR")):
+            with self.assertRaises(online_model.OnlineModelError):
+                worker.extract_structured_entities("/sample", lease, execution)
+        stages = [call.args[2] for call in worker.call.call_args_list if call.args[0] == "PUT"]
+        self.assertEqual(stages, [dict(lease, stage="SAMPLE_READ"), dict(lease, stage="INFERENCE_STARTED")])
+
+    def test_structured_worker_rejects_unmatched_mentions_and_respects_empty_completion(self):
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "structured"})
+        worker.call = Mock(return_value={"inputFormat": "structured-record-input-v1",
+                                        "record": {"description": "周予清", "title": "周予清"}})
+        execution = {"labels": [{"id": "person", "name": "人物"}], "onlineModel": {"protocol": "openai-chat"},
+                     "specInstructions": "仅在 `/description` 字段内抽取。"}
+        entity = {"path": "/description", "text": "周予清", "occurrence": 1, "labelId": "person"}
+        for entities, code in [([], "MODEL_OUTPUT_EMPTY_ENTITIES"),
+                               ([dict(entity, path="/title")], "MODEL_OUTPUT_ENTITY_NOT_FOUND"),
+                               ([dict(entity, occurrence=2)], "MODEL_OUTPUT_ENTITY_NOT_FOUND"),
+                               ([dict(entity, labelId="other")], "MODEL_LABEL_UNMAPPED"),
+                               ([entity, entity], "MODEL_OUTPUT_INVALID_ENTITIES")]:
+            with self.subTest(code=code), patch.object(online_model, "predict", return_value={"entities": entities}):
+                with self.assertRaisesRegex(online_model.OnlineModelError, f"^{code}$"):
+                    worker.extract_structured_entities("/sample", {"generation": 1}, execution)
+        execution["editorConfig"] = {"completion": {"allowEmpty": True}}
+        with patch.object(online_model, "predict", return_value={"entities": []}):
+            result, confidence = worker.extract_structured_entities("/sample", {"generation": 1}, execution)
+        self.assertEqual(result, {"schemaVersion": "structured-entity-result@1.0.0", "entities": [], "relations": []})
+        self.assertIsNone(confidence)
+
     def test_native_time_series_uses_original_time_axis_and_reports_invalid_bounds(self):
         execution_id = uuid4()
         good, bad = uuid4(), uuid4()

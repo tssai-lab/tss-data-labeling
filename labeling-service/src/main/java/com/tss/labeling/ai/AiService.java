@@ -92,6 +92,7 @@ SELECT id AS "agentId", display_name AS "displayName", task_type AS "taskType",
 FROM ai_agent_config WHERE enabled=TRUE AND (? = '' OR task_type = ?) ORDER BY display_name
 """, taskType, taskType).stream()
                 .filter(row -> !onlineOnlyAgentIds.contains(row.get("agentId")))
+                .filter(row -> !isOnlineRecordWorker(read((String) row.get("capabilitiesJson"))))
                 .toList();
         rows.forEach(row -> {
             JsonNode capabilities = read((String) row.remove("capabilitiesJson"));
@@ -241,6 +242,8 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
         if (agentRows.isEmpty()) throw error(422,"AGENT_UNAVAILABLE","所选模型不存在或已停用，请刷新模型列表后重新选择");
         Map<String,Object> agent = agentRows.get(0);
         if (!spec.get("task_type").equals(agent.get("task_type"))) throw error(422,"AGENT_INCOMPATIBLE","Agent 不支持该项目任务类型");
+        if (onlineModel == null && isOnlineRecordWorker(read(agent.get("capabilities").toString())))
+            throw error(422, "LOCAL_MODEL_DISABLED", "请为当前标注任务选择在线模型后发布");
         UUID roundId = input.roundId();
         Map<String, Object> attachedRound = null;
         if (roundId == null && ((input.samples() == null) == (input.selectionId() == null)))
@@ -478,6 +481,8 @@ UPDATE ai_execution SET status='RUNNING', generation=generation+1, revision=revi
   lease_until=CURRENT_TIMESTAMP + (? * INTERVAL '1 second'), started_at=COALESCE(started_at,CURRENT_TIMESTAMP)
 WHERE id=?
 """, agent.get("actor_id"), leaseSeconds, id);
+        db.update("UPDATE ai_item_output SET processing_stage=0 WHERE execution_id=?"
+                + " AND status='PENDING' AND processing_stage>0", id);
         return claimView(id);
     }
 
@@ -616,6 +621,33 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
     @Transactional
     public SampleFile resource(String workerKey, UUID executionId, UUID sampleId, long generation, UUID resourceId) {
         return nativeTasks.inputResource(data(workerKey, executionId, sampleId, generation), resourceId);
+    }
+
+    public enum SampleStage {
+        SAMPLE_READ(1), INFERENCE_STARTED(2), INFERENCE_COMPLETED(3);
+
+        private final int level;
+
+        SampleStage(int level) {
+            this.level = level;
+        }
+    }
+
+    @Transactional
+    public void recordProgress(String workerKey, UUID id, UUID sampleId, long generation, SampleStage stage) {
+        Map<String,Object> agent = agent(workerKey);
+        Map<String,Object> execution = one("SELECT * FROM ai_execution WHERE id=? FOR UPDATE", id);
+        checkLease(agent, execution, generation);
+        if (stage == null) throw error(422,"INVALID_REQUEST","缺少样本处理阶段");
+        Map<String,Object> sample = one(
+                "SELECT status, processing_stage FROM ai_item_output WHERE execution_id=? AND sample_id=?",
+                id, sampleId);
+        int current = ((Number) sample.get("processing_stage")).intValue();
+        if (stage.level <= current) return;
+        if (!"PENDING".equals(sample.get("status")) || stage.level != current + 1)
+            throw error(409,"SAMPLE_PROGRESS_CONFLICT","样本阶段已终结或顺序不正确");
+        db.update("UPDATE ai_item_output SET processing_stage=? WHERE execution_id=? AND sample_id=?",
+                stage.level, id, sampleId);
     }
 
     @Transactional
@@ -787,6 +819,14 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         return lowercase.startsWith("sk-") || lowercase.startsWith("bearer") ? null : value;
     }
 
+    private static boolean isOnlineRecordWorker(JsonNode capabilities) {
+        for (JsonNode binding : capabilities.path("onlineTemplates")) {
+            if (Set.of("structured-entity-extraction@1.0.0", "semi-structured-relation-annotation@1.0.0")
+                    .contains(binding.asText())) return true;
+        }
+        return false;
+    }
+
     private static String describeWorkerError(String code) {
         return switch (code) {
             case "MODEL_RESPONSE_INVALID_JSON" -> "模型服务返回的响应无法解析为 JSON。";
@@ -803,6 +843,12 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "MODEL_OUTPUT_WINDOW_INDEX_TYPE" -> "模型返回的窗口端点不是整数采样点编号。";
             case "MODEL_OUTPUT_WINDOW_INDEX_RANGE" -> "模型返回的窗口端点编号超出了样本时间轴范围。";
             case "MODEL_OUTPUT_WINDOW_INDEX_ORDER" -> "模型返回的窗口起点必须早于终点，不能相同或倒序。";
+            case "MODEL_OUTPUT_INVALID_ENTITIES" -> "模型返回的实体结构无效或包含重复标注。";
+            case "MODEL_OUTPUT_EMPTY_ENTITIES" -> "模型未返回实体，当前规范要求至少标注一个实体。";
+            case "MODEL_OUTPUT_INVALID_RELATIONS" -> "模型返回的关系结构无效。";
+            case "MODEL_OUTPUT_INVALID_RELATION_ENDPOINT" -> "模型返回的关系端点无效，请检查引用的原文字段或实体。";
+            case "MODEL_OUTPUT_EMPTY_RELATIONS" -> "模型未返回关系，当前规范要求至少标注一个关系。";
+            case "MODEL_OUTPUT_ENTITY_NOT_FOUND" -> "模型返回的实体文本、字段或出现次序与样本原文不一致。";
             case "MODEL_LABEL_UNMAPPED" -> "模型返回的标签不在本轮标注规范的候选标签中。";
             case "MODEL_OUTPUT_TOO_LARGE" -> "模型服务返回的响应超过 1 MiB 大小限制。";
             case "MODEL_OUTPUT_TRUNCATED" -> "模型因达到输出长度限制而截断了答案。";
@@ -1006,9 +1052,21 @@ WHERE r.status='OPEN' AND c.project_id=?
 
     private JsonNode execView(UUID id) {
         Map<String,Object> e = one(
-                "SELECT e.*,a.id AS agent_config_id,a.display_name AS agent_display_name"
-                        + " FROM ai_execution e LEFT JOIN ai_agent_config a ON a.actor_id=e.agent_actor_id"
-                        + " AND (a.model_version=e.model_version OR e.online_model IS NOT NULL) WHERE e.id=?",
+                """
+                SELECT e.*, a.id AS agent_config_id, a.display_name AS agent_display_name,
+                       stages.sample_read, stages.inference_running, stages.inference_completed
+                FROM ai_execution e
+                LEFT JOIN ai_agent_config a ON a.actor_id=e.agent_actor_id
+                    AND (a.model_version=e.model_version OR e.online_model IS NOT NULL)
+                CROSS JOIN LATERAL (
+                    SELECT count(*) FILTER (WHERE processing_stage>=1) AS sample_read,
+                           count(*) FILTER (WHERE processing_stage=2 AND status='PENDING'
+                               AND e.status='RUNNING' AND e.lease_until>CURRENT_TIMESTAMP) AS inference_running,
+                           count(*) FILTER (WHERE processing_stage=3) AS inference_completed
+                    FROM ai_item_output WHERE execution_id=e.id
+                ) stages
+                WHERE e.id=?
+                """,
                 id);
         long sampleCount = db.query("SELECT count(*) FROM round_item WHERE round_id=?", rs -> rs.next() ? rs.getLong(1) : 0L, e.get("round_id"));
         boolean terminal = TERMINAL.contains(e.get("status"));
@@ -1048,6 +1106,12 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("pendingCount", e.get("pending_count"));
         out.put("cancelledCount", e.get("cancelled_count"));
         out.put("resultSnapshotId", snapshotId);
+        out.put("stageProgress", Map.of(
+                "sampleReadCount", e.get("sample_read"),
+                "inferenceRunningCount", e.get("inference_running"),
+                "inferenceCompletedCount", e.get("inference_completed"),
+                "candidateCount", e.get("success_count"),
+                "resultsSummarized", snapshotId != null));
         out.put("errorSummary", Map.of("failedCount", e.get("failed_count"), "byCode", errors));
         out.put("retryOfExecutionId", e.get("retry_of_execution_id"));
         out.put("createdAt", e.get("created_at"));
@@ -1064,6 +1128,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("executionId", id);
         out.put("generation", e.get("generation"));
+        out.put("sampleProgressVersion", 1);
         out.put("annotatorProviderId", e.get("annotator_provider_id"));
         out.put("annotatorProviderVersion", e.get("annotator_provider_version"));
         out.put("annotatorType", e.get("annotator_type"));

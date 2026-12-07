@@ -79,6 +79,14 @@ public class AiWorkerController {
                 .contentLength(file.sizeBytes()).header("Cache-Control", "private, no-store").body(file.resource());
     }
 
+    @PutMapping("/executions/{executionId}/samples/{sampleId}/progress")
+    public ResponseEntity<Void> progress(
+            @RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
+            @PathVariable UUID executionId, @PathVariable UUID sampleId, @RequestBody ProgressRequest body) {
+        ai.recordProgress(workerKey, executionId, sampleId, body.generation(), body.stage());
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/executions/{executionId}/outputs/{sampleId}")
     public JsonNode output(@RequestHeader(value = "X-Worker-Key", required = false) String workerKey,
             @PathVariable UUID executionId, @PathVariable UUID sampleId, @RequestBody OutputRequest body) {
@@ -101,6 +109,7 @@ public class AiWorkerController {
 
     public record HeartbeatRequest(long generation) {}
     public record FinishRequest(long generation) {}
+    public record ProgressRequest(long generation, AiService.SampleStage stage) {}
     public record FailRequest(long generation, String errorCode, String errorMessage) {}
     public record OutputRequest(long generation, String status, JsonNode result, Double confidence,
                                 String errorCode, String errorMessage, AiService.ProviderError providerError) {}
