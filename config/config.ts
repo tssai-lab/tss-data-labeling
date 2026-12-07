@@ -29,6 +29,10 @@ const config: ReturnType<typeof defineConfig> = defineConfig({
       process.env.LABELING_GAP_MOCK === 'true'
         ? 'true'
         : 'false',
+    // Agent 安全平台经门户同源反代（/agent-security/），不直接暴露 8090；可在构建时覆盖。
+    'process.env.AGENT_SECURITY_URL':
+      process.env.AGENT_SECURITY_URL ||
+      'http://47.111.225.144/agent-security/',
   },
 
   history: {

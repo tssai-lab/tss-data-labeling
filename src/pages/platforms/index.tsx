@@ -3,12 +3,18 @@ import {
   ArrowRightOutlined,
   DeploymentUnitOutlined,
   EditOutlined,
+  SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { Link, useModel } from '@umijs/max';
 import { useEffect } from 'react';
 import { AvatarDropdown, AvatarName } from '@/components';
 import { redirectToLogin } from '@/utils/loginRedirect';
 import styles from './index.less';
+
+// Agent 安全平台经门户同源反代（/agent-security/），不直接暴露 8090。
+const AGENT_SECURITY_URL =
+  process.env.AGENT_SECURITY_URL ||
+  'http://47.111.225.144/agent-security/';
 
 export default function Platforms() {
   const { initialState } = useModel('@@initialState');
@@ -93,6 +99,29 @@ export default function Platforms() {
               <span>敬请期待</span>
             </div>
           </Link>
+          <a
+            href={AGENT_SECURITY_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`${styles.card} ${styles.security}`}
+          >
+            <div className={styles.cardTop}>
+              <SafetyCertificateOutlined />
+              <span className={styles.live}>可用</span>
+            </div>
+            <div className={styles.visual} aria-hidden="true">
+              <SafetyCertificateOutlined className={styles.shieldIcon} />
+            </div>
+            <div className={styles.cardBody}>
+              <small>AGENT SECURITY</small>
+              <h2>Agent 安全平台</h2>
+              <p>资产登记、运行时防护、红蓝对抗与审计</p>
+            </div>
+            <div className={styles.cardBottom}>
+              <span>进入安全平台</span>
+              <ArrowRightOutlined />
+            </div>
+          </a>
           <Link
             to="/label-projects"
             className={`${styles.card} ${styles.pending}`}
@@ -121,8 +150,8 @@ export default function Platforms() {
         </div>
       </section>
       <footer className={styles.footer}>
-        <span>TSS AI 平台 · 数据标注与模型训练</span>
-        <span>数据 · 标注 · 训练</span>
+        <span>TSS AI 平台 · 数据标注、模型训练与智能体安全</span>
+        <span>数据 · 标注 · 训练 · 安全</span>
       </footer>
     </main>
   );
