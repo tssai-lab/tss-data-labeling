@@ -570,7 +570,7 @@ export const ownerApi = {
     }),
   registerAgent: (
     body: {
-      taskType: 'IMAGE_CLASSIFICATION' | 'TIME_SERIES';
+      taskType: 'IMAGE_CLASSIFICATION' | 'TIME_SERIES' | 'SEMI_STRUCTURED';
       displayName: string;
       modelVersion: string;
       supportsReference: boolean;
