@@ -1,4 +1,4 @@
-import { LeftOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
+import { LeftOutlined, MenuFoldOutlined, MenuUnfoldOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
@@ -10,6 +10,8 @@ import {
   Space,
   Spin,
   Tag,
+  Table,
+  Tooltip,
   Typography,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -27,6 +29,7 @@ import type { DemoResult } from './NativeAi';
 import type { ReworkScope } from './NativePublish';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import ReviewAudit from './ReviewAudit';
+import { HelpHint } from './SpecSettingsUi';
 import { reviewStatusName, sampleName } from './resultDisplay';
 import ui from './workspaceUi.less';
 
@@ -74,6 +77,7 @@ export default function NativeReview({
     aiResults?.length ? 'AI' : 'HUMAN',
   );
   const [sampleFilter, setSampleFilter] = useState('ALL');
+  const [sampleListCollapsed, setSampleListCollapsed] = useState(false);
   const guard = useRef<() => boolean>(() => true);
   const run = (action: () => Promise<void>) =>
     guard.current() ? execute(action) : Promise.resolve();
@@ -158,12 +162,6 @@ export default function NativeReview({
     )[status || ''] || reviewStatusName(status);
   };
   const hasAnswer = (row: any) => hasProjectAnswer(row.result);
-  const totalCount = submission?.items.length || 0;
-  const answeredCount = submission?.items.filter(hasAnswer).length || 0;
-  const acceptedCount =
-    submission?.items.filter((row: any) =>
-      ['ACCEPT', 'MODIFY'].includes(statusFor(row)),
-    ).length || 0;
   const supersededItems = (submission?.items || []).filter(supersededFor);
   const unavailableItems = (submission?.items || []).filter(
     (row: any) => reviewLockedForSample(row) || sampleAccepted(row),
@@ -234,50 +232,38 @@ export default function NativeReview({
   return (
     <div className={ui.nativeReview}>
       {(Boolean(aiResults?.length) || aiSources.length > 0) && (
-        <Space>
-          <Button
-            type={resultSource === 'AI' ? 'primary' : 'default'}
-            onClick={() => {
-              if (guard.current()) setResultSource('AI');
-            }}
-          >
-            AI 候选结果
-          </Button>
-          {aiSources.length > 0 && (
-            <Select
-              aria-label="选择 AI 执行来源"
-              placeholder="选择模型批次"
-              value={selectedAiSource}
-              options={aiSources}
-              style={{ minWidth: 220 }}
-              onChange={(id) => {
-                if (guard.current()) {
-                  onSelectAiSource?.(id);
-                  setResultSource('AI');
-                }
-              }}
-            />
-          )}
-          <Button
-            type={resultSource === 'HUMAN' ? 'primary' : 'default'}
-            onClick={() => {
-              if (guard.current()) setResultSource('HUMAN');
-            }}
-          >
-            人工提交结果
-          </Button>
-        </Space>
+        <div className={ui.reviewSourceBar}>
+          <Space wrap>
+            <Button type={resultSource === 'AI' ? 'primary' : 'default'} onClick={() => { if (guard.current()) setResultSource('AI'); }}>AI 候选结果</Button>
+            <Button type={resultSource === 'HUMAN' ? 'primary' : 'default'} onClick={() => { if (guard.current()) setResultSource('HUMAN'); }}>人工提交结果</Button>
+            <HelpHint text={`AI 候选来自本轮后台执行。核查确认后会保存到项目；未完成的结果不可确认。${confidenceDescription ? ` ${confidenceDescription}` : ''}`} label="AI 核查说明" />
+          </Space>
+          {aiSources.length > 0 && <Select
+            aria-label="选择 AI 执行来源" placeholder="选择模型批次" value={selectedAiSource} options={aiSources}
+            className={ui.reviewAiSource}
+            onChange={(id) => { if (guard.current()) { onSelectAiSource?.(id); setResultSource('AI'); } }}
+          />}
+        </div>
       )}
       {resultSource === 'AI' && !aiResults?.length ? (
         <Alert type="info" message="该 AI 批次尚无可核查的候选结果" />
       ) : resultSource === 'AI' && aiResults?.length ? (
         <>
-          <Alert
-            type="info"
-            showIcon
-            message="AI 候选来自本轮后台执行。核查确认后会保存到项目；未完成的结果不可确认。"
-            description={confidenceDescription}
-          />
+          {aiSpecification && aiResults.some((row) => row.status === '需重标' && row.reviewable && row.resultId) && (
+            <div className={ui.reviewToolbar}>
+              <Tag color="orange">{aiResults.filter((row) => row.status === '需重标' && row.reviewable && row.resultId).length} 个样本待修正</Tag>
+              <Button disabled={locked || busy} onClick={() => {
+                if (!guard.current()) return;
+                const rows = aiResults.filter((row) => row.status === '需重标' && row.reviewable && row.resultId);
+                rework({
+                  ids: rows.map((row) => row.sample.sampleId),
+                  references: Object.fromEntries(rows.map((row) => [row.sample.sampleId, row.resultId!])),
+                  referenceKind: 'RESULT_CANDIDATE',
+                  specVersionId: aiSpecification.specVersionId,
+                });
+              }}>准备重标任务</Button>
+            </div>
+          )}
           <AiDemoReview
             key={selectedAiSource}
             projectId={project.projectId}
@@ -296,12 +282,13 @@ export default function NativeReview({
               <Empty description="尚无交回结果。领取并完成标注后，提交结果会显示在这里。" />
             </Card>
           ) : (
-            <>
-              <div className={ui.reviewSubmission}>
-                <div>
+            <Card className={ui.humanReviewPanel}>
+              <div className={ui.reviewBatchRow}>
+                <div className={ui.reviewSubmissionHeading}>
                   <strong>核查提交</strong>
                   <span>选择一个提交批次，查看样本结果并处理核查结论。</span>
                 </div>
+                <div className={ui.reviewBatchControls}>
                 <Select
                   aria-label="核查提交"
                   value={selected}
@@ -319,6 +306,10 @@ export default function NativeReview({
                     title: `提交编号：${row.submissionId}`,
                   }))}
                 />
+                  {sampleListCollapsed && <Tooltip title="展开样本列表">
+                    <Button icon={<MenuUnfoldOutlined />} aria-label="展开样本列表" aria-expanded={false} aria-controls="review-sample-list" onClick={() => setSampleListCollapsed(false)} />
+                  </Tooltip>}
+                </div>
               </div>
               {!submission ? (
                 <Card>
@@ -328,127 +319,62 @@ export default function NativeReview({
                 </Card>
               ) : (
                 <>
-                  <div className={ui.metrics}>
-                    {[
-                      ['ALL', '全部样本', totalCount],
-                      ['ANSWERED', '有答案', answeredCount],
-                      ['NO_ANSWER', '无答案', totalCount - answeredCount],
-                      ['ACCEPTED', '已确认', acceptedCount],
-                    ].map(([key, label, value]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        className={ui.metric}
-                        aria-pressed={sampleFilter === key}
-                        onClick={() =>
-                          setSampleFilter((current) =>
-                            current === key ? 'ALL' : String(key),
-                          )
-                        }
-                      >
-                        <span>{label}</span>
-                        <strong>{value}</strong>
-                      </button>
-                    ))}
-                  </div>
-                  <div className={ui.resultsTools}>
-                    <span>统计基于当前提交 · 点击卡片筛选样本</span>
-                    {reworkItems.length > 0 && (
-                      <Space wrap>
-                        <Tag color="orange">{reworkItems.length} 个样本待修正</Tag>
-                        <Button onClick={prepareRework} disabled={locked || busy}>
-                          准备重标任务
-                        </Button>
-                      </Space>
-                    )}
-                  </div>
-                  <div className={ui.nativeReviewGrid}>
-                    <Card
-                      className={ui.reviewPanel}
-                      title="样本列表"
-                      extra={
-                        <Space wrap>
-                          <Select
-                            aria-label="按核查状态筛选"
-                            size="small"
-                            value={sampleFilter}
-                            onChange={setSampleFilter}
-                            options={[
-                              { value: 'ALL', label: '全部状态' },
-                              { value: 'ANSWERED', label: '有答案' },
-                              { value: 'NO_ANSWER', label: '无答案' },
-                              { value: 'ACCEPTED', label: '已确认' },
-                              { value: 'NEEDS_REVISION', label: '待修正' },
-                            ]}
-                          />
-                          <Button
-                            size="small"
-                            aria-label="刷新结果"
-                            title="刷新结果"
-                            icon={<ReloadOutlined />}
-                            disabled={busy}
-                            onClick={() => {
-                              if (guard.current()) {
-                                setReload((value) => value + 1);
-                                refresh();
-                              }
-                            }}
-                          />
-                        </Space>
-                      }
+                  {reworkItems.length > 0 && <div className={ui.reviewReworkActions}>
+                    <Tag color="orange">{reworkItems.length} 个样本待修正</Tag>
+                    <Button onClick={prepareRework} disabled={locked || busy}>准备重标任务</Button>
+                  </div>}
+                  <div className={`${ui.nativeReviewGrid} ${sampleListCollapsed ? ui.reviewGridCollapsed : ''}`}>
+                    {!sampleListCollapsed && <Card
+                      id="review-sample-list" role="region" aria-label="样本列表"
+                      className={`${ui.reviewPanel} ${ui.reviewListPanel}`}
+                      title={<Tooltip title="折叠样本列表">
+                        <Button size="small" icon={<MenuFoldOutlined />} aria-label="折叠样本列表" aria-expanded aria-controls="review-sample-list" onClick={() => setSampleListCollapsed(true)} />
+                      </Tooltip>}
+                      extra={<Tooltip title="刷新结果">
+                        <Button size="small" aria-label="刷新结果" icon={<ReloadOutlined />} disabled={busy}
+                          onClick={() => { if (guard.current()) { setReload((value) => value + 1); refresh(); } }} />
+                      </Tooltip>}
                     >
-                      <div className={ui.reviewSampleList}>
-                        {visibleItems.map((row: any) => {
-                          const action = statusFor(row);
-                          const superseded = supersededFor(row);
-                          const status = statusLabel(action, superseded);
-                          return (
-                            <button
-                              key={row.sampleId}
-                              type="button"
-                              className={ui.reviewSample}
-                              aria-current={row.sampleId === sampleId}
-                              onClick={() => changeSample(row.sampleId)}
-                            >
-                              <span className={ui.reviewSampleName}>
-                                {displaySample(row)}
-                              </span>
-                              <span className={ui.reviewSampleMeta}>
-                                <span>
-                                  {hasAnswer(row) ? '有答案' : '无答案'}
-                                </span>
-                                <Tag
-                                  color={
-                                    superseded
-                                      ? 'default'
-                                      : ['ACCEPT', 'MODIFY'].includes(action)
-                                        ? 'green'
-                                        : action === 'REJECT'
-                                          ? 'orange'
-                                          : 'blue'
-                                  }
-                                >
-                                  {status}
-                                </Tag>
-                              </span>
-                            </button>
-                          );
-                        })}
-                        {!visibleItems.length && (
-                          <Empty
-                            image={Empty.PRESENTED_IMAGE_SIMPLE}
-                            description="没有符合条件的样本"
-                          />
-                        )}
-                      </div>
-                    </Card>
+                      <Table<any>
+                        className={ui.reviewSampleTable}
+                        rowKey="sampleId" size="small" pagination={false} dataSource={visibleItems}
+                        scroll={{ x: 290, y: 'min(62vh, 590px)' }}
+                        rowClassName={(row) => row.sampleId === sampleId ? ui.reviewSelectedRow : ''}
+                        onRow={(row) => ({ onClick: () => changeSample(row.sampleId) })}
+                        onChange={(_pagination, filters) => { if (guard.current()) setSampleFilter(String(filters.status?.[0] || 'ALL')); }}
+                        locale={{ emptyText: '没有符合条件的样本' }}
+                        columns={[
+                          { title: '样本', ellipsis: true, render: (_, row) => <div className={ui.reviewTableSample}>
+                            <button type="button" className={ui.reviewSampleLink} title={displaySample(row)} disabled={busy}
+                              aria-current={row.sampleId === sampleId ? 'true' : undefined}
+                              onClick={(event) => { event.stopPropagation(); changeSample(row.sampleId); }}>{displaySample(row)}</button>
+                            <Typography.Text type="secondary">{hasAnswer(row) ? '有答案' : '无答案'}</Typography.Text>
+                          </div> },
+                          { title: '状态', key: 'status', width: 116, filterMultiple: false,
+                            filteredValue: sampleFilter === 'ALL' ? null : [sampleFilter],
+                            filters: [
+                              { text: '有答案', value: 'ANSWERED' },
+                              { text: '无答案', value: 'NO_ANSWER' },
+                              { text: '已确认', value: 'ACCEPTED' },
+                              { text: '待修正', value: 'NEEDS_REVISION' },
+                            ],
+                            render: (_, row) => {
+                              const action = statusFor(row);
+                              const superseded = supersededFor(row);
+                              return <Tag color={superseded ? 'default' : ['ACCEPT', 'MODIFY'].includes(action) ? 'green' : action === 'REJECT' ? 'orange' : 'blue'}>{statusLabel(action, superseded)}</Tag>;
+                            },
+                          },
+                        ]}
+                      />
+                    </Card>}
                     <Card
-                      className={ui.reviewPanel}
-                      title="样本数据预览"
+                      className={`${ui.reviewPanel} ${ui.reviewDataPanel}`}
+                      title="样本数据"
                       extra={item ? displaySample(item) : undefined}
                     >
                       {item && version ? (
                         <ProjectSampleEditor
+                          compact
                           project={project}
                           version={version}
                           key={`${sampleId}:${editing}:${reload}`}
@@ -751,7 +677,7 @@ export default function NativeReview({
                   </div>
                 </>
               )}
-            </>
+            </Card>
           )}
         </>
       )}

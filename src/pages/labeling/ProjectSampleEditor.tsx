@@ -25,10 +25,12 @@ export default function ProjectSampleEditor({
   result,
   onSave,
   onGuard,
+  compact = false,
 }: {
   project: NativeProject;
   version: NativeSpec;
   sampleId: string;
+  compact?: boolean;
   result?: any;
   onSave?: (result: any) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
@@ -156,6 +158,7 @@ export default function ProjectSampleEditor({
   if (!legacy && ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(templateId)) {
     const structured = templateId === 'structured-entity-extraction';
     return <RecordDataEditor
+      compact={compact}
       path={`/projects/${project.projectId}/samples/${sampleId}/data`}
       mode={structured ? 'entity' : 'relation'}
       result={nativeEditorResult(result)}

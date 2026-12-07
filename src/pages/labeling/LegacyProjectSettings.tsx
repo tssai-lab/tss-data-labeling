@@ -1,5 +1,7 @@
-import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { LabelDefinitionEditor } from './LabelDefinitionEditor';
+import { CompletionRule, InlineHeading, SpecSaveButton, SpecSection, specificationVersionNote } from './SpecSettingsUi';
 import { operationKey, post, type Label } from '@/services/labeling';
 import type {
   NativeProject,
@@ -126,11 +128,8 @@ export default function LegacyProjectSettings({
   return (
     <Card title="标注设置" className={styles.specSettings}>
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
-        <div className={styles.specLead}>
-          <Typography.Text strong>配置本项目的标注规范</Typography.Text>
-          <Typography.Text type="secondary">
-            保存后会生成新的规范版本，已发布任务继续使用原版本。
-          </Typography.Text>
+        <SpecSection>
+          <InlineHeading title="配置标注规范" description={specificationVersionNote} />
           <Select
             aria-label="选择要编辑的规范版本"
             value={version?.specVersionId}
@@ -141,7 +140,7 @@ export default function LegacyProjectSettings({
               label: `第 ${spec.versionNo} 版`,
             }))}
           />
-        </div>
+        </SpecSection>
         {error && <Alert type="error" showIcon message={error} />}
         <BusinessTemplatePicker
           project={project} samples={samples}
@@ -161,57 +160,13 @@ export default function LegacyProjectSettings({
             dirty.current = true;
           }}
         />
-        <div className={styles.specField}>
-          <Typography.Title level={5}>标签设置</Typography.Title>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {labels.map((label, index) => (
-              <Space key={label.id}>
-                <Input
-                  aria-label={`标签 ${index + 1}`}
-                  value={label.name}
-                  disabled={locked || saving}
-                  onChange={(event) => {
-                    dirty.current = true;
-                    setPresetId(undefined);
-                    setLabels((current) =>
-                      current.map((item) =>
-                        item.id === label.id
-                          ? { ...item, name: event.target.value }
-                          : item,
-                      ),
-                    );
-                  }}
-                />
-                <Button
-                  disabled={locked || saving}
-                  onClick={() => {
-                    dirty.current = true;
-                    setPresetId(undefined);
-                    setLabels((current) =>
-                      current.filter((item) => item.id !== label.id),
-                    );
-                  }}
-                >
-                  删除
-                </Button>
-              </Space>
-            ))}
-          </Space>
-          <Button
-            style={{ marginTop: 12 }}
-            disabled={locked || saving}
-            onClick={() => {
-              dirty.current = true;
-              setPresetId(undefined);
-              setLabels((current) => [
-                ...current,
-                { id: `label_${operationKey()}`, name: '' },
-              ]);
-            }}
-          >
-            添加标签
-          </Button>
-        </div>
+        <SpecSection>
+          <InlineHeading title="保存新规范" description="修改标签和标注说明后，保存为新的规范版本。" hover />
+          <div className={styles.specField}>
+            <LabelDefinitionEditor title="标签设置" labels={labels} disabled={locked || saving}
+              createId={() => `label_${operationKey()}`}
+              onChange={(next) => { dirty.current = true; setPresetId(undefined); setLabels(next); }} />
+          </div>
         <div className={styles.specField}>
           <Typography.Title level={5}>标注说明</Typography.Title>
           <Input.TextArea
@@ -225,21 +180,12 @@ export default function LegacyProjectSettings({
               setInstructions(event.target.value);
             }}
           />
-          <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => {
-            dirty.current = true;
-            setAllowEmpty(event.target.checked);
-          }}>允许提交无标注结果</Checkbox>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
+          <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => {
+            dirty.current = true; setAllowEmpty(checked);
+          }} />
         </div>
-        <Button
-          type="primary"
-          disabled={locked || !valid || unchanged}
-          loading={saving}
-          onClick={() => void save()}
-        >
-          保存为新规范版本
-        </Button>
-        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
+        <SpecSaveButton locked={locked} valid={valid} unchanged={unchanged} saving={saving} onSave={() => void save()} />
+        </SpecSection>
         <section className={styles.specEditorSection}>
           <div className={styles.specSectionHeader}>
             <Typography.Text strong>标注界面预览</Typography.Text>

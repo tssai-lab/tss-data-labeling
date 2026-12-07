@@ -4,14 +4,14 @@ import type { Selection, SelectionItem } from '@/services/labelingWorkflow';
 import type { ReworkScope } from './publicationFlow';
 
 type WizardState<Receipt> = {
-  selected: string[]; human: boolean; ai: boolean; reopen: boolean;
+  selected: string[]; human: boolean; ai: boolean; aiUseReference: boolean; reopen: boolean;
   size: number; people: number; instructions: string; chosenAgents: string[];
   step: number; snapshot?: Selection; frozen: SelectionItem[];
   frozenAcceptedCount: number; receipt?: Receipt; error: string; epoch: number;
 };
-const configurationKeys = new Set(['selected', 'human', 'ai', 'reopen', 'size', 'people', 'instructions', 'chosenAgents']);
+const configurationKeys = new Set(['selected', 'human', 'ai', 'aiUseReference', 'reopen', 'size', 'people', 'instructions', 'chosenAgents']);
 function initialState<Receipt>(selected: string[]): WizardState<Receipt> {
-  return { selected, human: true, ai: false, reopen: false, size: 5, people: 1,
+  return { selected, human: true, ai: false, aiUseReference: false, reopen: false, size: 5, people: 1,
     instructions: '', chosenAgents: [], step: 0, frozen: [], frozenAcceptedCount: 0, error: '', epoch: 0 };
 }
 type Action<Receipt> = { type: 'reset'; selected: string[] }
@@ -38,6 +38,11 @@ export function usePublicationWizard<Receipt>({ projectId, specVersionId, initia
   const [state, dispatch] = useReducer(reduce<Receipt>, initialState<Receipt>(rework?.ids || initialSelection || []));
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const attempts = useRef(new Map<string, string>());
   const identity = JSON.stringify([projectId, specVersionId, initialSelection || [], rework]);
   const latest = useRef({ identity, epoch: state.epoch });
@@ -57,7 +62,7 @@ export function usePublicationWizard<Receipt>({ projectId, specVersionId, initia
     if (lock.current) return;
     lock.current = true; setBusy(true); setter('error')('');
     const epoch = state.epoch;
-    const isCurrent = () => latest.current.identity === identity && latest.current.epoch === epoch;
+    const isCurrent = () => mounted.current && latest.current.identity === identity && latest.current.epoch === epoch;
     try { await action(isCurrent); }
     catch (reason) {
       if (!isCurrent()) return;
@@ -65,11 +70,11 @@ export function usePublicationWizard<Receipt>({ projectId, specVersionId, initia
       const missing = operation === '联合发布' && problem?.status === 404 && problem?.code === 'RESOURCE_NOT_FOUND';
       setter('error')(missing ? `联合发布接口或资源未找到，请核对标注服务的 V28 联合发布接口及 V45 扩展、项目和固定范围。${describeLabelingError(reason)}`
         : `${operation}失败：${describeLabelingError(reason)}`);
-    } finally { lock.current = false; setBusy(false); }
+    } finally { lock.current = false; if (mounted.current) setBusy(false); }
   };
   return { ...state, busy, execute, attemptKey,
     returnTo: (step: number) => dispatch({ type: 'return', step }),
-    setSelected: setter('selected'), setHuman: setter('human'), setAi: setter('ai'), setReopen: setter('reopen'),
+    setSelected: setter('selected'), setHuman: setter('human'), setAi: setter('ai'), setAiUseReference: setter('aiUseReference'), setReopen: setter('reopen'),
     setSize: setter('size'), setPeople: setter('people'), setInstructions: setter('instructions'), setChosenAgents: setter('chosenAgents'),
     setStep: setter('step'), setSnapshot: setter('snapshot'), setFrozen: setter('frozen'),
     setFrozenAcceptedCount: setter('frozenAcceptedCount'), setReceipt: setter('receipt'), setError: setter('error') };

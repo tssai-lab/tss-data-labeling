@@ -1,5 +1,7 @@
-import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { LabelDefinitionEditor } from './LabelDefinitionEditor';
+import { CompletionRule, InlineHeading, SpecSaveButton, SpecSection, specificationVersionNote } from './SpecSettingsUi';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
@@ -90,15 +92,14 @@ export default function TimeSeriesWindowSpecSettings({
     <Card title="标注设置">
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
         {locked ? <Alert type="info" showIcon message="当前项目只读" description="标注规范仅供查看，不能修改。" /> : (
-          <div>
-            <Typography.Text strong>配置本项目的标注规范</Typography.Text>
-            <Typography.Paragraph type="secondary">新规范使用平台自有的时序窗口格式和编辑器。旧版 Label Studio XML 规范已停用，不再提供查看或编辑入口。</Typography.Paragraph>
+          <SpecSection>
+            <InlineHeading title="配置标注规范" description={specificationVersionNote} />
             <Space>
               <Typography.Text>正在编辑</Typography.Text>
               <Select aria-label="选择要编辑的规范版本" style={{ minWidth: 180 }} value={version?.specVersionId} placeholder="尚未保存规范" disabled={!specVersions.length} onChange={onVersionChange}
                 options={specVersions.filter((item) => item.schemaVersion !== 'label-studio-v1').map((item) => ({ value: item.specVersionId, label: `第 ${item.versionNo} 版` }))} />
             </Space>
-          </div>
+          </SpecSection>
         )}
 
         <BusinessTemplatePicker
@@ -117,30 +118,20 @@ export default function TimeSeriesWindowSpecSettings({
             dirty.current = true;
           }}
         />
-        <section>
-          <Typography.Title level={5}>窗口标签</Typography.Title>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {labels.map((label, index) => <Space key={label.id}>
-              <Input aria-label={`窗口标签 ${index + 1}`} value={label.name} disabled={locked || saving}
-                onChange={(event) => updateLabels(labels.map((item) => item.id === label.id ? { ...item, name: event.target.value } : item))} />
-              <Button disabled={locked || saving} onClick={() => updateLabels(labels.filter((item) => item.id !== label.id))}>删除</Button>
-            </Space>)}
-          </Space>
-          <Button style={{ marginTop: 12 }} disabled={locked || saving} onClick={() => updateLabels([...labels, { id: `label-${operationKey()}`, name: '' }])}>添加标签</Button>
-        </section>
+        <SpecSection>
+          <InlineHeading title="保存新规范" description="修改标签和标注说明后，保存为新的规范版本。" hover />
+          <LabelDefinitionEditor title="窗口标签" labels={labels} disabled={locked || saving}
+            createId={() => `label-${operationKey()}`} onChange={updateLabels} />
 
         <section>
           <Typography.Title level={5}>标注说明</Typography.Title>
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4}
             onChange={(event) => { dirty.current = true; setInstructions(event.target.value); setPresetId(undefined); }} />
-          <Space direction="vertical" style={{ marginTop: 12 }}>
-            <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
-          </Space>
+          <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => { dirty.current = true; setAllowEmpty(checked); }} />
         </section>
 
-        {!locked && <Button type="primary" disabled={!valid || saving || unchanged} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
-        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
+        {!locked && <SpecSaveButton valid={valid} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
+        </SpecSection>
 
         <section>
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
