@@ -94,6 +94,44 @@ test('structured AI review opens the source and frozen candidate without changin
   r.dispose();
 });
 
+test('semi-structured AI review shows the relation and opens its source in relation mode', () => {
+  const sample = {
+    sampleId: 'record-1', sourcePath: 'records.jsonl#row-1',
+    metadata: { record: { person: '周予清', company: { name: '云岫智造' } } },
+  };
+  const result = {
+    schemaVersion: 'semi-structured-relation-result@1.0.0', entities: [],
+    relations: [{ from: '/person', to: '/company/name', labelId: 'works_for' }],
+  };
+  const labels = [{ id: 'works_for', name: '任职于' }];
+  const row = { sample, entityResult: result, label: '任职于', status: '待核查', reviewable: true };
+  const r = renderHooks(new URL('./AiDemoReview.tsx', import.meta.url), {
+    projectId: 'project', results: [row], specification: { taskType: 'SEMI_STRUCTURED', labels },
+    onChange() { assert.fail('Opening the preview must not change the result'); },
+  }, {
+    antd: {
+      App: { useApp: () => ({ message: { error() {} } }) },
+      Button: 'Button', Card: 'Card', Input: 'Input', Modal: 'Modal', Space: 'Space', Table: 'Table', Tag: 'Tag',
+      Typography: { Paragraph: 'Paragraph', Text: 'Text' },
+    },
+    './workspaceUi.less': { default: {} },
+    './RecordDataEditor': { default: 'RecordDataEditor' },
+    '@/services/labeling': { describeLabelingError: (error) => error.message },
+  });
+  r.render();
+  const columns = r.nodes('Table')[0].props.columns;
+  const relation = columns.find(({ title }) => title === 'AI 候选关系');
+  assert.match(text(relation.render(row.label, row)), /周予清 → 任职于 → 云岫智造/);
+  columns.find(({ title }) => title === '样本').render(null, row).props.onClick();
+  r.render();
+  const [preview] = r.nodes('RecordDataEditor');
+  assert.equal(preview.props.mode, 'relation');
+  assert.equal(preview.props.result, result);
+  assert.equal(preview.props.relationLabels, labels);
+  assert.equal(preview.props.readOnly, true);
+  r.dispose();
+});
+
 test('AI execution renders reported stage progress and supports older batch responses', () => {
   const props = {
     project: { projectId: 'p' }, samples: [], results: [], progress: 25,

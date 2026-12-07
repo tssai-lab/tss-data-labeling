@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatAiCandidateLabel, formatAiEntityMentions } from './aiCandidateLabel.mjs';
+import { formatAiCandidateLabel, formatAiEntityMentions, formatAiRelationMentions } from './aiCandidateLabel.mjs';
 
 test('resolves stored labels by the result control and the supplied spec version', () => {
   const regions = [
@@ -54,4 +54,22 @@ test('displays entity text from frozen record positions and preserves repeated m
     { id: 'e3', text: '人物：周予清' },
   ]);
   assert.deepEqual(formatAiEntityMentions(entities, undefined, labels), []);
+});
+
+test('shows relations with field and entity endpoints from the source record', () => {
+  const record = { person: { name: '周予清' }, description: '😀云岫智造', founded: 2009 };
+  const labels = [{ id: 'works_for', name: '任职于' }, { id: 'founded', name: '成立于' }];
+  const result = {
+    schemaVersion: 'semi-structured-relation-result@1.0.0',
+    entities: [{ id: 'company', path: '/description', start: 2, end: 6, labelId: 'org' }],
+    relations: [
+      { from: '/person/name', to: 'company', labelId: 'works_for' },
+      { from: 'company', to: '/founded', labelId: 'founded' },
+    ],
+  };
+  assert.equal(formatAiCandidateLabel(result, {}, labels), '任职于、成立于');
+  assert.deepEqual(formatAiRelationMentions(result, record, labels).map(({ text }) => text), [
+    '周予清 → 任职于 → 云岫智造', '云岫智造 → 成立于 → 2009',
+  ]);
+  assert.equal(formatAiCandidateLabel({ ...result, relations: [] }, {}, labels), '无关系');
 });

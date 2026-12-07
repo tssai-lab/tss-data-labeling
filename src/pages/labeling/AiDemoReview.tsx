@@ -12,6 +12,7 @@ import {
 } from 'antd';
 import { useId, useState } from 'react';
 import { describeLabelingError } from '@/services/labeling';
+import { formatAiRelationMentions } from '@/services/aiCandidateLabel.mjs';
 import type { NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import RecordDataEditor from './RecordDataEditor';
 import type { DemoResult } from './NativeAi';
@@ -75,6 +76,8 @@ export default function AiDemoReview({
   const preview = results.find(
     (row) => row.sample.sampleId === previewSampleId && row.entityResult,
   );
+  const isRelation = specification?.taskType === 'SEMI_STRUCTURED' ||
+    results.some((row) => row.entityResult?.schemaVersion === 'semi-structured-relation-result@1.0.0');
   const [reason, setReason] = useState('');
   const [lower, setLower] = useState('0.5');
   const [upper, setUpper] = useState('0.8');
@@ -187,11 +190,16 @@ export default function AiDemoReview({
             ellipsis: true,
           },
           {
-            title: 'AI 候选标签',
+            title: isRelation ? 'AI 候选关系' : 'AI 候选标签',
             dataIndex: 'label',
             render: (value: string, row) => (
               <Space direction="vertical" size={2}>
-                <strong className={ui.aiDemoLabel}>{value}</strong>
+                {isRelation && row.entityResult?.relations.length ? (
+                  formatAiRelationMentions(row.entityResult, row.sample.metadata.record, specification?.labels)
+                    .map(({ id, text }) => <span key={id}>{text}</span>)
+                ) : (
+                  <strong className={ui.aiDemoLabel}>{value}</strong>
+                )}
                 {row.rationale && (
                   <details>
                     <summary>判断依据</summary>
@@ -258,10 +266,11 @@ export default function AiDemoReview({
         >
           <RecordDataEditor
             path={`/projects/${projectId}/samples/${preview.sample.sampleId}/data`}
-            mode="entity"
+            mode={isRelation ? 'relation' : 'entity'}
             result={preview.entityResult}
             resultSchemaId={preview.entityResult.schemaVersion}
             entityLabels={specification?.editorConfig?.entityLabels ?? specification?.labels}
+            relationLabels={isRelation ? specification?.labels : undefined}
             readOnly
           />
         </Modal>

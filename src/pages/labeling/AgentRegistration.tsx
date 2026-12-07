@@ -3,10 +3,16 @@ import { useState } from 'react';
 import { ownerApi } from '@/services/labelingOwner';
 import useOwnerAction from './useOwnerAction';
 
+const agentTaskTypes = {
+  IMAGE_CLASSIFICATION: { label: '图片分类', onlineLabel: '图像分类', template: 'image-classification@1.0.0' },
+  TIME_SERIES: { label: '时序标注', onlineLabel: '时序窗口标注', template: 'time-series-window@2.0.0' },
+  SEMI_STRUCTURED: { label: '半结构化关系标注', onlineLabel: '半结构化关系标注', template: 'semi-structured-relation-annotation@1.0.0' },
+} as const;
+
 export default function AgentRegistration() {
   const action = useOwnerAction();
   const [taskType, setTaskType] = useState<
-    'IMAGE_CLASSIFICATION' | 'TIME_SERIES'
+    keyof typeof agentTaskTypes
   >('IMAGE_CLASSIFICATION');
   const [name, setName] = useState(''),
     [model, setModel] = useState(''),
@@ -26,11 +32,7 @@ export default function AgentRegistration() {
       ...(online
         ? {
             capabilities: {
-              onlineTemplates: [
-                taskType === 'IMAGE_CLASSIFICATION'
-                  ? 'image-classification@1.0.0'
-                  : 'time-series-window@2.0.0',
-              ],
+              onlineTemplates: [agentTaskTypes[taskType].template],
             },
           }
         : {}),
@@ -61,12 +63,10 @@ export default function AgentRegistration() {
           onChange={(value) => {
             setTaskType(value);
             setOnline(false);
+            if (value === 'SEMI_STRUCTURED') setReference(false);
           }}
           disabled={action.busy}
-          options={[
-            { value: 'IMAGE_CLASSIFICATION', label: '图片分类' },
-            { value: 'TIME_SERIES', label: '时序标注' },
-          ]}
+          options={Object.entries(agentTaskTypes).map(([value, { label }]) => ({ value, label }))}
         />
         <Input
           aria-label="Agent 显示名称"
@@ -94,7 +94,7 @@ export default function AgentRegistration() {
         />
         <Checkbox
           checked={supportsReference}
-          disabled={action.busy}
+          disabled={action.busy || taskType === 'SEMI_STRUCTURED'}
           onChange={(e) => setReference(e.target.checked)}
         >
           支持固定候选参考
@@ -104,9 +104,7 @@ export default function AgentRegistration() {
           disabled={action.busy}
           onChange={(e) => setOnline(e.target.checked)}
         >
-          {taskType === 'IMAGE_CLASSIFICATION'
-            ? 'Worker 支持在线图像分类'
-            : 'Worker 支持在线时序窗口标注'}
+          Worker 支持在线{agentTaskTypes[taskType].onlineLabel}
         </Checkbox>
         <Input.TextArea
           aria-label="Agent 置信度说明"
@@ -119,7 +117,7 @@ export default function AgentRegistration() {
         <Button
           type="primary"
           loading={action.busy}
-          disabled={!name.trim() || !model.trim() || !workerKey}
+          disabled={!name.trim() || !model.trim() || !workerKey || (taskType === 'SEMI_STRUCTURED' && !online)}
           onClick={() => void register()}
         >
           注册 Agent

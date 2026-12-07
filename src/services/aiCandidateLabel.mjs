@@ -11,13 +11,36 @@ function readRecordField(record, path) {
   return value;
 }
 
+function readEntityText(record, { path, start, end }) {
+  const field = readRecordField(record, path);
+  if (typeof field !== 'string' || !Number.isInteger(start) || !Number.isInteger(end)
+      || start < 0 || start >= end || end > field.length) return undefined;
+  return field.slice(start, end);
+}
+
 export function formatAiEntityMentions(entities, record, labels = []) {
-  return entities.flatMap(({ id, path, start, end, labelId }) => {
-    const field = readRecordField(record, path);
-    if (typeof field !== 'string' || !Number.isInteger(start) || !Number.isInteger(end)
-        || start < 0 || start >= end || end > field.length) return [];
+  return entities.flatMap((entity) => {
+    const { id, labelId } = entity;
+    const text = readEntityText(record, entity);
+    if (text === undefined) return [];
     const label = labels.find(({ id }) => id === labelId)?.name || labelId;
-    return [{ id, text: `${label}：${field.slice(start, end)}` }];
+    return [{ id, text: `${label}：${text}` }];
+  });
+}
+
+export function formatAiRelationMentions(result, record, labels = []) {
+  const entities = new Map(result.entities.map((entity) => [entity.id, entity]));
+  function endpointText(endpoint) {
+    const entity = entities.get(endpoint);
+    if (entity) return readEntityText(record, entity) ?? entity.path;
+    const field = readRecordField(record, endpoint);
+    return typeof field === 'string' || typeof field === 'number' || typeof field === 'boolean'
+      ? String(field)
+      : endpoint;
+  }
+  return result.relations.map(({ from, to, labelId }, index) => {
+    const label = labels.find(({ id }) => id === labelId)?.name || labelId;
+    return { id: String(index), text: `${endpointText(from)} → ${label} → ${endpointText(to)}` };
   });
 }
 
@@ -29,6 +52,11 @@ export function formatAiCandidateLabel(candidate, parsedConfig = {}, labels = []
     const names = candidate.windows.map(({ labelId }) =>
       labels.find((label) => label.id === labelId)?.name || labelId);
     return [...new Set(names)].join('、') || '无标注窗口';
+  }
+  if (candidate?.schemaVersion === 'semi-structured-relation-result@1.0.0' && Array.isArray(candidate.relations)) {
+    const names = candidate.relations.map(({ labelId }) =>
+      labels.find((label) => label.id === labelId)?.name || labelId);
+    return [...new Set(names)].join('、') || '无关系';
   }
   if (Array.isArray(candidate?.entities)) {
     const names = candidate.entities.map(({ labelId }) =>

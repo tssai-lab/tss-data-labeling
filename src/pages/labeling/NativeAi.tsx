@@ -151,6 +151,7 @@ export default function NativeAi({
         instructions={execution.instructions}
         versionNo={version?.versionNo}
         specLabels={project.taskType === 'STRUCTURED' ? version?.editorConfig?.entityLabels ?? version?.labels : version?.labels}
+        entityLabels={version?.editorConfig?.entityLabels ?? version?.labels}
         onReview={onReview}
       />
     );

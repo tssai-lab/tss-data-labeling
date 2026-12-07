@@ -11,7 +11,7 @@ import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import type { AiStageProgress } from '@/services/labelingOwner';
 import type { NativeProject, NativeSample } from '@/services/nativeLabeling';
-import { formatAiEntityMentions } from '@/services/aiCandidateLabel.mjs';
+import { formatAiEntityMentions, formatAiRelationMentions } from '@/services/aiCandidateLabel.mjs';
 import ui from './aiExecution.less';
 import type { DemoResult } from './NativeAi';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
@@ -130,6 +130,7 @@ export default function AiExecutionShowcase({
   instructions,
   versionNo,
   specLabels,
+  entityLabels,
   onReview,
   demonstration = false,
   onStart,
@@ -148,6 +149,7 @@ export default function AiExecutionShowcase({
   instructions: string;
   versionNo?: number;
   specLabels?: readonly { id: string; name: string }[];
+  entityLabels?: readonly { id: string; name: string }[];
   onReview?: () => void;
   demonstration?: boolean;
   onStart?: () => void;
@@ -209,21 +211,27 @@ export default function AiExecutionShowcase({
     project.taskType,
   );
   const isStructured = project.taskType === 'STRUCTURED';
+  const isRelation = project.taskType === 'SEMI_STRUCTURED';
+  const isRecord = isStructured || isRelation;
+  const candidateHeading = isRelation ? 'AI 候选关系' : isStructured ? 'AI 候选实体' : 'AI 候选标签';
   const image = useAiSampleImage(
     project.projectId,
     focused?.sampleId,
     focused?.mediaType,
-    !isTimeSeries && !isStructured && !demonstration,
+    !isTimeSeries && !isRecord && !demonstration,
   );
   const sampleName = (sample: NativeSample): string =>
     (sample.sampleId === focused?.sampleId && image.fileName) ||
     aiSampleName(sample);
 
-  const renderEntityCandidates = (row: DemoResult, surface: 'table' | 'output') => {
-    const entities = row.entityResult?.entities;
-    if (!entities) return '暂无候选';
-    if (!entities.length) return <Tag color="blue">无实体</Tag>;
-    const mentions = formatAiEntityMentions(entities, row.sample.metadata.record, specLabels);
+  const renderRecordCandidates = (row: DemoResult, surface: 'table' | 'output') => {
+    const result = row.entityResult;
+    if (!result) return '暂无候选';
+    const items = isRelation ? result.relations : result.entities;
+    if (!items.length) return <Tag color="blue">{isRelation ? '无关系' : '无实体'}</Tag>;
+    const mentions = isRelation
+      ? formatAiRelationMentions(result, row.sample.metadata.record, specLabels)
+      : formatAiEntityMentions(result.entities, row.sample.metadata.record, specLabels);
     if (!mentions.length) return '实体原文不可用';
     const visibleCount = 4;
     const extraCount = mentions.length - visibleCount;
@@ -289,7 +297,7 @@ export default function AiExecutionShowcase({
               <span>01 / 样本输入</span>
               <small>{samples.length} 个样本</small>
             </div>
-            {(isTimeSeries || isStructured) && focused && !demonstration ? (
+            {(isTimeSeries || isRecord) && focused && !demonstration ? (
               <div
                 key={focused.sampleId}
                 className={ui.scrollablePreview}
@@ -307,10 +315,11 @@ export default function AiExecutionShowcase({
                 ) : (
                   <RecordDataEditor
                     path={`/projects/${project.projectId}/samples/${focused.sampleId}/data`}
-                    mode="entity"
+                    mode={isRelation ? 'relation' : 'entity'}
                     result={candidate?.entityResult}
-                    resultSchemaId="structured-entity-result@1.0.0"
-                    entityLabels={specLabels}
+                    resultSchemaId={isRelation ? 'semi-structured-relation-result@1.0.0' : 'structured-entity-result@1.0.0'}
+                    entityLabels={entityLabels ?? specLabels}
+                    relationLabels={isRelation ? specLabels : undefined}
                     readOnly
                   />
                 )}
@@ -378,8 +387,8 @@ export default function AiExecutionShowcase({
                         {row?.status === '执行失败'
                           ? '失败'
                           : row
-                            ? isStructured && row.entityResult
-                              ? `${row.entityResult.entities.length} 个实体`
+                            ? isRecord && row.entityResult
+                              ? isRelation ? `${row.entityResult.relations.length} 条关系` : `${row.entityResult.entities.length} 个实体`
                               : row.label
                             : '待生成'}
                       </span>
@@ -449,10 +458,10 @@ export default function AiExecutionShowcase({
               <span>03 / 候选输出</span>
               <small>样本 {focusedIndex + 1}</small>
             </div>
-            <div className={isStructured ? ui.outputEntities : ui.outputLabel}>
-              <span className={ui.outputKicker}>{isStructured ? 'AI 候选实体' : 'AI 候选标签'}</span>
-              {isStructured && candidate && candidate.status !== '执行失败' ? (
-                renderEntityCandidates(candidate, 'output')
+            <div className={isRecord ? ui.outputEntities : ui.outputLabel}>
+              <span className={ui.outputKicker}>{candidateHeading}</span>
+              {isRecord && candidate && candidate.status !== '执行失败' ? (
+                renderRecordCandidates(candidate, 'output')
               ) : (
                 <strong className={ui.candidateLabel}>
                   {candidate?.status === '执行失败'
@@ -652,13 +661,13 @@ export default function AiExecutionShowcase({
                 ),
               },
               {
-                title: isStructured ? 'AI 候选实体' : 'AI 候选标签',
+                title: candidateHeading,
                 dataIndex: 'label',
                 width: 160,
                 render: (label: string, row) => {
-                  if (!isStructured) return <Tag color="blue">{label}</Tag>;
+                  if (!isRecord) return <Tag color="blue">{label}</Tag>;
                   if (row.status === '执行失败') return '—';
-                  return renderEntityCandidates(row, 'table');
+                  return renderRecordCandidates(row, 'table');
                 },
               },
               {

@@ -382,7 +382,8 @@ export default function ServerWorkspace() {
                     }
                   : undefined,
               entityResult:
-                output.result?.schemaVersion === 'structured-entity-result@1.0.0' &&
+                output.result?.schemaVersion &&
+                ['structured-entity-result@1.0.0', 'semi-structured-relation-result@1.0.0'].includes(output.result.schemaVersion) &&
                 Array.isArray(output.result.entities) && Array.isArray(output.result.relations)
                   ? {
                       schemaVersion: output.result.schemaVersion,
