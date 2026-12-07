@@ -57,25 +57,38 @@ class RecordWorkflowIntegrationTest {
     }
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
     @Test void onlineEntityWorkerReadsParsedRecordAndWritesReviewableCandidate() throws Exception {
-        String template = "structured-entity-extraction";
-        String project = postApi("/projects", Map.of("name", "AI 实体抽取", "taskType", "STRUCTURED",
+        onlineRecordWorkerWritesReviewableCandidate(false);
+    }
+    @Test void onlineRelationWorkerReadsParsedDocumentAndWritesReviewableCandidate() throws Exception {
+        onlineRecordWorkerWritesReviewableCandidate(true);
+    }
+    private void onlineRecordWorkerWritesReviewableCandidate(boolean relation) throws Exception {
+        String template = relation ? "semi-structured-relation-annotation" : "structured-entity-extraction";
+        String taskType = relation ? "SEMI_STRUCTURED" : "STRUCTURED";
+        String project = postApi("/projects", Map.of("name", "AI 记录任务", "taskType", taskType,
                 "templateId", template, "templateVersion", "1.0.0"), 201).path("projectId").asText();
         String base = "/projects/" + project;
-        upload(project, "records.csv", "id,description\nREC-001,😀周予清\n");
+        if (relation) {
+            upload(project, "records.jsonl", "{\"description\":\"😀周予清\",\"company\":{\"name\":\"云岫智造\"}}\n");
+        } else {
+            upload(project, "records.csv", "id,description\nREC-001,😀周予清\n");
+        }
         String sample = getApi(base + "/input-samples").at("/items/0/sampleId").asText();
-        var labels = List.of(Map.of("id", "person", "name", "人物"));
-        String guidelines = "只在 description 字段中标注人物。";
-        String spec = postApi(base + "/spec-versions", Map.of("taskType", "STRUCTURED",
-                "schemaVersion", "structured-entity-result-v1", "labels", labels, "instructions", guidelines,
-                "editorConfig", Map.of("entityLabels", labels, "validation", Map.of())), 201).path("specVersionId").asText();
-        String admin = "structured-ai-admin";
+        var entityLabels = List.of(Map.of("id", "person", "name", "人物"));
+        var labels = relation ? List.of(Map.of("id", "works_for", "name", "任职于")) : entityLabels;
+        String guidelines = relation ? "标注人物任职于组织的关系。" : "只在 description 字段中标注人物。";
+        String spec = postApi(base + "/spec-versions", Map.of("taskType", taskType,
+                "schemaVersion", relation ? "semi-structured-relation-result-v1" : "structured-entity-result-v1",
+                "labels", labels, "instructions", guidelines,
+                "editorConfig", Map.of("entityLabels", entityLabels, "validation", Map.of())), 201).path("specVersionId").asText();
+        String admin = taskType.toLowerCase(Locale.ROOT) + "-ai-admin";
         mvc.perform(get(API + "/me").header("Authorization", "Bearer " + admin)).andExpect(status().isOk());
         db.update("INSERT INTO actor_role_grant(actor_id,role_code) SELECT id,'LABELING_ADMIN' FROM actor WHERE identity_user_id=? ON CONFLICT DO NOTHING", admin);
         String credential = UUID.randomUUID().toString();
-        String agent = postApi("/admin/agents", Map.of("taskType", "STRUCTURED", "displayName", "Entity Worker",
+        String agent = postApi("/admin/agents", Map.of("taskType", taskType, "displayName", "Record Worker",
                 "modelVersion", "1", "workerKey", credential,
                 "capabilities", Map.of("onlineTemplates", List.of(template + "@1.0.0"))), 201, admin).path("agentId").asText();
-        assertFalse(getApi("/agents?taskType=STRUCTURED").findValuesAsText("agentId").contains(agent));
+        assertFalse(getApi("/agents?taskType=" + taskType).findValuesAsText("agentId").contains(agent));
         String connection = postApi("/admin/model-connections", Map.of("protocol", "openai-chat", "model", "entity-fixture",
                 "endpoint", "https://models.example.test/v1/chat/completions"), 201, admin).path("connectionId").asText();
         String selection = postApi(base + "/result-selections", Map.of("purpose", "PUBLISH", "specVersionId", spec,
@@ -87,6 +100,7 @@ class RecordWorkflowIntegrationTest {
         var claim = json.readTree(mvc.perform(post(workerBase + "/claim?onlineModels=true")
                 .header("X-Worker-Key", credential)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
         assertEquals(execution, claim.path("executionId").asText());
+        assertEquals(template, claim.path("templateId").asText());
         assertEquals(guidelines, claim.path("specInstructions").asText());
         long generation = claim.path("generation").asLong();
         String workerExecution = workerBase + "/" + execution;
@@ -94,7 +108,16 @@ class RecordWorkflowIntegrationTest {
                 .header("X-Worker-Key", credential)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.record.description").value("😀周予清"));
         var entity = Map.of("id", "prediction-0", "path", "/description", "start", 2, "end", 5, "labelId", "person");
-        var result = Map.of("schemaVersion", "structured-entity-result@1.0.0", "entities", List.of(entity), "relations", List.of());
+        if (relation) {
+            var invalid = Map.of("schemaVersion", "semi-structured-relation-result@1.0.0", "entities", List.of(entity),
+                    "relations", List.of(Map.of("from", "prediction-0", "to", "/not-in-record", "labelId", "works_for")));
+            mvc.perform(put(workerExecution + "/outputs/" + sample).header("X-Worker-Key", credential)
+                    .contentType("application/json").content(json.writeValueAsBytes(Map.of("generation", generation, "status", "SUCCEEDED", "result", invalid))))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        var result = Map.of("schemaVersion", relation ? "semi-structured-relation-result@1.0.0" : "structured-entity-result@1.0.0",
+                "entities", List.of(entity), "relations",
+                relation ? List.of(Map.of("from", "prediction-0", "to", "/company/name", "labelId", "works_for")) : List.of());
         mvc.perform(put(workerExecution + "/outputs/" + sample).header("X-Worker-Key", credential)
                 .contentType("application/json").content(json.writeValueAsBytes(Map.of("generation", generation, "status", "SUCCEEDED", "result", result))))
                 .andExpect(status().isOk());

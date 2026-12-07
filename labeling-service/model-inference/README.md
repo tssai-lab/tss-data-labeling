@@ -140,6 +140,12 @@ sudo systemctl enable --now tss-labeling-model-worker@qwen-image.service
 
 OpenAI 兼容模型的预测 JSON 同时返回整条样本的 `confidence`，取值为 0–1。它是模型对本条结果的自评，可以返回 `null` 表示未知。自定义预测服务可在原有结果中添加相同字段。Worker 将分数作为独立字段回写，结果列表和核查页继续按百分比展示。
 
+### 半结构化关系标注
+
+使用独立 Worker 实例并设置 `model.mode` 为 `semi-structured`。在「注册标注 Agent」选择「半结构化关系标注」并登记在线能力 `semi-structured-relation-annotation@1.0.0`。实例配置沿用上面的在线 Worker 密钥和主机配置。发布时选择已启用的在线模型连接。
+
+Worker 读取已解析的文档字段和冻结的标注规范。模型用字段路径或实体编号描述关系端点，Worker 将其转换成原生 `entities` 和 `relations` 结果。候选由后端关系标注插件校验后保存。模型自评置信度可留为未知。
+
 ## Qwen 能耗站点日试标
 
 energy-prelabel.xml 是人工和 Qwen 共用的站点日规范，采用原生时序结果格式。
