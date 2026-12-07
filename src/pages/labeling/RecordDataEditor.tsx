@@ -1,5 +1,6 @@
 import { annotationId } from '@/services/annotationId.mjs';
 import { useSaveNotification } from './useSaveNotification';
+import ui from './workspaceUi.less';
 import { Alert, Button, Card, Input, Select, Space, Spin, Tag, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -56,8 +57,10 @@ export default function RecordDataEditor({
   footerActions,
   onSave,
   onGuard,
+  compact = false,
 }: {
   path: string;
+  compact?: boolean;
   mode: 'entity' | 'relation';
   result?: Partial<RecordResult>;
   resultSchemaId: string;
@@ -190,12 +193,12 @@ export default function RecordDataEditor({
   if (!input) return <Spin tip="正在读取记录样本"><div style={{ height: 150 }} /></Spin>;
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+    <Space className={compact ? ui.compactRecordEditor : undefined} direction="vertical" size={compact ? 'small' : 'middle'} style={{ width: '100%' }}>
       {navigation}
       {instructions?.trim() && <Alert showIcon type="info" message="标注说明" description={instructions} />}
       {error && <Alert showIcon type="error" message={error} />}
-      <Card title={input.displayName || input.sourcePath || '记录样本'} extra={<Tag>{mode === 'entity' ? '实体抽取' : '关系标注'}</Tag>}>
-        <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+      <Card size={compact ? 'small' : undefined} title={compact ? undefined : input.displayName || input.sourcePath || '记录样本'} extra={compact ? undefined : <Tag>{mode === 'entity' ? '实体抽取' : '关系标注'}</Tag>}>
+        <Space direction="vertical" size={compact ? 'small' : 'middle'} style={{ width: '100%' }}>
           {fields.map((field) => {
             const fieldEntities = value.entities.filter((entity) => entity.path === field.path);
             return (
@@ -207,7 +210,7 @@ export default function RecordDataEditor({
                       aria-label={`字段内容 ${field.path}`}
                       value={field.value}
                       readOnly
-                      autoSize={{ minRows: 2, maxRows: 8 }}
+                      autoSize={{ minRows: compact ? 1 : 2, maxRows: compact ? 5 : 8 }}
                       onSelect={(event) => {
                         const target = event.currentTarget;
                         setSelection({ path: field.path, start: target.selectionStart, end: target.selectionEnd });

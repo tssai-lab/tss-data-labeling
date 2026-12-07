@@ -22,6 +22,7 @@ import MySubmissions from './MySubmissions';
 import StatusBadge from './StatusBadge';
 import useOwnerAction from './useOwnerAction';
 import WorkspaceLayout from './WorkspaceLayout';
+import SectionPageHeader from './SectionPageHeader';
 import ui from './workspaceUi.less';
 
 type Row = Partial<Package> & Partial<Assignment>;
@@ -135,16 +136,11 @@ export default function TaskList() {
 
   return (
     <WorkspaceLayout>
-      <header className={ui.pageHeader}>
-        <div>
-          <h1>{mine ? '我的标注任务' : '任务广场'}</h1>
-          <p>
-            {mine
-              ? '继续已领取任务，保存逐样本草稿后完整提交任务包。'
-              : '查看开放任务包，核对项目与工作量后领取。'}
-          </p>
-        </div>
-      </header>
+      <SectionPageHeader
+        section={mine ? '我的任务' : '任务广场'}
+        title={mine ? '我的标注任务' : '任务广场'}
+        description={mine ? '继续已领取任务，保存逐样本草稿后完整提交任务包。' : '查看开放任务包，核对项目与工作量后领取。'}
+      />
       {mine && (
         <Tabs
           className={ui.taskSectionTabs}

@@ -288,3 +288,16 @@
   .workspacePage .content :global(.ant-card-head-wrapper) { align-items: flex-start; }
   .workspacePage .content :global(.ant-card-extra) { margin-left: auto; }
 }
+
+.workspacePage .projectListTools { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.projectSearch { display: flex; align-items: center; gap: 8px; flex: 0 1 460px; min-width: 0; > span { flex: none; white-space: nowrap; } > :global(.ant-input-affix-wrapper) { flex: 1; min-width: 0; } }
+.workspacePage .projectListTools .projectDateRange { margin-left: auto; flex: 0 1 340px; min-width: 0; }
+@media (max-width: 600px) { .workspacePage .projectListTools { flex-direction: column; align-items: stretch; } .projectSearch { flex: auto; width: 100%; } .workspacePage .projectListTools .projectDateRange { flex: auto; width: 100%; margin-left: 0; } }
+
+.projectFlowTabs.projectReviewTabs { margin-bottom: 0; }
+.managerContent > :global(.ant-space-item):has(> .publishHost[hidden]) { display: none; }
+
+.projectWorkflowFrame { width: 100%; min-width: 0; border: 1px solid #cfdae6; border-radius: 10px; background: #fff; }
+.projectWorkflowFrame > .projectFlowTabs { margin-bottom: 0; border: 0; border-bottom: 1px solid #dce5ef; border-radius: 10px 10px 0 0; box-shadow: none; background: transparent; }
+.projectWorkflowFrame > .publishHost { padding: 18px 16px 16px; }
+@media (max-width: 600px) { .projectWorkflowFrame > .publishHost { padding: 14px 10px; } }

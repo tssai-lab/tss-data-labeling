@@ -18,6 +18,7 @@ import AgentRegistration from './AgentRegistration';
 import OnlineModelRegistration from './OnlineModelRegistration';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
+import SectionPageHeader from './SectionPageHeader';
 import ui from './workspaceUi.less';
 
 export default function Users() {
@@ -84,12 +85,7 @@ export default function Users() {
   }
   return (
     <WorkspaceLayout>
-      <header className={ui.pageHeader}>
-        <div>
-          <h1>标注用户管理</h1>
-          <p>管理标注资格与管理员权限，所有变更保留操作原因。</p>
-        </div>
-      </header>
+      <SectionPageHeader section="用户管理" title="标注用户管理" description="管理标注资格与管理员权限，所有变更保留操作原因。" />
       <Alert
         type="info"
         showIcon

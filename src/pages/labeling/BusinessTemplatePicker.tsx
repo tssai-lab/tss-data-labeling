@@ -25,6 +25,7 @@ import type {
   NativeSpec,
 } from '@/services/nativeLabeling';
 import ProjectSampleEditor from './ProjectSampleEditor';
+import { InlineHeading, SpecSection } from './SpecSettingsUi';
 import { LabelDefinitionEditor } from './LabelDefinitionEditor';
 
 export default function BusinessTemplatePicker({
@@ -117,11 +118,8 @@ export default function BusinessTemplatePicker({
     onApply({ ...structuredClone(preset), ...copySpecificationDraft(preset) });
   };
   return (
-    <section>
-      <Typography.Title level={5}>业务模板</Typography.Title>
-      <Typography.Paragraph type="secondary">
-        共享模板由管理员维护。应用后可继续修改项目规范，已有任务保持原规范。
-      </Typography.Paragraph>
+    <SpecSection>
+      <InlineHeading title="业务模板" description="共享模板由管理员维护，应用后可继续修改项目规范，已有任务保持原规范。" />
       {error && !editing && <Alert type="error" showIcon message={error} />}
       <Space wrap align="start">
         {presets
@@ -304,6 +302,6 @@ export default function BusinessTemplatePicker({
           </Space>
         )}
       </Modal>
-    </section>
+    </SpecSection>
   );
 }

@@ -1,6 +1,8 @@
 import BusinessTemplatePicker from './BusinessTemplatePicker';
-import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { LabelDefinitionEditor } from './LabelDefinitionEditor';
+import { CompletionRule, InlineHeading, SpecSaveButton, SpecSection, specificationVersionNote } from './SpecSettingsUi';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
 import RecordDataEditor from './RecordDataEditor';
@@ -117,15 +119,14 @@ export default function RecordDataSpecSettings({
     <Card title="标注设置">
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
         {locked ? <Alert showIcon type="info" message="当前项目只读" description="已冻结的标注规范仅供查看，不能修改。" /> : (
-          <section>
-            <Typography.Text strong>配置本项目的标注规范</Typography.Text>
-            <Typography.Paragraph type="secondary">保存后生成新的规范版本，已发布任务继续使用原版本。此编辑器和结果格式由平台插件提供，不使用 XML 配置。</Typography.Paragraph>
+          <SpecSection>
+            <InlineHeading title="配置标注规范" description={specificationVersionNote} />
             <Space>
               <Typography.Text>正在编辑</Typography.Text>
               <Select aria-label="选择要编辑的规范版本" style={{ minWidth: 180 }} value={version?.specVersionId} placeholder="尚未保存规范" disabled={!specVersions.length} onChange={onVersionChange}
                 options={specVersions.filter((item) => item.schemaVersion === resultFormat).map((item) => ({ value: item.specVersionId, label: `第 ${item.versionNo} 版` }))} />
             </Space>
-          </section>
+          </SpecSection>
         )}
         {error && <Alert showIcon type="error" message={error} />}
         <BusinessTemplatePicker
@@ -145,40 +146,25 @@ export default function RecordDataSpecSettings({
             setPresetId(undefined); dirty.current = true;
           }}
         />
-        <Card size="small" title={structured ? '实体类型' : '实体类型（关系端点可使用实体或字段）'}>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {entities.map((label, index) => <Space key={label.id}>
-              <Input aria-label={`实体类型 ${index + 1}`} value={label.name} disabled={locked || saving} onChange={(event) => {
-                dirty.current = true;
-                setEntities((current) => current.map((item) => item.id === label.id ? { ...item, name: event.target.value } : item));
-              }} />
-              <Button disabled={locked || saving} onClick={() => { dirty.current = true; setEntities((current) => current.filter((item) => item.id !== label.id)); }}>删除</Button>
-            </Space>)}
-            <Button disabled={locked || saving} onClick={() => { dirty.current = true; setEntities((current) => [...current, { id: `entity-${operationKey()}`, name: '' }]); }}>添加实体类型</Button>
-          </Space>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-            {structured ? '标注员在记录文本中选中片段并指定人物、组织、地点、产品等实体类型。' : '关系端点可以直接使用字段，也可以先标记实体再使用实体作为关系端点。'}
-          </Typography.Paragraph>
-        </Card>
-        {!structured && <Card size="small" title="关系类型">
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {relations.map((label, index) => <Space key={label.id}>
-              <Input aria-label={`关系类型 ${index + 1}`} value={label.name} disabled={locked || saving} onChange={(event) => {
-                dirty.current = true;
-                setRelations((current) => current.map((item) => item.id === label.id ? { ...item, name: event.target.value } : item));
-              }} />
-              <Button disabled={locked || saving} onClick={() => { dirty.current = true; setRelations((current) => current.filter((item) => item.id !== label.id)); }}>删除</Button>
-            </Space>)}
-            <Button disabled={locked || saving} onClick={() => { dirty.current = true; setRelations((current) => [...current, { id: `relation-${operationKey()}`, name: '' }]); }}>添加关系类型</Button>
-          </Space>
-        </Card>}
+        <SpecSection>
+          <InlineHeading title="保存新规范" description="修改类型和标注说明后，保存为新的规范版本。" hover />
+          <Card size="small" title={<InlineHeading title="实体类型" description={structured ? '标注员在记录文本中选中片段并指定实体类型。' : '关系端点可以使用字段或已标记的实体。'} hover />}>
+            <LabelDefinitionEditor title="" addLabel="添加实体类型" labels={entities} disabled={locked || saving}
+              createId={() => `entity-${operationKey()}`}
+              onChange={(next) => { dirty.current = true; setEntities(next); }} />
+          </Card>
+          {!structured && <Card size="small" title="关系类型">
+            <LabelDefinitionEditor title="" addLabel="添加关系类型" labels={relations} disabled={locked || saving}
+              createId={() => `relation-${operationKey()}`}
+              onChange={(next) => { dirty.current = true; setRelations(next); }} />
+          </Card>}
         <Card size="small" title="标注说明">
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
-          <Checkbox style={{ marginTop: 12 }} checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
+          <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => { dirty.current = true; setAllowEmpty(checked); }} />
         </Card>
-        {!locked && <Button type="primary" disabled={!valid || saving || unchanged || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
-        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
+        {!locked && <SpecSaveButton valid={valid && (structured || (!!entities.length && entities.every((item) => !!item.name.trim())))} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
+        </SpecSection>
+
         <Card title={structured ? '实体抽取界面预览' : '关系标注界面预览'}>
           <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 12 }}>
             <Typography.Text type="secondary">{selected ? selected.metadata.displayName || selected.sourcePath : '暂无可预览样本'}</Typography.Text>

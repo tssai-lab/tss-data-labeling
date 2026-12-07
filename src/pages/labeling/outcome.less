@@ -36,3 +36,11 @@
   .panel :global(.ant-card-body) { padding: 16px; }
   .exportControls .nameField, .generateButton { width: 100%; }
 }
+
+.scopeRow { align-items: center; gap: 12px; }
+.scopeRow .scopeField { flex-direction: row; align-items: center; width: auto; min-width: 0; > span { flex: none; white-space: nowrap; } > :global(.ant-select) { width: min(360px, 50vw); min-width: 180px; } }
+.exportAction { margin-left: auto; display: inline-flex; }
+.exportDialogFields { display: flex; flex-direction: column; gap: 18px; padding-top: 8px; }
+.dialogScope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #38546d; }
+.dialogOption { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 600px) { .scopeRow .scopeField { flex: 1 1 100%; > :global(.ant-select) { flex: 1; width: auto; min-width: 0; } } }
