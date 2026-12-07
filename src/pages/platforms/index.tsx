@@ -11,9 +11,10 @@ import { AvatarDropdown, AvatarName } from '@/components';
 import { redirectToLogin } from '@/utils/loginRedirect';
 import styles from './index.less';
 
-// Agent 安全平台是独立部署的应用，门户仅做外链跳转。
+// Agent 安全平台经门户同源反代（/agent-security/），不直接暴露 8090。
 const AGENT_SECURITY_URL =
-  process.env.AGENT_SECURITY_URL || 'http://47.111.225.144:8090/';
+  process.env.AGENT_SECURITY_URL ||
+  'http://47.111.225.144/agent-security/';
 
 export default function Platforms() {
   const { initialState } = useModel('@@initialState');
