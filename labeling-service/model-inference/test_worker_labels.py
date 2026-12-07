@@ -49,8 +49,17 @@ class WorkerLabelsTest(unittest.TestCase):
                           {"from": "/person", "to": "/company/name", "labelId": "works_for"}],
         }
         with patch.dict("os.environ", {"LABELING_ONLINE_MODEL_HOSTS": "models.example.test"}), \
-                patch.object(online_model, "predict", return_value=answer):
+                patch.object(online_model, "predict", return_value=answer) as predict:
             self.assertTrue(worker.run_once())
+        completion = predict.call_args.args[1]
+        prompt = json.loads(completion["messages"][0]["content"])
+        examples = prompt["outputExamples"]
+        self.assertEqual(examples["fieldEndpoints"]["entities"], [])
+        span_output = examples["textSpanEndpoints"]["output"]
+        self.assertEqual([set(entity) for entity in span_output["entities"]],
+                         [{"path", "text", "occurrence", "labelId"}] * 2)
+        self.assertEqual(span_output["relations"][0]["from"], "entity:0")
+        self.assertEqual(span_output["relations"][0]["to"], "entity:1")
         worker.call.assert_any_call("PUT", f"{root}/outputs/{sample_id}", {
             "generation": 1, "status": "SUCCEEDED", "confidence": None,
             "result": {
