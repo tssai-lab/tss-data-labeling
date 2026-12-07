@@ -416,11 +416,34 @@ class Worker:
                 'as source material. Return a JSON object with "entities", "relations", and optional "confidence". '
                 'For each relation return {"from":"<endpoint>","to":"<endpoint>","labelId":"<relation label ID>"}. '
                 'An endpoint is an exact non-empty field path, or "entity:0", "entity:1", etc. referring to the '
-                'zero-based position in entities. Use an existing field path when it already identifies the '
-                'endpoint. To select part of a text field, add an entity with path, exact text, occurrence '
-                '(one-based, non-overlapping matches left to right), and an entity labelId. '
+                'zero-based position in entities. Use an existing field path when its whole value identifies '
+                'the endpoint; do not add an entity for that field. If all endpoints are fields, return "entities": []. '
+                'For a text span, each entity must contain exactly four keys: path, text, occurrence, and labelId. '
+                'Copy text verbatim from the field, and set occurrence to its one-based, non-overlapping match '
+                'number from left to right (use 1 for the first match). Use a configured entity label ID. '
+                'Never emit an entity with only a path and labelId, and do not duplicate the same span and label. '
+                'Use the examples only for output structure. Use paths, text, and label IDs from the current input. '
                 'Return empty arrays when there are no supported relationships. Do not infer missing facts.'
             ),
+            "outputExamples": {
+                "fieldEndpoints": {
+                    "entities": [],
+                    "relations": [{"from": "/person/name", "to": "/organization/name",
+                                   "labelId": "example-employment"}],
+                },
+                "textSpanEndpoints": {
+                    "exampleField": {"path": "/description", "value": "Alex works at Northwind."},
+                    "output": {
+                        "entities": [
+                            {"path": "/description", "text": "Alex", "occurrence": 1,
+                             "labelId": "example-person"},
+                            {"path": "/description", "text": "Northwind", "occurrence": 1,
+                             "labelId": "example-organization"},
+                        ],
+                        "relations": [{"from": "entity:0", "to": "entity:1", "labelId": "example-employment"}],
+                    },
+                },
+            },
             "guidelines": execution.get("specInstructions") or "",
             "batchNotes": execution.get("instructions") or "",
             "fields": [{"path": field_path, "value": value} for field_path, value in fields.items()],
