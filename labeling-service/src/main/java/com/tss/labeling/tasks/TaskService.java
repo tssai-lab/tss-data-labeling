@@ -459,6 +459,7 @@ ORDER BY sub.submitted_at DESC,sub.id DESC
         spec.put("resultFormat",binding.resultFormat());
         response.set("specification",json.valueToTree(spec));
         response.put("assignmentId", assignment.toString());
+        response.put("revision", ((Number) a.get("revision")).longValue());
         response.put("packageId", a.get("package_id").toString());
         response.put("roundId", a.get("round_id").toString());
         String roundInstructions = db.queryForObject(
