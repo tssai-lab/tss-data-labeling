@@ -29,6 +29,9 @@ const config: ReturnType<typeof defineConfig> = defineConfig({
       process.env.LABELING_GAP_MOCK === 'true'
         ? 'true'
         : 'false',
+    // Agent 安全平台是独立部署的应用，门户仅做外链跳转；可在构建时覆盖。
+    'process.env.AGENT_SECURITY_URL':
+      process.env.AGENT_SECURITY_URL || 'http://47.111.225.144:8090/',
   },
 
   history: {
