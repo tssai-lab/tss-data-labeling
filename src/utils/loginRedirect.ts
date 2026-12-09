@@ -2,6 +2,12 @@ import { history } from '@umijs/max';
 
 const LOGIN_PATH = '/user/login';
 
+export function isSecurityEntry(pathname: string) {
+  return (
+    pathname === '/platforms/security' || pathname === '/platforms/security/'
+  );
+}
+
 export function isPlatformHome(pathname: string) {
   return (
     pathname === '/' || pathname === '/platforms' || pathname === '/platforms/'
@@ -61,7 +67,12 @@ export function redirectToLogin(options?: {
   from?: string;
 }) {
   const { pathname, search } = history.location;
-  if (!options?.from && (isPlatformHome(pathname) || pathname === LOGIN_PATH))
+  if (
+    !options?.from &&
+    (isPlatformHome(pathname) ||
+      isSecurityEntry(pathname) ||
+      pathname === LOGIN_PATH)
+  )
     return;
   const from = options?.from ?? `${pathname}${search || ''}`;
   const safeFrom = sanitizeRedirect(from);
