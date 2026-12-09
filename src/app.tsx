@@ -14,13 +14,21 @@ import {
   isUnauthorizedResponse,
   shouldNotifySessionExpired,
 } from '@/utils/authFailure.mjs';
-import { redirectToLogin } from '@/utils/loginRedirect';
+import { isPlatformHome, redirectToLogin } from '@/utils/loginRedirect';
 import { STORAGE_KEYS, storage } from '@/utils/storage';
 import defaultSettings from '../config/defaultSettings';
 import '@ant-design/v5-patch-for-react-19';
 
 const isDev = process.env.NODE_ENV === 'development';
 const loginPath = '/user/login';
+const publicPaths = new Set([
+  loginPath,
+  '/user/register',
+  '/user/register-result',
+  '/user/forgot-password',
+  '/user/reset-password',
+  '/labeling/help',
+]);
 
 /** 后端 role_id → access.ts 使用的角色码 */
 function roleIdToAccessRole(roleId?: number): API.UserRole | undefined {
@@ -63,19 +71,10 @@ export async function getInitialState(): Promise<{
   };
 
   const { location } = history;
-  if (
-    ![
-      loginPath,
-      '/user/register',
-      '/user/register-result',
-      '/user/forgot-password',
-      '/user/reset-password',
-      '/labeling/help',
-    ].includes(location.pathname)
-  ) {
+  if (!publicPaths.has(location.pathname)) {
     const currentUser = await fetchUserInfo();
     // 登录后同步系统配置中的训练代码审核开关（失败不影响进入系统）
-    if (currentUser)
+    if (currentUser && !isPlatformHome(location.pathname))
       await syncTrainingCodeReviewConfigFromServer().catch(() => undefined);
     return {
       fetchUserInfo,
@@ -123,15 +122,7 @@ export const layout: RunTimeLayoutConfig = ({
 
     onPageChange: () => {
       const { pathname } = history.location;
-      const noLoginPaths = new Set([
-        loginPath,
-        '/user/register',
-        '/user/register-result',
-        '/user/forgot-password',
-        '/user/reset-password',
-        '/labeling/help',
-      ]);
-      if (noLoginPaths.has(pathname)) return;
+      if (publicPaths.has(pathname) || isPlatformHome(pathname)) return;
       if (!initialState?.currentUser) {
         redirectToLogin();
       }
@@ -227,6 +218,7 @@ export const request: RequestConfig = {
         const expiredToken = storage.get<string>(STORAGE_KEYS.TOKEN);
         unauthorizedOnceGate.run(expiredToken, () => {
           storage.remove(STORAGE_KEYS.TOKEN);
+          if (isPlatformHome(history.location.pathname)) return;
           if (
             shouldNotifySessionExpired(
               expiredToken,
