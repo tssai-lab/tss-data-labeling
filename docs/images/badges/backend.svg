@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="142" height="24" viewBox="0 0 142 24" role="img" aria-labelledby="title">
+  <title id="title">Spring Boot 后端源码</title>
+  <clipPath id="badge"><rect width="142" height="24" rx="4"/></clipPath>
+  <g clip-path="url(#badge)">
+    <rect width="142" height="24" fill="#333d49"/>
+    <rect x="57" width="85" height="24" fill="#39743d"/>
+  </g>
+  <g transform="translate(7 4.5)" fill="none" stroke="#fff" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="1.6" y="2" width="11.8" height="4.3" rx="1.2"/><rect x="1.6" y="8.7" width="11.8" height="4.3" rx="1.2"/><path d="M4 4.2h.6m-.6 6.7h.6"/>
+  </g>
+  <g fill="#fff" font-family="system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" font-size="12" font-weight="600">
+    <text x="26" y="16.4">后端</text>
+    <text x="99.5" y="16.4" text-anchor="middle">Spring Boot</text>
+  </g>
+</svg>
