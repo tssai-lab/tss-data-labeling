@@ -140,9 +140,9 @@ export default function Platforms() {
               <ArrowRightOutlined />
             </div>
           </a>
-          <a
+          <Link
             className={`${styles.card} ${styles.security}`}
-            href={process.env.AGENT_SECURITY_URL}
+            to="/platforms/security"
             target="_blank"
             rel="noopener noreferrer"
             aria-labelledby="security-title"
@@ -161,7 +161,7 @@ export default function Platforms() {
               <span>进入安全平台</span>
               <ArrowRightOutlined />
             </div>
-          </a>
+          </Link>
         </nav>
       </section>
     </main>

@@ -14,7 +14,11 @@ import {
   isUnauthorizedResponse,
   shouldNotifySessionExpired,
 } from '@/utils/authFailure.mjs';
-import { isPlatformHome, redirectToLogin } from '@/utils/loginRedirect';
+import {
+  isPlatformHome,
+  isSecurityEntry,
+  redirectToLogin,
+} from '@/utils/loginRedirect';
 import { STORAGE_KEYS, storage } from '@/utils/storage';
 import defaultSettings from '../config/defaultSettings';
 import '@ant-design/v5-patch-for-react-19';
@@ -71,7 +75,10 @@ export async function getInitialState(): Promise<{
   };
 
   const { location } = history;
-  if (!publicPaths.has(location.pathname)) {
+  if (
+    !publicPaths.has(location.pathname) &&
+    !isSecurityEntry(location.pathname)
+  ) {
     const currentUser = await fetchUserInfo();
     // 登录后同步系统配置中的训练代码审核开关（失败不影响进入系统）
     if (currentUser && !isPlatformHome(location.pathname))
@@ -122,7 +129,12 @@ export const layout: RunTimeLayoutConfig = ({
 
     onPageChange: () => {
       const { pathname } = history.location;
-      if (publicPaths.has(pathname) || isPlatformHome(pathname)) return;
+      if (
+        publicPaths.has(pathname) ||
+        isPlatformHome(pathname) ||
+        isSecurityEntry(pathname)
+      )
+        return;
       if (!initialState?.currentUser) {
         redirectToLogin();
       }
@@ -218,7 +230,11 @@ export const request: RequestConfig = {
         const expiredToken = storage.get<string>(STORAGE_KEYS.TOKEN);
         unauthorizedOnceGate.run(expiredToken, () => {
           storage.remove(STORAGE_KEYS.TOKEN);
-          if (isPlatformHome(history.location.pathname)) return;
+          if (
+            isPlatformHome(history.location.pathname) ||
+            isSecurityEntry(history.location.pathname)
+          )
+            return;
           if (
             shouldNotifySessionExpired(
               expiredToken,
