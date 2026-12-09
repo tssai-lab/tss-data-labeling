@@ -2,6 +2,12 @@ import { history } from '@umijs/max';
 
 const LOGIN_PATH = '/user/login';
 
+export function isPlatformHome(pathname: string) {
+  return (
+    pathname === '/' || pathname === '/platforms' || pathname === '/platforms/'
+  );
+}
+
 /** 仅允许站内相对路径，避免开放重定向 */
 export function sanitizeRedirect(raw?: string | null): string | undefined {
   if (!raw) return undefined;
@@ -35,6 +41,19 @@ export function getLoginRedirectTarget(fallback = '/dashboard'): string {
   return fallback;
 }
 
+/** 登录总是落到业务平台。无有效目标的旧书签使用当前入口对应的平台。 */
+export function getPlatformLoginDestination() {
+  const labelingOrigin = new URL(
+    process.env.LABELING_PLATFORM_URL!,
+    window.location.href,
+  ).origin;
+  const fallback =
+    window.location.origin === labelingOrigin ? '/labeling' : '/dashboard';
+  const path = getLoginRedirectTarget(fallback).split(/[?#]/, 1)[0];
+  if (path === '/labeling' || path.startsWith('/labeling/')) return '/labeling';
+  return path === '/dashboard' ? '/dashboard' : fallback;
+}
+
 /** 未登录 / 登录失效时跳转登录页，并带上原目标路径 */
 export function redirectToLogin(options?: {
   replace?: boolean;
@@ -42,6 +61,8 @@ export function redirectToLogin(options?: {
   from?: string;
 }) {
   const { pathname, search } = history.location;
+  if (!options?.from && (isPlatformHome(pathname) || pathname === LOGIN_PATH))
+    return;
   const from = options?.from ?? `${pathname}${search || ''}`;
   const safeFrom = sanitizeRedirect(from);
   const nextSearch = safeFrom

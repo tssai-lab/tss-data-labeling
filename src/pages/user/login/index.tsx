@@ -23,6 +23,7 @@ import {
   isApiSuccess,
   localSmsCode,
 } from '@/services/ant-design-pro/smsResponsePresentation.mjs';
+import { getPlatformLoginDestination } from '@/utils/loginRedirect';
 import { STORAGE_KEYS, storage } from '@/utils/storage';
 import Settings from '../../../../config/defaultSettings';
 import styles from './index.module.less';
@@ -101,7 +102,7 @@ const Login: React.FC = () => {
     }
   };
 
-  /** 根路径默认进登录页；若本地已有有效 Token 则进入平台选择页 */
+  /** 当前平台已有有效会话时，直接返回所选业务入口。 */
   useEffect(() => {
     const token = storage.get(STORAGE_KEYS.TOKEN);
     if (!token) return;
@@ -111,7 +112,7 @@ const Login: React.FC = () => {
         flushSync(() => {
           setInitialState((s) => ({ ...s, currentUser: user }));
         });
-        history.replace('/platforms');
+        history.replace(getPlatformLoginDestination());
       }
     })();
   }, []);
@@ -156,10 +157,7 @@ const Login: React.FC = () => {
         });
         message.success(defaultLoginSuccessMessage);
         await fetchUserInfo();
-        const redirect = '/platforms';
-        setTimeout(() => {
-          history.push(redirect);
-        }, 100);
+        history.replace(getPlatformLoginDestination());
         return;
       }
       console.log(msg);
