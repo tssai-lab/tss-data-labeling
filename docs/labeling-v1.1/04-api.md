@@ -746,6 +746,7 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 - `POST /projects/{projectId}/imports`：新增 `previewBeforeImport`（默认 false，前端新上传传 true）；四类数据先保存 input_resource，经 `/projects/{projectId}/imports/{batchId}/tasks` 明确选择后生成 sample，避免上传即全量导入。
 
 ### 四类数据导入预览与选择（2026-12-12）
+> 当前时序前端仅开放甲方站点日能耗包，自动读取站点、日期和 24 小时能耗。下述通用 CSV 映射与时序 JSON 接口保留兼容，但不在本期用户界面开放；已有数据不删除。
 
 - 新前端统一传 `previewBeforeImport=true`。站点日能耗 ZIP 和平台时序 JSON 先完成输入校验，再登记待选曲线；此时 `validSampleCount=0`，`resourceCount` 表示解析项数量。省略此标记的已有客户端继续直接导入，不修改已生成样本。
 - `GET /projects/{projectId}/input-resources`：时序候选项的 `metadata.inputFormat=time-series-window-input-v2`，包含 `displayName`、`pointCount`、`startTime`、`endTime`。曲线与普通 CSV 文件分别展示；曲线数量不等于原始文件数。
