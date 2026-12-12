@@ -69,6 +69,22 @@ export type NativeSpec = SpecVersion & {
 export type NativeProject = Omit<Project, 'specVersions'> & {
   specVersions: NativeSpec[];
 };
+export type CsvTimeSeriesMapping = {
+  timeColumn: string;
+  channelColumns: string[];
+  groupColumns?: string[];
+  timeType: 'number' | 'timestamp';
+  timezone?: string;
+  timeUnit?: string;
+  fieldName?: string;
+  units?: Record<string, string>;
+  delimiter?: string;
+};
+export type CsvTimeSeriesMappingState = {
+  config: CsvTimeSeriesMapping;
+  previewResourceIds: string[];
+  sourceSha256: string;
+};
 export type NativeSample = {
   sampleId: string;
   batchId: string;
@@ -92,6 +108,7 @@ export type NativeSample = {
     sizeBytes?: number;
     previewRows?: string[][];
     delimiter?: string;
+    csvMapping?: CsvTimeSeriesMappingState;
   };
 };
 export type InputResource = Omit<NativeSample, 'sampleId'> & {

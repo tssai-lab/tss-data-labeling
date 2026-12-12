@@ -37,6 +37,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion,
   labels = [],
   readOnly = false,
+  previewOnly = false,
   allowEmpty = false,
   instructions,
   navigation,
@@ -49,6 +50,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion?: string;
   labels?: readonly { id: string; name: string }[];
   readOnly?: boolean;
+  previewOnly?: boolean;
   allowEmpty?: boolean;
   instructions?: string;
   navigation?: ReactNode;
@@ -56,6 +58,7 @@ export default function TimeSeriesWindowEditor({
   onSave?: (value: WindowResult, done: boolean) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
 }) {
+  const editable = !readOnly && !previewOnly;
   const [task, setTask] = useState<SeriesTask>();
   const [error, setError] = useState('');
   const [windows, setWindows] = useState<TimeWindow[]>(result?.windows || []);
@@ -145,7 +148,7 @@ export default function TimeSeriesWindowEditor({
     return times[index];
   };
   const addWindow = () => {
-    if (readOnly || saving || !selection) return;
+    if (!editable || saving || !selection) return;
     // Capture the selection before clearing it. Keep ID generation out of the
     // React state updater: updater exceptions otherwise escape into rendering.
     const [startTime, endTime] = selection;
@@ -174,7 +177,7 @@ export default function TimeSeriesWindowEditor({
   };
 
   const save = async (done: boolean) => {
-    if (!onSave || readOnly || saving) return;
+    if (!onSave || !editable || saving) return;
     if (done && !windows.length && !allowEmpty) {
       setError('至少添加一个时间窗口后才能完成标注');
       return;
@@ -195,7 +198,7 @@ export default function TimeSeriesWindowEditor({
   return (
     <>
       {navigation}
-      <Card title={task?.meta?.displayName || '时序窗口标注'}>
+      <Card title={task?.meta?.displayName || (previewOnly ? '时序曲线预览' : '时序窗口标注')}>
         {instructions && (
           <Typography.Paragraph>{instructions}</Typography.Paragraph>
         )}
@@ -215,33 +218,33 @@ export default function TimeSeriesWindowEditor({
               <Tag>{times.length} 个时间点</Tag>
               <Tag>{new Date(minTime).toLocaleString()}</Tag>
               <Tag>{new Date(maxTime).toLocaleString()}</Tag>
-              <Typography.Text type="secondary">
-                在曲线上拖动选择窗口，再选择标签并添加。
-              </Typography.Text>
+              {!previewOnly && <Typography.Text type="secondary">
+                {readOnly
+                  ? '只读查看曲线及已有标注区间。'
+                  : '在曲线上拖动选择窗口，再选择标签并添加。'}
+              </Typography.Text>}
             </Space>
             <svg
               viewBox="0 0 800 280"
               role="img"
-              aria-label="时序曲线，拖动选择时间窗口"
+              aria-label={previewOnly ? '时序曲线预览' : editable ? '时序曲线，拖动选择时间窗口' : '时序曲线及标注区间'}
               style={{
                 width: '100%',
                 background: '#f6f8fc',
                 borderRadius: 8,
-                touchAction: 'none',
+                touchAction: editable ? 'none' : 'auto',
               }}
-              onPointerDown={(event) => {
-                if (!readOnly) {
-                  dragStart.current = timeAt(event);
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                }
-              }}
-              onPointerUp={(event) => {
+              onPointerDown={editable ? (event) => {
+                dragStart.current = timeAt(event);
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } : undefined}
+              onPointerUp={editable ? (event) => {
                 if (dragStart.current === undefined) return;
                 const start = dragStart.current;
                 const end = timeAt(event);
                 dragStart.current = undefined;
                 setSelection(start <= end ? [start, end] : [end, start]);
-              }}
+              } : undefined}
             >
               <path d="M36 20 V250 H764" fill="none" stroke="#98a2b3" />
               <polyline
@@ -250,7 +253,7 @@ export default function TimeSeriesWindowEditor({
                 stroke="#2447b8"
                 strokeWidth="2"
               />
-              {windows.map((window) => (
+              {!previewOnly && windows.map((window) => (
                 <rect
                   key={window.id}
                   x={x(window.startTime)}
@@ -261,7 +264,7 @@ export default function TimeSeriesWindowEditor({
                   stroke="#526fe5"
                 />
               ))}
-              {selection && (
+              {!previewOnly && selection && (
                 <rect
                   x={x(selection[0])}
                   y="20"
@@ -273,9 +276,10 @@ export default function TimeSeriesWindowEditor({
                 />
               )}
             </svg>
-            <Space wrap style={{ marginTop: 12 }}>
+            {!previewOnly && <Space wrap style={{ marginTop: 12 }}>
               <Select
                 aria-label="窗口标签"
+                disabled={!editable || saving}
                 style={{ minWidth: 220 }}
                 value={selectedLabel || undefined}
                 placeholder="选择窗口标签"
@@ -287,7 +291,7 @@ export default function TimeSeriesWindowEditor({
               />
               <Button
                 disabled={
-                  readOnly ||
+                  !editable ||
                   saving ||
                   !selection ||
                   selection[0] === selection[1] ||
@@ -297,8 +301,8 @@ export default function TimeSeriesWindowEditor({
               >
                 添加窗口
               </Button>
-            </Space>
-            {windows.length ? (
+            </Space>}
+            {!previewOnly && (windows.length ? (
               <div style={{ marginTop: 12 }}>
                 {windows.map((window) => (
                   <Space
@@ -318,7 +322,7 @@ export default function TimeSeriesWindowEditor({
                       {labels.find((label) => label.id === window.labelId)
                         ?.name || window.labelId}
                     </Tag>
-                    {!readOnly && (
+                    {editable && (
                       <Button
                         danger
                         size="small"
@@ -340,8 +344,8 @@ export default function TimeSeriesWindowEditor({
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
                 description="还没有添加窗口"
               />
-            )}
-            {!readOnly && (
+            ))}
+            {editable && (
               <Space style={{ marginTop: 16 }}>
                 <Button
                   disabled={saving}
