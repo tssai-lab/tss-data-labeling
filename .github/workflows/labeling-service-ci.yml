@@ -45,8 +45,12 @@ jobs:
             "-Dlabeling.record-data.python=$PWD/labeling-service/target/record-build-env/bin/python" \
             "-Dlabeling.record-data.adapter-root=$PWD/labeling-service/record-data-adapter" \
             verify
-      - uses: actions/upload-artifact@v4
+      - name: 上传测试报告
+        uses: actions/upload-artifact@v4
         if: always()
+        # 报告上传失败不覆盖测试结论，例如构建产物存储配额暂时不足时。
+        continue-on-error: true
         with:
           name: labeling-test-results
           path: labeling-service/target/surefire-reports/
+          retention-days: 3
