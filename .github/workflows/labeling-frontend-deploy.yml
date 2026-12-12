@@ -46,12 +46,14 @@ jobs:
           test -s dist/index.html
           tar -C dist -czf labeling-frontend-dist.tar.gz .
 
-      - uses: actions/upload-artifact@v4
+      - name: 上传正式部署产物
+        if: github.repository == 'tssai-lab/tss-data-labeling' && github.ref == 'refs/heads/frontend'
+        uses: actions/upload-artifact@v4
         with:
           name: labeling-frontend-dist
           path: labeling-frontend-dist.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
   deploy:
     needs: build
     if: github.repository == 'tssai-lab/tss-data-labeling' && github.ref == 'refs/heads/frontend'
