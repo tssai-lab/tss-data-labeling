@@ -57,12 +57,14 @@ jobs:
           python -m venv labeling-service/target/release-check/venv
           labeling-service/target/release-check/venv/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/release-check/wheels -r labeling-service/target/release-check/requirements.lock
           labeling-service/target/release-check/venv/bin/python labeling-service/target/release-check/release/runtime_check.py --record-adapter-root labeling-service/target/release-check/record-data-adapter
-      - uses: actions/upload-artifact@v4
+      - name: 上传正式部署产物
+        if: github.repository == 'tssai-lab/tss-data-labeling' && github.ref == 'refs/heads/backend'
+        uses: actions/upload-artifact@v4
         with:
           name: labeling-backend-release
           path: labeling-service/target/labeling-release.tar.gz
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
   deploy:
     needs: build
     if: github.repository == 'tssai-lab/tss-data-labeling' && github.ref == 'refs/heads/backend'

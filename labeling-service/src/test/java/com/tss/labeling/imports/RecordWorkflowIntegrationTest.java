@@ -47,13 +47,116 @@ class RecordWorkflowIntegrationTest {
         return uploadArchive(project,bytes,"READY");
     }
     String uploadArchive(String project,byte[] bytes,String expectedStatus) throws Exception {
-        String batch=postApi("/projects/"+project+"/imports",Map.of("filename","records.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes)),201).path("batchId").asText();
+        return uploadArchive(project, bytes, expectedStatus, false);
+    }
+    String uploadArchive(String project,byte[] bytes,String expectedStatus,boolean preview) throws Exception {
+        String batch=postApi("/projects/"+project+"/imports",Map.of("filename","records.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes),"previewBeforeImport",preview),201).path("batchId").asText();
         for(int offset=0;offset<bytes.length;offset+=256) {
             byte[] chunk=Arrays.copyOfRange(bytes,offset,Math.min(offset+256,bytes.length));
             mvc.perform(put(API+"/imports/"+batch+"/chunks?offset="+offset).header("Authorization","Bearer owner").header("X-Chunk-SHA256",ImportIntegrationTest.sha(chunk)).contentType("application/octet-stream").content(chunk)).andExpect(status().isOk());
         }
         mvc.perform(post(API+"/imports/"+batch+"/complete").header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())).andExpect(status().isAccepted());imports.runOnce();
         assertEquals(expectedStatus,getApi("/imports/"+batch).path("status").asText());return batch;
+    }
+    @Test void recordPreviewRequiresSelectionAndPreservesSourceRecords() throws Exception {
+        for (boolean structured : List.of(true, false)) {
+            String type = structured ? "STRUCTURED" : "SEMI_STRUCTURED";
+            String inputFormat = structured ? "structured-record-input-v1" : "semi-structured-document-input-v1";
+            String project = postApi("/projects", Map.of("name", "记录预览选择", "taskType", type), 201).path("projectId").asText();
+            String base = "/projects/" + project;
+            String filename = structured ? "records.csv" : "records.jsonl";
+            byte[] source = (structured ? "id,description\n001,甲😀乙\n002,第二条\n3,多余,列\n003,第三条\n"
+                    : "{\"id\":\"001\",\"description\":\"甲😀乙\",\"enabled\":false,\"amount\":0}\n{\"id\":\"002\",\"description\":\"第二条\"}\nnot-json\n{\"id\":\"003\",\"description\":\"第三条\"}\n").getBytes(StandardCharsets.UTF_8);
+            String batch = uploadArchive(project, ImportIntegrationTest.zip(Map.of(filename, source)), "READY", true);
+            var report = getApi("/imports/" + batch);
+            assertEquals(0, report.path("validSampleCount").asInt());
+            assertEquals(4, report.path("resourceCount").asInt());
+            assertEquals(1, report.path("errorCount").asInt());
+            assertTrue(getApi(base + "/input-samples").path("items").isEmpty());
+            var resources = getApi(base + "/input-resources").path("items");
+            var records = new ArrayList<JsonNode>();
+            String originalId = null;
+            for (var row : resources) {
+                if (row.at("/metadata/inputFormat").asText().equals(inputFormat)) records.add(row);
+                else originalId = row.path("resourceId").asText();
+            }
+            assertEquals(3, records.size());
+            assertNotNull(originalId);
+            for (var row : records) {
+                assertEquals(filename, row.at("/metadata/sourcePath").asText());
+                assertEquals(originalId, row.at("/metadata/sourceResourceId").asText());
+                assertTrue(row.at("/metadata/sourceRow").asInt() > 0);
+            }
+            assertArrayEquals(source, mvc.perform(get(API + base + "/input-resources/" + originalId + "/file")
+                    .header("Authorization", "Bearer owner")).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            String endpoint = base + "/imports/" + batch + "/tasks";
+            var selected = Map.of("tasks", List.of(Map.of("inputResourceId", records.get(0).path("resourceId").asText()),
+                    Map.of("inputResourceId", records.get(1).path("resourceId").asText())));
+            postApi(endpoint, selected, 404, "outsider");
+            postApi(endpoint, Map.of("tasks", List.of(Map.of("inputResourceId", originalId))), 404);
+            postApi(endpoint, Map.of("tasks", List.of(Map.of("data", Map.of("id", "forged")))), 422);
+            assertEquals(2, postApi(endpoint, selected, 200).path("createdTaskCount").asInt());
+            assertEquals(0, postApi(endpoint, selected, 200).path("createdTaskCount").asInt());
+            assertEquals(2, getApi("/imports/" + batch).path("validSampleCount").asInt());
+            for (int i = 0; i < 2; i++) {
+                var row = records.get(i);
+                var sample = getApi(base + "/samples/" + row.path("resourceId").asText() + "/data");
+                assertEquals(row.at("/metadata/record"), sample.path("record"));
+                assertEquals(row.path("contentSha256"), sample.path("inputHash"));
+                assertEquals(row.at("/metadata/sourceRow"), sample.path("sourceRow"));
+            }
+            var rest = Map.of("tasks", List.of(Map.of("inputResourceId", records.get(1).path("resourceId").asText()),
+                    Map.of("inputResourceId", records.get(2).path("resourceId").asText())));
+            assertEquals(1, postApi(endpoint, rest, 200).path("createdTaskCount").asInt());
+            assertEquals(3, getApi("/imports/" + batch).path("validSampleCount").asInt());
+            String otherBatch = uploadArchive(project, ImportIntegrationTest.zip(Map.of("other-" + filename, source)), "READY", true);
+            var later = getApi(base + "/input-resources").path("items");
+            for (var row : later) {
+                if (row.path("batchId").asText().equals(otherBatch) && row.at("/metadata/inputFormat").asText().equals(inputFormat)) {
+                    postApi(endpoint, Map.of("tasks", List.of(Map.of("inputResourceId", row.path("resourceId").asText()))), 404);
+                    break;
+                }
+            }
+        }
+    }
+
+    @Test void previewedRecordsCompleteHumanReviewAndAllPluginExports() throws Exception {
+        workflow(true, "rows.csv", "id,a/b,label\n001,甲😀乙,原值\n".getBytes(StandardCharsets.UTF_8), true);
+        workflow(false, "document.json", "{\"id\":\"001\",\"a/b\":\"甲😀乙\",\"label\":\"原值\"}".getBytes(StandardCharsets.UTF_8), true);
+    }
+
+    @Test void allRecordFormatsSupportPreviewAndPartialSelection() throws Exception {
+        String root = System.getProperty("labeling.acceptance.dataset-root");
+        org.junit.jupiter.api.Assumptions.assumeTrue(root != null && !root.isBlank(), "需要本地验收数据集目录");
+        Path directory = Path.of(root);
+        for (var source : List.of(
+                new Source(true, directory.resolve("05-结构化-CSV.zip"), "inspection.csv"),
+                new Source(true, directory.resolve("07-结构化-Parquet.zip"), "inspection.parquet"),
+                new Source(true, directory.resolve("08-结构化-XLSX.zip"), "inspection.xlsx"),
+                new Source(false, directory.resolve("09-半结构化-JSON-JSONL-XML-YAML.zip"), "records.json"),
+                new Source(false, directory.resolve("09-半结构化-JSON-JSONL-XML-YAML.zip"), "records.jsonl"),
+                new Source(false, directory.resolve("09-半结构化-JSON-JSONL-XML-YAML.zip"), "inspection.xml"),
+                new Source(false, directory.resolve("09-半结构化-JSON-JSONL-XML-YAML.zip"), "handover.yaml"))) {
+            String type = source.structured() ? "STRUCTURED" : "SEMI_STRUCTURED";
+            String inputFormat = source.structured() ? "structured-record-input-v1" : "semi-structured-document-input-v1";
+            String project = postApi("/projects", Map.of("name", "多格式预览验收", "taskType", type), 201).path("projectId").asText();
+            byte[] original = entry(source.archive(), source.filename());
+            String batch = uploadArchive(project, ImportIntegrationTest.zip(Map.of(source.filename(), original)), "READY", true);
+            assertEquals(0, getApi("/imports/" + batch).path("validSampleCount").asInt());
+            var resources = getApi("/projects/" + project + "/input-resources").path("items");
+            JsonNode selected = null;
+            for (var row : resources) if (row.at("/metadata/inputFormat").asText().equals(inputFormat)) { selected = row; break; }
+            assertNotNull(selected, source.filename());
+            if (source.filename().endsWith(".xlsx")) assertFalse(selected.at("/metadata/sheet").asText().isBlank());
+            postApi("/projects/" + project + "/imports/" + batch + "/tasks",
+                    Map.of("tasks", List.of(Map.of("inputResourceId", selected.path("resourceId").asText()))), 200);
+            assertEquals(1, getApi("/imports/" + batch).path("validSampleCount").asInt());
+            var input = getApi("/projects/" + project + "/samples/" + selected.path("resourceId").asText() + "/data");
+            assertEquals(selected.at("/metadata/record"), input.path("record"));
+            String originalPath = "/projects/" + project + "/input-resources/" + input.path("sourceResourceId").asText() + "/file";
+            assertArrayEquals(original, mvc.perform(get(API + originalPath).header("Authorization", "Bearer owner"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        }
     }
     @Test void structuredRowCellValidationReviewAndAllExports() throws Exception { workflow(true); }
     @Test void onlineEntityWorkerReadsParsedRecordAndWritesReviewableCandidate() throws Exception {
@@ -267,6 +370,10 @@ class RecordWorkflowIntegrationTest {
     }
 
     void workflow(boolean table, String filename, byte[] source) throws Exception {
+        workflow(table, filename, source, false);
+    }
+
+    void workflow(boolean table, String filename, byte[] source, boolean preview) throws Exception {
         String type=table?"STRUCTURED":"SEMI_STRUCTURED";
         String id=table?"structured-entity-extraction":"semi-structured-relation-annotation";
         String format=table?"structured-entity-result-v1":"semi-structured-relation-result-v1";
@@ -274,7 +381,16 @@ class RecordWorkflowIntegrationTest {
         var catalog=getApi("/task-templates");
         assertTrue(catalog.toString().contains(id));
         String project=postApi("/projects",Map.of("name","记录验证","taskType",type,"templateId",id,"templateVersion","1.0.0"),201).path("projectId").asText();
-        upload(project, filename, source);
+        if (preview) {
+            String batch = uploadArchive(project, ImportIntegrationTest.zip(Map.of(filename, source)), "READY", true);
+            assertEquals(0, getApi("/projects/" + project + "/input-samples").path("items").size());
+            var resources = getApi("/projects/" + project + "/input-resources").path("items");
+            var selected = new ArrayList<Map<String, String>>();
+            for (var row : resources) if (row.at("/metadata/inputFormat").asText().equals(table
+                    ? "structured-record-input-v1" : "semi-structured-document-input-v1"))
+                selected.add(Map.of("inputResourceId", row.path("resourceId").asText()));
+            postApi("/projects/" + project + "/imports/" + batch + "/tasks", Map.of("tasks", selected), 200);
+        } else upload(project, filename, source);
         String sample=getApi("/projects/"+project+"/input-samples").path("items").get(0).path("sampleId").asText();
         var input=getApi("/projects/"+project+"/samples/"+sample+"/data");
         assertTrue(input.path("record").isObject());

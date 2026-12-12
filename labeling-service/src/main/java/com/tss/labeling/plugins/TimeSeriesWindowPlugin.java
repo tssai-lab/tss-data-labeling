@@ -83,11 +83,11 @@ public class TimeSeriesWindowPlugin extends NativeTaskPlugin {
         if (archive.samples().isEmpty()) return;
         for (var sample : archive.samples()) {
             Boolean alreadyImported = store.db == null ? false : store.db.queryForObject(
-                    "SELECT EXISTS(SELECT 1 FROM sample WHERE project_id=? AND id=?)",
-                    Boolean.class, project, sample.id());
+                    "SELECT EXISTS(SELECT 1 FROM sample WHERE project_id=? AND id=? UNION ALL SELECT 1 FROM input_resource WHERE project_id=? AND id=?)",
+                    Boolean.class, project, sample.id(), project, sample.id());
             if (Boolean.TRUE.equals(alreadyImported))
                 throw new ImportFailure("DUPLICATE_TIME_SERIES_SAMPLE", sample.sourcePath(), 0,
-                        "sampleId", "该时序样本已导入当前项目");
+                        "sampleId", "该时序样本已导入或已在待选预览中，请继续已有批次");
             if (!"application/json".equals(sample.mediaType()))
                 throw new ImportFailure("INVALID_TIME_SERIES_WINDOW", sample.sourcePath(), 0,
                         "series", "时序窗口任务必须是 JSON");

@@ -41,8 +41,11 @@ class NativeWorkflowIntegrationTest {
                 .andReturn().getResponse().getContentAsString()).path("data");
     }
     String upload(String project,Map<String,byte[]> files) throws Exception {
+        return upload(project,files,false);
+    }
+    String upload(String project,Map<String,byte[]> files,boolean preview) throws Exception {
         byte[] bytes=ImportIntegrationTest.zip(files);
-        String batch=postApi("owner","/projects/"+project+"/imports",Map.of("filename","inputs.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes)),201).path("batchId").asText();
+        String batch=postApi("owner","/projects/"+project+"/imports",Map.of("filename","inputs.zip","sizeBytes",bytes.length,"sha256",ImportIntegrationTest.sha(bytes),"previewBeforeImport",preview),201).path("batchId").asText();
         for(int offset=0;offset<bytes.length;offset+=256) {
             byte[] part=Arrays.copyOfRange(bytes,offset,Math.min(offset+256,bytes.length));
             mvc.perform(put(API+"/imports/"+batch+"/chunks").queryParam("offset",Integer.toString(offset))
@@ -265,6 +268,54 @@ class NativeWorkflowIntegrationTest {
             }
         }
         assertTrue(sawMissing);
+    }
+
+    @Test void csvPreviewPersistsConfigurationAndCurveIdsWithoutCreatingSamples() throws Exception {
+        String project=postApi("owner","/projects",Map.of("name","CSV 配置恢复","taskType","TIME_SERIES",
+                "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
+        String batch=upload(project,Map.of("readings.csv","station,t,value\nA,0,\nA,1000,-3\nB,0,0\nB,1000,4\n".getBytes(StandardCharsets.UTF_8)),true);
+        String resource=getApi("owner","/projects/"+project+"/input-resources").path("items").get(0).path("resourceId").asText();
+        var mapping=Map.of("timeColumn","t","channelColumns",List.of("value"),"groupColumns",List.of("station"),
+                "timeType","number","timeUnit","ms","timezone","UTC","units",Map.of("value","kW"),"mode","timeseries");
+        String path="/projects/"+project+"/input-resources/"+resource+"/task-mapping";
+        JsonNode first=postApi("owner",path,mapping,200);
+        assertEquals(0,first.path("createdTaskCount").asInt());
+        assertEquals(2,first.path("previewTaskCount").asInt());
+        assertEquals(2,first.path("previewResourceIds").size());
+        assertEquals(0,getApi("owner","/projects/"+project+"/input-samples").path("items").size());
+        JsonNode saved=null;
+        for(JsonNode row:getApi("owner","/projects/"+project+"/input-resources").path("items")) {
+            if(resource.equals(row.path("resourceId").asText())) saved=row.path("metadata").path("csvMapping");
+        }
+        assertNotNull(saved);
+        assertEquals("t",saved.path("config").path("timeColumn").asText());
+        assertEquals("UTC",saved.path("config").path("timezone").asText());
+        assertEquals(first.path("previewResourceIds"),saved.path("previewResourceIds"));
+        JsonNode repeated=postApi("owner",path,mapping,200);
+        assertEquals(0,repeated.path("previewTaskCount").asInt());
+        assertEquals(first.path("previewResourceIds"),repeated.path("previewResourceIds"));
+        postApi("owner",path,Map.of("timeColumn","missing","channelColumns",List.of("value"),"timeType","number"),422);
+        for(JsonNode row:getApi("owner","/projects/"+project+"/input-resources").path("items")) {
+            if(resource.equals(row.path("resourceId").asText())) assertEquals(saved,row.path("metadata").path("csvMapping"));
+        }
+        mvc.perform(get(API+"/projects/"+project+"/input-resources").header("Authorization","Bearer other"))
+                .andExpect(status().isNotFound());
+        JsonNode selected=postApi("owner","/projects/"+project+"/imports/"+batch+"/tasks",
+                Map.of("tasks",List.of(Map.of("inputResourceId",first.path("previewResourceIds").get(0).asText()))),200);
+        assertEquals(1,selected.path("createdTaskCount").asInt());
+        assertEquals(1,getApi("owner","/projects/"+project+"/input-samples").path("items").size());
+    }
+
+    @Test void csvMappingRejectsDuplicateTimeEvenWhenTheFirstValueIsMissing() throws Exception {
+        String project=postApi("owner","/projects",Map.of("name","CSV 重复时间","taskType","TIME_SERIES",
+                "templateId",TIME_SERIES_PLUGIN,"templateVersion",TIME_SERIES_PLUGIN_VERSION),201).path("projectId").asText();
+        upload(project,Map.of("readings.csv","t,value\n0,\n0,1\n1000,2\n".getBytes(StandardCharsets.UTF_8)),true);
+        String resource=getApi("owner","/projects/"+project+"/input-resources").path("items").get(0).path("resourceId").asText();
+        mvc.perform(post(API+"/projects/"+project+"/input-resources/"+resource+"/task-mapping")
+                .header("Authorization","Bearer owner").header("Idempotency-Key",UUID.randomUUID().toString())
+                .contentType("application/json").content(json.writeValueAsString(Map.of("timeColumn","t",
+                        "channelColumns",List.of("value"),"timeType","number"))))
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.error.code").value("DUPLICATE_TIME"));
     }
 
     @Test void nativeTimeSeriesInputAndDraftReplacementDoNotCountResourcesAsSamples() throws Exception {

@@ -44,7 +44,8 @@ public class CsvTaskMappingService {
                     long time=timestamp?timestamp(row.get(input.timeColumn()),zone):integralTime(row.get(input.timeColumn()));
                     String rawValue=row.get(input.channelColumns().get(0));
                     Double value=rawValue.isBlank()?null:number(rawValue);
-                    if(points.putIfAbsent(time,value)!=null)throw error(422,"DUPLICATE_TIME","同一分组存在重复时间，请检查分组列");
+                    if(points.containsKey(time))throw error(422,"DUPLICATE_TIME","同一分组存在重复时间，请检查分组列");
+                    points.put(time,value);
                 }
             }
         }catch(IOException|UncheckedIOException exc){throw error(422,"INVALID_CSV","CSV 不可读取或格式无效");}
@@ -65,14 +66,42 @@ public class CsvTaskMappingService {
             meta.set("mapping",json.valueToTree(input));
         }
         if(key==null || key.isBlank() || key.length()>200)throw error(400,"INVALID_REQUEST","需要有效的幂等键");
-        int created=0;
+        boolean preview = Boolean.TRUE.equals(db.queryForObject("""
+                SELECT b.preview_before_import AND p.template_id='time-series-window' AND p.template_version='2.0.0'
+                FROM import_batch b JOIN project p ON p.id=b.project_id WHERE b.id=? AND p.id=?
+                """, Boolean.class, resourceRow.get("batch_id"), project));
+        int created=0, previewCount=0;
+        var previewResourceIds=json.createArrayNode();
         for(int start=0;start<nativeTasks.size();start+=1000) {
             var part=json.createArrayNode();for(int index=start;index<Math.min(start+1000,nativeTasks.size());index++)part.add(nativeTasks.get(index));
             String internalKey=ImportService.digest(("csv:"+key+":"+start).getBytes(StandardCharsets.UTF_8));
-            created+=tasks.prepare(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey).path("createdTaskCount").asInt();
+            JsonNode receipt = preview
+                    ? tasks.previewTasks(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey)
+                    : tasks.prepare(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey);
+            created+=receipt.path("createdTaskCount").asInt();
+            previewCount+=receipt.path("previewTaskCount").asInt();
+            if (preview) {
+                JsonNode ids=receipt.path("previewResourceIds");
+                if (!ids.isArray() || ids.size()!=part.size())
+                    throw error(409,"MAPPING_REFRESH_REQUIRED","请重新提交字段配置以恢复曲线关联");
+                previewResourceIds.addAll((com.fasterxml.jackson.databind.node.ArrayNode)ids);
+            }
         }
-        return json.createObjectNode().put("batchId",resourceRow.get("batch_id").toString()).put("createdTaskCount",created)
+        var out = json.createObjectNode().put("batchId",resourceRow.get("batch_id").toString()).put("createdTaskCount",created)
                 .put("mappedTaskCount",nativeTasks.size());
+        if (preview) {
+            var mappingState=json.createObjectNode();
+            mappingState.set("config",json.valueToTree(input));
+            mappingState.set("previewResourceIds",previewResourceIds);
+            mappingState.put("sourceSha256",(String)resourceRow.get("content_sha256"));
+            // 将已应用配置与原 CSV 关联保存，刷新页面后也能恢复和选择对应曲线。
+            db.update("UPDATE input_resource SET metadata=jsonb_set(metadata,'{csvMapping}',?::jsonb,true) WHERE id=? AND project_id=?",
+                    mappingState.toString(),resource,project);
+            out.put("previewTaskCount", previewCount);
+            out.set("previewResourceIds",previewResourceIds);
+            out.set("csvMapping",mappingState);
+        }
+        return out;
     }
     /** One CSV record becomes one native task; resources retain their archive-relative identity. */
     private JsonNode rows(ActorContext actor,UUID project,UUID resource,Mapping input,String key,ImportService.SampleFile file) {
