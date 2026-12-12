@@ -184,7 +184,8 @@ function ClassificationAssignment() {
       message.info('请求进行中，请等待结果');
       return false;
     }
-    const state = editorRef.current?.getState();
+    const state = editorRef.current?.getState()
+      ?? (editorState?.sampleId === selectedId ? editorState : undefined);
     if (state?.saving) {
       message.info('保存中，请等待平台回读');
       return false;

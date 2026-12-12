@@ -5,7 +5,7 @@ import type { ReworkScope } from './publicationFlow';
 
 type WizardState<Receipt> = {
   selected: string[]; human: boolean; ai: boolean; aiUseReference: boolean; reopen: boolean;
-  size: number; people: number; instructions: string; chosenAgents: string[];
+  size: number | null; people: number | null; instructions: string; chosenAgents: string[];
   step: number; snapshot?: Selection; frozen: SelectionItem[];
   frozenAcceptedCount: number; receipt?: Receipt; error: string; epoch: number;
 };

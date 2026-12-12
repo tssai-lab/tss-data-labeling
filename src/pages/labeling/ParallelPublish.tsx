@@ -164,10 +164,16 @@ export default function ParallelPublish({
   const selectedSamples = selected
     .map((id) => samples.find((sample) => sample.sampleId === id))
     .filter((sample): sample is NativeSample => !!sample);
-  const packageCounts = Array.from(
-    { length: Math.ceil(selected.length / size) },
-    (_, index) => Math.min(size, selected.length - index * size),
-  );
+  const validSize = size !== null && Number.isInteger(size) && size >= 1 && size <= 1000;
+  const validPeople = people !== null && Number.isInteger(people) && people >= 1 && people <= 10;
+  const configurationError = !human && !ai ? '请至少选择人工标注或 AI 标注'
+    : human && !validSize ? '每包样本数必须为 1～1000 的整数'
+    : human && !validPeople ? '每包标注人数必须为 1～10 的整数'
+    : ai && !chosenAgents.length ? '请至少选择一个 AI 模型' : '';
+  const packageCounts = validSize ? Array.from(
+    { length: Math.ceil(selected.length / size!) },
+    (_, index) => Math.min(size!, selected.length - index * size!),
+  ) : [];
   useEffect(() => {
     const controller = new AbortController();
     labelingJson<typeof history>(
@@ -221,6 +227,7 @@ export default function ParallelPublish({
   }, [ai, project.taskType, project.templateId, project.templateVersion, version?.templateId, version?.templateVersion, rework, needsAiReference]);
   const freeze = () =>
     void execute(async (isCurrent) => {
+      if (configurationError) throw new Error(configurationError);
       if (!version) return;
       const rows = await collectPages<LiveResult>(
         `/projects/${encodeURIComponent(project.projectId)}/results?specVersionId=${encodeURIComponent(version.specVersionId)}`,
@@ -266,6 +273,7 @@ export default function ParallelPublish({
     }, '固定发布范围');
   const publish = () =>
     void execute(async (isCurrent) => {
+      if (configurationError) throw new Error(configurationError);
       if (!version || !snapshot) return;
       const connectionIds = ai
         ? chosenAgents.filter((id) =>
@@ -596,7 +604,10 @@ export default function ParallelPublish({
                       max={1000}
                       precision={0}
                       value={size}
-                      onChange={(value) => setSize(value || 1)}
+                      changeOnBlur={false}
+                      status={validSize ? undefined : 'error'}
+                      onChange={setSize}
+                      onInput={(text) => setSize(text.trim() ? Number(text) : null)}
                     />
                   </label>
                   <label htmlFor="publish-annotator-count">
@@ -607,7 +618,10 @@ export default function ParallelPublish({
                       max={10}
                       precision={0}
                       value={people}
-                      onChange={(value) => setPeople(value || 1)}
+                      changeOnBlur={false}
+                      status={validPeople ? undefined : 'error'}
+                      onChange={setPeople}
+                      onInput={(text) => setPeople(text.trim() ? Number(text) : null)}
                     />
                   </label>
 
@@ -675,11 +689,12 @@ export default function ParallelPublish({
           </div>
 
           <div className={ui.publishActions} style={{ marginTop: 16 }}>
+            {configurationError && <Typography.Text type="danger" role="alert">{configurationError}</Typography.Text>}
             <Button onClick={() => returnTo(0)}>返回选样</Button>
             <Button
               type="primary"
               loading={busy}
-              disabled={ai && !chosenAgents.length}
+              disabled={busy || locked || !!configurationError}
               onClick={freeze}
             >
               下一步：确认发布
@@ -703,7 +718,7 @@ export default function ParallelPublish({
               { title: '任务来源', dataIndex: 'source' },
               { title: '样本数', dataIndex: 'sampleCount', width: 130 },
               { title: '发布内容', dataIndex: 'content', render: (value, row) => row.key === 'human' ? (
-                <Popover title="任务包分配" trigger={['hover', 'focus', 'click']} content={<PackageDistributionTable counts={packageCounts} people={people} />}>
+                <Popover title="任务包分配" trigger={['hover', 'focus', 'click']} content={<PackageDistributionTable counts={packageCounts} people={people ?? 0} />}>
                   <Button type="link" className={ui.packageCountTrigger} aria-label={`${value}，查看分配`}>{value}</Button>
                 </Popover>
               ) : value },
@@ -717,7 +732,7 @@ export default function ParallelPublish({
           />}
           <div className={ui.publishActions} style={{ marginTop: 16 }}>
             <Button disabled={busy} onClick={() => returnTo(1)}>返回修改</Button>
-            <Button type="primary" loading={busy} disabled={busy} onClick={publish}>确认发布</Button>
+            <Button type="primary" loading={busy} disabled={busy || locked || !!configurationError} onClick={publish}>确认发布</Button>
           </div>
         </Card>
       )}

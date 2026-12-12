@@ -29,7 +29,7 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
     '@/services/labeling': { labelingJson: async (path) => { requested.push(path); return path === '/task-templates' ? catalogue : path === '/task-categories' ? taskCategoryPlugins.map((category) => ({ ...category, enabled: true })) : path.startsWith('/ai-executions/') ? execution : project; }, describeLabelingError: (error) => error.message, operationKey: () => 'fixture-key', post: async (path, body) => { requested.push({ path, body }); return path.endsWith('/prelabel-runs') ? execution : project; } },
     '@/services/nativeLabeling': { collectPages: async (path) => { requested.push(path); return path.endsWith('/input-samples') ? [sample] : []; } },
   };
-  for (const name of ['NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs']) dependencies[`./${name}`] = { default: name };
+  for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs']) dependencies[`./${name}`] = { default: name };
   const runtime = renderHooks(new URL('./ServerWorkspace.tsx', import.meta.url), {}, dependencies, { setTimeout, clearTimeout });
   return { runtime, requested, project, spec, sample, location, stageProgress };
 }
@@ -38,7 +38,7 @@ test('historical and native projects use the same workflow panels and load every
   for (const taskType of ['IMAGE_CLASSIFICATION', 'TIMESERIES_ANNOTATION']) {
     const { runtime: r, requested, spec } = workspace(taskType);
     r.render(); await flushHooks(); r.render();
-    assert.equal(r.nodes('Tabs')[0].props.items.map((item) => item.key).join(','), 'data,settings,publish,review,outcome');
+    assert.equal(r.nodes('ProjectFlowNavigation')[0].props.items.map((item) => item.key).join(','), 'data,settings,publish,review,outcome');
     const publish = r.nodes('ParallelPublish')[0];
     assert.equal(publish.props.version.specVersionId, spec.specVersionId);
     assert.equal(publish.props.version.schemaVersion, spec.schemaVersion);
@@ -53,14 +53,14 @@ test('opening a published AI execution preserves the real execution for review',
   r.render(); await flushHooks(); r.render();
   r.nodes('ParallelPublish')[0].props.onOpenExecution({ executionId: 'run-1', projectId: 'historical', specVersionId: 'frozen', status: 'SUCCEEDED', sampleCount: 1, pendingCount: 0 }, [sample], spec, 'Qwen');
   await flushHooks(); r.render(); await flushHooks(); r.render();
-  assert.ok(r.nodes('Tabs')[0].props.items.some((item) => item.key === 'ai'));
-  assert.equal(r.nodes('Tabs')[0].props.activeKey, 'ai');
+  assert.ok(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'));
+  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'ai');
   assert.equal(r.nodes('NativeAi').length, 1);
   assert.equal(r.nodes('NativeAi')[0].props.stageProgress, stageProgress);
   assert.equal(r.nodes('NativeAi')[0].props.executionSampleCount, 1);
   location.search = '?panel=publish'; r.render(); r.render();
   assert.ok(r.nodes('ParallelPublish')[0]);
-  assert.equal(r.nodes('Tabs')[0].props.items.some((item) => item.key === 'ai'), true);
+  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'), true);
   assert.equal(r.nodes('NativeAi').length, 1);
   location.search = '?panel=review'; r.render(); r.render();
   assert.ok(Array.isArray(r.nodes('NativeReview')[0].props.aiResults));
@@ -71,7 +71,7 @@ test('AI execution tab stays available and displays a demonstration before any r
   const { runtime: r, location, requested } = workspace();
   location.search = '?panel=ai';
   r.render(); await flushHooks(); r.render();
-  assert.ok(r.nodes('Tabs')[0].props.items.some((item) => item.key === 'ai'));
+  assert.ok(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'));
   assert.equal(r.nodes('NativeAi')[0].props.demonstration, true);
   assert.equal(requested.some((item) => item?.path?.endsWith('/prelabel-runs')), false);
   r.nodes('NativeAi')[0].props.onStart();
@@ -86,7 +86,7 @@ test('publishing selected samples opens publication setup when a specification a
   r.nodes('NativeDataPreparation')[0].props.onPublish(['sample-1']);
   r.render(); r.render();
   assert.equal(location.search, '?panel=publish');
-  assert.equal(r.nodes('Tabs')[0].props.activeKey, 'publish');
+  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'publish');
   assert.deepEqual(Array.from(r.nodes('ParallelPublish')[0].props.initialSelection), ['sample-1']);
   r.dispose();
 });

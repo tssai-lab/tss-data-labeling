@@ -76,8 +76,16 @@ export type NativeSample = {
   mediaType: string;
   contentSha256: string;
   metadata: {
+    inputFormat?: string;
+    pointCount?: number;
+    startTime?: number;
+    endTime?: number;
     displayName?: string;
     record?: Record<string, unknown>;
+    sourcePath?: string;
+    sourceRow?: number;
+    sheet?: string;
+    raw?: string;
     columns?: string[];
     inputFields?: string[];
     rowCount?: number;
