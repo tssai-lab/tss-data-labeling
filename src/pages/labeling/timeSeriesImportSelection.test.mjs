@@ -16,6 +16,7 @@ function setup(resources, options = {}) {
   const r = renderHooks(new URL('./NativeDataPreparation.tsx', import.meta.url), {
     project: { projectId: 'project', status: 'DRAFT', taskType: 'TIME_SERIES', templateId: 'time-series-window', specVersions: [] },
     samples: [], resources, refresh: () => refreshes++, onMappingComplete: () => changes++, busy: false,
+    generalTimeSeriesImport: !options.energyOnly,
     run: async (action) => {
       try { await action(); } catch (error) { errors.push(error); }
     },
@@ -52,6 +53,25 @@ const mappingButton = (r, resource = csv) => {
 };
 const mappingDrawer = (r) => r.nodes('Drawer').find((node) => node.props.title === '整理 CSV 字段');
 const importDrawer = (r) => r.nodes('Drawer').find((node) => node.props.title === '导入与样本生成');
+
+test('默认能耗入口只列出站点日曲线，隐藏通用 CSV 配置与通用 JSON，仍可部分选择生成', async () => {
+  const energy = (id) => ({ ...curve(id), metadata: { ...curve(id).metadata,
+    datasetVersion: 'client-energy-v1', sourceTaskId: `energy-${id}` } });
+  const { r, calls } = setup([energy('a'), energy('b'), curve('generic'), csv], { energyOnly: true });
+  try {
+    r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('ArchiveImportPanel')[0].props.energyOnlyTimeSeries, true);
+    assert.deepEqual(table(r).props.dataSource.map((row) => row.resourceId), ['a', 'b']);
+    assert.equal(table(r).props.pagination.defaultPageSize, 20);
+    assert.equal(table(r).props.columns.some((column) => column.title === '操作'), false);
+    assert.equal(r.nodes('Select').some((node) => ['时间列', '数值列', 'CSV 生成方式'].includes(node.props['aria-label'])), false);
+    assert.ok(r.nodes('Text').some((node) => text(node).includes('一个站点一天的 24 小时能耗')));
+    table(r).props.rowSelection.onChange(['a']); r.render();
+    assert.equal(generate(r).props.disabled, false);
+    generate(r).props.onClick(); await flushHooks();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body)), { tasks: [{ inputResourceId: 'a' }] });
+  } finally { r.dispose(); }
+});
 
 test('时序可预览曲线，手动选两条即可生成，全选与半选保持同步并提示重复', async () => {
   const { r, calls, setCreated } = setup([curve('a'), curve('b'), curve('c'), csv]);

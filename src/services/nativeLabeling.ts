@@ -93,6 +93,8 @@ export type NativeSample = {
   contentSha256: string;
   metadata: {
     inputFormat?: string;
+    datasetVersion?: string;
+    sourceTaskId?: string;
     pointCount?: number;
     startTime?: number;
     endTime?: number;

@@ -212,10 +212,12 @@ export default function NativeDataPreparation({
   version,
   reviews = [],
   onPublish,
+  generalTimeSeriesImport = false,
 }: {
   version?: NativeSpec;
   reviews?: { sampleId: string; specVersionId: string; status: string }[];
   onPublish?: (ids: string[]) => void;
+  generalTimeSeriesImport?: boolean;
   project: NativeProject;
   samples: NativeSample[];
   resources: InputResource[];
@@ -399,6 +401,7 @@ export default function NativeDataPreparation({
     (activeVersion?.editorConfig.templateId || project.templateId) ===
       'image-classification';
   const isTimeSeriesPlugin = categoryOf(project) === 'Time Series Analysis';
+  const energyOnlyTimeSeries = isTimeSeriesPlugin && !generalTimeSeriesImport;
   const isRecordPlugin = ['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType);
   const recordInputFormat = project.taskType === 'STRUCTURED'
     ? 'structured-record-input-v1'
@@ -408,14 +411,16 @@ export default function NativeDataPreparation({
     : [];
   const originalRecordResources = resources.filter((row) => row.metadata.inputFormat === 'original-record-file-v1');
   const timeSeriesResources = resources.filter(
-    (row) => row.metadata.inputFormat === 'time-series-window-input-v2',
+    (row) => row.metadata.inputFormat === 'time-series-window-input-v2'
+      && (!energyOnlyTimeSeries || (row.metadata.datasetVersion && row.metadata.sourceTaskId)),
   );
+  const visibleResources = energyOnlyTimeSeries ? timeSeriesResources : resources;
   const csvMappingFor = (resource: InputResource): CsvTimeSeriesMappingState | undefined => {
     const saved = csvMappings[resource.resourceId] || resource.metadata.csvMapping;
     return saved && resource.contentSha256 && saved.sourceSha256 !== resource.contentSha256 ? undefined : saved;
   };
   const curvesById = new Map(timeSeriesResources.map((resource) => [resource.resourceId, resource]));
-  const csvCurveIds = new Map(csvResources.map((resource) => [
+  const csvCurveIds = new Map((energyOnlyTimeSeries ? [] : csvResources).map((resource) => [
     resource.resourceId,
     (csvMappingFor(resource)?.previewResourceIds || []).filter((id) => curvesById.get(id)?.batchId === resource.batchId),
   ]));
@@ -460,7 +465,7 @@ export default function NativeDataPreparation({
     [jsonFields, setJsonFields] = useState<string[]>([]),
     [delimiter, setDelimiter] = useState(',');
   const pending = useRef(false);
-  pending.current = Boolean(resourceId);
+  pending.current = Boolean(resourceId) && !energyOnlyTimeSeries;
   useEffect(() => {
     onGuard?.(
       () => !pending.current || window.confirm('字段映射尚未应用，是否离开？'),
@@ -477,7 +482,7 @@ export default function NativeDataPreparation({
       window.removeEventListener('beforeunload', beforeUnload);
     };
   }, [onGuard]);
-  const current = resources.find(
+  const current = energyOnlyTimeSeries ? undefined : resources.find(
     (resource) => resource.resourceId === resourceId,
   );
   const options =
@@ -726,7 +731,7 @@ export default function NativeDataPreparation({
         onClose={() => {
           if (
             !busy &&
-            (!resourceId || window.confirm('字段映射尚未应用，是否放弃？'))
+            (!pending.current || window.confirm('字段映射尚未应用，是否放弃？'))
           ) {
             setResourceId('');
             setImportOpen(false);
@@ -740,6 +745,7 @@ export default function NativeDataPreparation({
               category={categoryOf(project)}
               adapter={adapter}
               nativeTasks
+              energyOnlyTimeSeries={energyOnlyTimeSeries}
               locked={locked}
               previewExpanded={previewExpanded}
               onReady={() => {
@@ -755,7 +761,7 @@ export default function NativeDataPreparation({
               title="文件解析预览"
               extra={
                 <Typography.Text type="secondary">
-                  {resources.length} 个{isTimeSeriesPlugin || isRecordPlugin ? '解析项' : '文件'}
+                  {visibleResources.length} 个{isTimeSeriesPlugin || isRecordPlugin ? '解析项' : '文件'}
                 </Typography.Text>
               }
             >
@@ -787,10 +793,10 @@ export default function NativeDataPreparation({
                 </div>
                 {!isImagePlugin && (
                   <div className={styles.importFieldsSummary}>
-                    <span>{isTimeSeriesPlugin ? hasCsvResources ? 'CSV 列名' : '曲线数据字段' : '识别字段'}</span>
+                    <span>{isTimeSeriesPlugin ? hasCsvResources && !energyOnlyTimeSeries ? 'CSV 列名' : '曲线数据字段' : '识别字段'}</span>
                     <strong>
                       {isTimeSeriesPlugin
-                        ? hasCsvResources ? csvColumns.join(' · ') || '等待文件解析'
+                        ? hasCsvResources && !energyOnlyTimeSeries ? csvColumns.join(' · ') || '等待文件解析'
                           : timeSeriesResources.length ? '时间 · 数值' : '等待文件解析'
                         : parsedFields.length
                         ? parsedFields.join(' · ')
@@ -803,7 +809,9 @@ export default function NativeDataPreparation({
                 {isRecordPlugin
                   ? '先展开核对字段和记录内容，勾选需要的记录，再生成所选样本。原始文件保留用于来源追溯，不作为单独样本。'
                   : isTimeSeriesPlugin
-                  ? hasCsvResources
+                  ? energyOnlyTimeSeries
+                    ? '每条曲线对应一个站点一天的 24 小时能耗。展开预览并勾选，再生成所选样本。'
+                    : hasCsvResources
                     ? `已读取 ${csvResources.length} 个 CSV 文件、${csvRows} 行数据。点击文件旁的“配置时间与数值列”，选择时间列、一个数值列及可选分组列，先生成待选曲线，再勾选生成标注样本。`
                     : '展开查看曲线并勾选，再生成所选时序样本。每条曲线生成一个标注样本，无需额外配置 CSV 字段。'
                   : 'JSON 任务可直接导入；CSV 可按文件或按行生成样本，需要调整字段时再使用“高级整理”。'}
@@ -821,9 +829,9 @@ export default function NativeDataPreparation({
                 className={styles.importResourceTable}
                 rowKey="resourceId"
                 size="small"
-                dataSource={resources}
+                dataSource={visibleResources}
                 scroll={{ x: 700 }}
-                pagination={isRecordPlugin ? { defaultPageSize: 20, showSizeChanger: true } : false}
+                pagination={isRecordPlugin || energyOnlyTimeSeries ? { defaultPageSize: 20, showSizeChanger: true } : false}
                 locale={{
                   emptyText: (
                     <div className={styles.importEmpty}>
@@ -882,7 +890,7 @@ export default function NativeDataPreparation({
                         },
                       ]
                     : []),
-                  ...(isImagePlugin || hasCsvResources
+                  ...(isImagePlugin || (!energyOnlyTimeSeries && hasCsvResources)
                     ? [
                         {
                           title: '操作',
@@ -1110,7 +1118,7 @@ export default function NativeDataPreparation({
                 >
                   我已核对文件、字段和样例
                 </Checkbox>
-                {isTimeSeriesPlugin && hasCsvResources && !timeSeriesResources.length && (
+                {isTimeSeriesPlugin && !energyOnlyTimeSeries && hasCsvResources && !timeSeriesResources.length && (
                   <Typography.Text type="secondary">
                     请先配置 CSV 的时间与数值列，生成待选曲线后即可勾选。
                   </Typography.Text>

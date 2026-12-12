@@ -18,6 +18,7 @@ import LegacySubmission from './submission';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
+import { nativeEditorResult } from './nativeEditorResult';
 
 export default function NativeSubmission() {
   const { submissionId = '' } = useParams<{ submissionId: string }>();
@@ -74,6 +75,7 @@ export default function NativeSubmission() {
   const reviewed = review?.items.find((row: any) => row.sampleId === sampleId);
   const envelope =
     corrected && reviewed?.action === 'MODIFY' ? reviewed.result : item?.result;
+  const result = nativeEditorResult(envelope);
   const path =
     submission &&
     (submission.submittedBy === me?.actorId
@@ -191,7 +193,7 @@ export default function NativeSubmission() {
               <TimeSeriesWindowEditor
                 key={`${sampleId}:${corrected}`}
                 path={path}
-                result={envelope?.result}
+                result={result}
                 resultSchemaVersion={
                   submission.specification?.templateVersion ||
                   (item.resultFormat === 'time-series-window-v1' ? '1.0.0' : '2.0.0')
@@ -204,7 +206,7 @@ export default function NativeSubmission() {
                 key={`${sampleId}:${corrected}`}
                 path={path}
                 mode={structuredResult ? 'entity' : 'relation'}
-                result={envelope?.result}
+                result={result}
                 resultSchemaId={
                   submission.specification?.resultSchemaId ||
                   (structuredResult ? 'structured-entity-result@1.0.0' : 'semi-structured-relation-result@1.0.0')

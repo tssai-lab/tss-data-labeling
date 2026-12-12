@@ -22,27 +22,24 @@ export default function Help() {
           图像选择图片，结构化和半结构化选择解析出的记录，时序选择曲线。
           底部“我已核对文件、字段和样例”用于全选或取消全选，也可以只勾选部分数据。
         </Typography.Paragraph>
-        <Typography.Title level={4}>普通 CSV 如何生成时序曲线</Typography.Title>
+        <Typography.Title level={4}>能耗数据导入</Typography.Title>
         <Typography.Paragraph>
-          点击 CSV 文件旁的“配置时间与数值列”，打开独立的“整理 CSV 字段”抽屉，不需要先勾选底部核对框。
-          选择时间列、一个数值列和可选分组列，再点击“预览时序样本”，成功后自动返回导入列表。
-          例如按站点分组时，不同站点分别生成曲线。预览不会直接创建标注样本；
-          确认曲线后再勾选并点击“生成所选时序样本”。
-          已应用的配置会保存，重新打开或刷新页面可恢复；勾选已配置的 CSV 文件可选中其全部曲线，也可逐条选择。
-          已整理好的时序 JSON 和可识别的站点日能耗包可以直接预览曲线。
+          当前时序只开放甲方提供的站点日能耗数据包。ZIP 根目录保留 manifest.json，
+          数据文件保留 sample/station_day_tasks_2k.csv，平台自动读取站点、日期和 h00～h23 小时值。
+          一个站点一天对应一条 24 小时曲线，无需配置 CSV 字段。预览并勾选曲线后，再生成标注样本。
+          普通 CSV 字段整理和通用时序 JSON 导入暂不开放。
         </Typography.Paragraph>
         <Typography.Title level={4}>模板与字段绑定</Typography.Title>
         <Typography.Paragraph>
-          在项目“标注设置”选择模板，编辑标签和说明并预览。时序 CSV 的时间列、数值列和分组列
-          必须从已上传文件的实际列名中选择；每次映射一个数值列。
+          在项目“标注设置”选择模板，编辑标签和说明并预览。能耗时序的时间和值由数据包自动转换，
+          用户只需配置时间段标注所用的标签和说明。
           模板是可修改的配置起点，保存后生成项目规范版本。
         </Typography.Paragraph>
         <Typography.Title level={4}>时序时间与数值</Typography.Title>
         <Typography.Paragraph>
-          横轴使用时间，纵轴使用对应数值。CSV 可以选择日期时间和所属时区，
-          或使用整数毫秒时间戳；秒和小时不会自动换算成毫秒。
-          每条曲线需要 2～50000 个时间点，同组时间不能重复。空数值保留为缺测，不自动补零或修改负值。
-          导入页的“曲线时间点”统计所有待选曲线的时间点总数，CSV 行数在提示和文件列表中单独显示。
+          横轴使用站点日的 00:00～23:00，时间按北京时间转换，纵轴使用对应小时能耗。
+          每条曲线有 24 个时间点。空数值保留为缺测，不自动补零或修改负值。
+          导入页的“曲线时间点”统计所有待选曲线的时间点总数。
         </Typography.Paragraph>
         <Typography.Title level={4}>人工标注</Typography.Title>
         <Typography.Paragraph>
