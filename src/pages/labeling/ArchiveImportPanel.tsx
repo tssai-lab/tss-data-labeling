@@ -9,6 +9,7 @@ import {
   validateArchive,
 } from '@/services/archiveImport.mjs';
 import type { Batch } from '@/services/labeling';
+import { validateEnergyArchive } from '@/services/energyImportArchive.mjs';
 import styles from './index.less';
 
 const labels: Record<string, string> = {
@@ -31,10 +32,12 @@ export default function ArchiveImportPanel({
   onTogglePreview,
   previewExpanded,
   nativeTasks = false,
+  energyOnlyTimeSeries = false,
 }: {
   scope: string;
   category: string;
   nativeTasks?: boolean;
+  energyOnlyTimeSeries?: boolean;
   adapter?: ImportAdapter;
   locked?: boolean;
   onReady?: (batch: Batch) => void;
@@ -108,7 +111,9 @@ export default function ArchiveImportPanel({
         <div>
           <Typography.Title level={5}>上传数据集</Typography.Title>
           <Typography.Text type="secondary">
-            {category === 'Structured Data'
+            {energyOnlyTimeSeries
+              ? '选择甲方站点日能耗 ZIP，自动读取站点、日期和 24 小时能耗，无需配置 CSV 字段。'
+              : category === 'Structured Data'
               ? '选择包含 CSV、XLSX 或 Parquet 表格的 ZIP，解析后可预览并选择记录。'
               : category === 'Semi-structured Data'
                 ? '选择包含 JSON、JSONL、XML 或 YAML 文档的 ZIP，解析后可预览并选择记录。'
@@ -148,6 +153,7 @@ export default function ArchiveImportPanel({
             if (!selected) return;
             try {
               await validateArchive(selected);
+              if (energyOnlyTimeSeries) await validateEnergyArchive(selected);
               if (version === picking.current && mounted.current)
                 setFile(selected);
             } catch (err) {

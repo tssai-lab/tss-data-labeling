@@ -11,14 +11,18 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type { ReactNode } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 
 type SeriesTask = {
   id?: string;
   data?: {
-    series?: { time?: number[]; value?: (number | null)[] };
+    series?: { time?: number[]; value?: (number | null)[]; unit?: string };
+    stationKey?: string;
+    dateLocal?: string;
+    timezone?: string;
+    unit?: string;
     [key: string]: unknown;
   };
   meta?: { displayName?: string };
@@ -37,6 +41,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion,
   labels = [],
   readOnly = false,
+  previewOnly = false,
   allowEmpty = false,
   instructions,
   navigation,
@@ -49,6 +54,7 @@ export default function TimeSeriesWindowEditor({
   resultSchemaVersion?: string;
   labels?: readonly { id: string; name: string }[];
   readOnly?: boolean;
+  previewOnly?: boolean;
   allowEmpty?: boolean;
   instructions?: string;
   navigation?: ReactNode;
@@ -56,6 +62,7 @@ export default function TimeSeriesWindowEditor({
   onSave?: (value: WindowResult, done: boolean) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
 }) {
+  const editable = !readOnly && !previewOnly;
   const [task, setTask] = useState<SeriesTask>();
   const [error, setError] = useState('');
   const [windows, setWindows] = useState<TimeWindow[]>(result?.windows || []);
@@ -64,8 +71,17 @@ export default function TimeSeriesWindowEditor({
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
   const saveNotification = useSaveNotification();
-  const [dirty, setDirty] = useState(false);
-  const dragStart = useRef<number | undefined>(undefined);
+  const editState = useRef({ dirty: false, saving: false });
+  const [hoverIndex, setHoverIndex] = useState<number>();
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<
+    | {
+        pointerId: number;
+        start: number;
+        previous?: [number, number];
+      }
+    | undefined
+  >(undefined);
   const times = task?.data?.series?.time || [];
   const values = task?.data?.series?.value || [];
   const minTime = times[0] || 0;
@@ -85,9 +101,7 @@ export default function TimeSeriesWindowEditor({
         const next = (context.task || {
           id: context.id,
           meta: context.meta,
-          data:
-            context.data ||
-            (context.series ? { series: context.series } : undefined),
+          data: context.data || (context.series ? context : undefined),
         }) as SeriesTask;
         const time = next?.data?.series?.time;
         const value = next?.data?.series?.value;
@@ -108,48 +122,139 @@ export default function TimeSeriesWindowEditor({
 
   useEffect(() => {
     setWindows(result?.windows || []);
-    setDirty(false);
+    // 切换样本或收到已保存结果时，重建当前编辑基线。
+    editState.current.dirty = false;
+    setSelection(undefined);
+    setHoverIndex(undefined);
+    setDragging(false);
+    drag.current = undefined;
   }, [path, result]);
 
   useEffect(() => {
+    // 离开检查直接读取同步状态，避免添加窗口后仍读到上一轮渲染的状态。
     onGuard?.(
-      () => !saving && (!dirty || window.confirm('当前窗口修改尚未保存，确认离开？')),
+      () =>
+        !editState.current.saving &&
+        (!editState.current.dirty ||
+          window.confirm('当前窗口修改尚未保存，确认离开？')),
     );
     return () => onGuard?.(() => true);
-  }, [dirty, saving, onGuard]);
+  }, [onGuard]);
 
-  const x = (time: number) => 36 + ((time - minTime) / range) * 728;
+  const plot = { left: 68, right: 876, top: 36, bottom: 278 };
+  const x = (time: number): number =>
+    plot.left + ((time - minTime) / range) * (plot.right - plot.left);
   const known = values.filter(
     (value): value is number =>
       typeof value === 'number' && Number.isFinite(value),
   );
   const low = Math.min(0, ...known);
   const high = Math.max(1, ...known);
-  const y = (value: number) =>
-    250 - ((value - low) / Math.max(1, high - low)) * 210;
-  const pathData = points
-    .map(({ time, value }) =>
-      typeof value === 'number' ? `${x(time)},${y(value)}` : '',
-    )
-    .join(' ');
-  const timeAt = (event: React.PointerEvent<SVGSVGElement>) => {
+  const y = (value: number): number =>
+    plot.bottom - ((value - low) / (high - low)) * (plot.bottom - plot.top);
+  const energySeries = !!(task?.data?.stationKey && task.data.dateLocal);
+  const unit =
+    task?.data?.series?.unit || task?.data?.unit || (energySeries ? 'kWh' : '');
+  const timeZone =
+    task?.data?.timezone || (energySeries ? 'Asia/Shanghai' : undefined);
+  const timeFormatters = useMemo(() => {
+    const common: Intl.DateTimeFormatOptions = {
+      timeZone,
+      hourCycle: 'h23',
+      hour: '2-digit',
+      minute: '2-digit',
+    };
+    return {
+      full: new Intl.DateTimeFormat('zh-CN', {
+        ...common,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        second: '2-digit',
+      }),
+      axis: new Intl.DateTimeFormat('zh-CN', {
+        ...common,
+        ...(range < 60_000 ? { second: '2-digit' } : {}),
+        ...(range >= 86_400_000 ? { month: '2-digit', day: '2-digit' } : {}),
+      }),
+    };
+  }, [timeZone, range]);
+  const numberFormatter = useMemo(
+    () => new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 6 }),
+    [],
+  );
+  const formatTime = (time: number, full = false): string =>
+    (full ? timeFormatters.full : timeFormatters.axis).format(time);
+  const formatValue = (value: number): string => numberFormatter.format(value);
+  // 缺测处断开曲线，避免将缺失时段画成连续读数。
+  const segments: string[] = [];
+  let segment: string[] = [];
+  for (const { time, value } of points) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      segment.push(`${x(time)},${y(value)}`);
+    } else if (segment.length) {
+      segments.push(segment.join(' '));
+      segment = [];
+    }
+  }
+  if (segment.length) segments.push(segment.join(' '));
+  const tickStep = Math.max(1, Math.ceil((times.length - 1) / 8));
+  const timeTicks = times.filter(
+    (_, index) => index % tickStep === 0 || index === times.length - 1,
+  );
+  // 时间刻度按实际时间间隔定位；距离上一刻度过近时仅保留最后一个端点。
+  if (
+    timeTicks.length > 2 &&
+    x(timeTicks.at(-1)!) - x(timeTicks.at(-2)!) < 48
+  ) {
+    timeTicks.splice(-2, 1);
+  }
+  const indexAt = (event: ReactPointerEvent<SVGSVGElement>): number => {
     const rect = event.currentTarget.getBoundingClientRect();
+    const scale = Math.min(
+      rect.width / 900,
+      (rect.height || (rect.width * 340) / 900) / 340,
+    );
+    const localX =
+      (event.clientX - rect.left - (rect.width - scale * 900) / 2) / scale;
     const ratio = Math.max(
       0,
-      Math.min(
-        1,
-        (((event.clientX - rect.left) / rect.width) * 800 - 36) / 728,
-      ),
+      Math.min(1, (localX - plot.left) / (plot.right - plot.left)),
     );
-    const index = Math.round(ratio * (times.length - 1));
-    return times[index];
+    const time = minTime + ratio * range;
+    let left = 0;
+    let right = times.length - 1;
+    while (left < right) {
+      const middle = Math.floor((left + right) / 2);
+      if (times[middle] < time) left = middle + 1;
+      else right = middle;
+    }
+    return left > 0 && time - times[left - 1] <= times[left] - time
+      ? left - 1
+      : left;
   };
+  const updateSelection = (end: number): void => {
+    if (!drag.current) return;
+    const start = drag.current.start;
+    setSelection(start <= end ? [start, end] : [end, start]);
+  };
+  const cancelDrag = (): void => {
+    if (!drag.current) return;
+    setSelection(drag.current.previous);
+    drag.current = undefined;
+    setDragging(false);
+  };
+  const hoverPoint = hoverIndex === undefined ? undefined : points[hoverIndex];
+  const hoverX = hoverPoint ? x(hoverPoint.time) : 0;
   const addWindow = () => {
-    if (readOnly || saving || !selection) return;
-    // Capture the selection before clearing it. Keep ID generation out of the
-    // React state updater: updater exceptions otherwise escape into rendering.
+    if (!editable || editState.current.saving || dragging || !selection) return;
+    // 在清空选区前保存范围，生成标识时的异常由当前操作捕获。
     const [startTime, endTime] = selection;
-    if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime >= endTime) {
+    if (
+      !Number.isFinite(startTime) ||
+      !Number.isFinite(endTime) ||
+      startTime >= endTime
+    ) {
       setError('请在曲线上选择有效的时间范围后再添加窗口');
       return;
     }
@@ -164,9 +269,9 @@ export default function TimeSeriesWindowEditor({
         endTime,
         labelId: selectedLabel,
       };
+      editState.current.dirty = true;
       setWindows((current) => [...current, nextWindow]);
       setSelection(undefined);
-      setDirty(true);
       setError('');
     } catch (reason) {
       setError(`添加窗口失败：${describeLabelingError(reason)}`);
@@ -174,20 +279,22 @@ export default function TimeSeriesWindowEditor({
   };
 
   const save = async (done: boolean) => {
-    if (!onSave || readOnly || saving) return;
+    if (!onSave || !editable || editState.current.saving || dragging) return;
     if (done && !windows.length && !allowEmpty) {
       setError('至少添加一个时间窗口后才能完成标注');
       return;
     }
+    editState.current.saving = true;
     setSaving(true);
     setError('');
     try {
       await onSave({ schemaVersion, windows }, done);
-      setDirty(false);
+      editState.current.dirty = false;
       saveNotification.saved(done);
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
+      editState.current.saving = false;
       setSaving(false);
     }
   };
@@ -195,7 +302,12 @@ export default function TimeSeriesWindowEditor({
   return (
     <>
       {navigation}
-      <Card title={task?.meta?.displayName || '时序窗口标注'}>
+      <Card
+        title={
+          task?.meta?.displayName ||
+          (previewOnly ? '时序曲线预览' : '时序窗口标注')
+        }
+      >
         {instructions && (
           <Typography.Paragraph>{instructions}</Typography.Paragraph>
         )}
@@ -213,138 +325,377 @@ export default function TimeSeriesWindowEditor({
           <>
             <Space wrap style={{ marginBottom: 12 }}>
               <Tag>{times.length} 个时间点</Tag>
-              <Tag>{new Date(minTime).toLocaleString()}</Tag>
-              <Tag>{new Date(maxTime).toLocaleString()}</Tag>
-              <Typography.Text type="secondary">
-                在曲线上拖动选择窗口，再选择标签并添加。
-              </Typography.Text>
+              <Tag>{formatTime(minTime, true)}</Tag>
+              <Tag>{formatTime(maxTime, true)}</Tag>
+              {energySeries && <Tag>北京时间 · 能耗（{unit}）</Tag>}
+              {!previewOnly && (
+                <Typography.Text type="secondary">
+                  {readOnly
+                    ? '只读查看曲线及已有标注区间。'
+                    : '在曲线上拖动选择窗口，再选择标签并添加。'}
+                </Typography.Text>
+              )}
             </Space>
-            <svg
-              viewBox="0 0 800 280"
-              role="img"
-              aria-label="时序曲线，拖动选择时间窗口"
+            <div
               style={{
                 width: '100%',
+                overflowX: 'auto',
                 background: '#f6f8fc',
                 borderRadius: 8,
-                touchAction: 'none',
-              }}
-              onPointerDown={(event) => {
-                if (!readOnly) {
-                  dragStart.current = timeAt(event);
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                }
-              }}
-              onPointerUp={(event) => {
-                if (dragStart.current === undefined) return;
-                const start = dragStart.current;
-                const end = timeAt(event);
-                dragStart.current = undefined;
-                setSelection(start <= end ? [start, end] : [end, start]);
               }}
             >
-              <path d="M36 20 V250 H764" fill="none" stroke="#98a2b3" />
-              <polyline
-                points={pathData}
-                fill="none"
-                stroke="#2447b8"
-                strokeWidth="2"
-              />
-              {windows.map((window) => (
-                <rect
-                  key={window.id}
-                  x={x(window.startTime)}
-                  y="20"
-                  width={Math.max(2, x(window.endTime) - x(window.startTime))}
-                  height="230"
-                  fill="#526fe522"
-                  stroke="#526fe5"
+              <div style={{ minWidth: 640, maxWidth: 1200, margin: '0 auto' }}>
+                <svg
+                  viewBox="0 0 900 340"
+                  role="img"
+                  aria-label={
+                    previewOnly
+                      ? '时序曲线预览'
+                      : editable
+                        ? '时序曲线，拖动选择时间窗口'
+                        : '时序曲线及标注区间'
+                  }
+                  style={{
+                    width: '100%',
+                    height: 'auto',
+                    display: 'block',
+                    touchAction: editable ? 'none' : 'auto',
+                    cursor: editable && !saving ? 'crosshair' : 'default',
+                    userSelect: 'none',
+                  }}
+                  onPointerDown={
+                    editable
+                      ? (event) => {
+                          if (
+                            saving ||
+                            drag.current ||
+                            event.button !== 0 ||
+                            !event.isPrimary
+                          )
+                            return;
+                          const index = indexAt(event);
+                          drag.current = {
+                            pointerId: event.pointerId,
+                            start: times[index],
+                            previous: selection,
+                          };
+                          setHoverIndex(index);
+                          setSelection([times[index], times[index]]);
+                          setDragging(true);
+                          event.currentTarget.setPointerCapture(
+                            event.pointerId,
+                          );
+                        }
+                      : undefined
+                  }
+                  onPointerMove={(event) => {
+                    if (
+                      drag.current &&
+                      drag.current.pointerId !== event.pointerId
+                    )
+                      return;
+                    const index = indexAt(event);
+                    setHoverIndex(index);
+                    if (editable && !saving) updateSelection(times[index]);
+                  }}
+                  onPointerLeave={() => {
+                    if (!drag.current) setHoverIndex(undefined);
+                  }}
+                  onPointerUp={
+                    editable
+                      ? (event) => {
+                          if (
+                            !drag.current ||
+                            drag.current.pointerId !== event.pointerId
+                          )
+                            return;
+                          updateSelection(times[indexAt(event)]);
+                          drag.current = undefined;
+                          setDragging(false);
+                          if (
+                            event.currentTarget.hasPointerCapture(
+                              event.pointerId,
+                            )
+                          ) {
+                            event.currentTarget.releasePointerCapture(
+                              event.pointerId,
+                            );
+                          }
+                        }
+                      : undefined
+                  }
+                  onPointerCancel={
+                    editable
+                      ? (event) => {
+                          if (drag.current?.pointerId === event.pointerId)
+                            cancelDrag();
+                        }
+                      : undefined
+                  }
+                  onLostPointerCapture={
+                    editable
+                      ? (event) => {
+                          if (drag.current?.pointerId === event.pointerId)
+                            cancelDrag();
+                        }
+                      : undefined
+                  }
+                >
+                  <title>
+                    {task.meta?.displayName || '时序曲线'}，横轴为时间，纵轴为
+                    {unit ? `能耗（${unit}）` : '数值'}
+                  </title>
+                  {Array.from({ length: 5 }, (_, index) => {
+                    const value = low + ((high - low) * index) / 4;
+                    return (
+                      <g key={`value-${index}`} aria-label="数值刻度">
+                        <line
+                          x1={plot.left}
+                          x2={plot.right}
+                          y1={y(value)}
+                          y2={y(value)}
+                          stroke="#e1e7ef"
+                        />
+                        <text
+                          x={plot.left - 9}
+                          y={y(value) + 4}
+                          textAnchor="end"
+                          fontSize="11"
+                          fill="#61748b"
+                        >
+                          {formatValue(value)}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <text x={plot.left} y="20" fontSize="12" fill="#61748b">
+                    {unit
+                      ? `${energySeries ? '能耗' : '数值'}（${unit}）`
+                      : '数值'}
+                  </text>
+                  <path
+                    d={`M${plot.left} ${plot.top} V${plot.bottom} H${plot.right}`}
+                    fill="none"
+                    stroke="#98a2b3"
+                  />
+                  {timeTicks.map((time) => (
+                    <g key={time} aria-label="时间刻度">
+                      <line
+                        x1={x(time)}
+                        x2={x(time)}
+                        y1={plot.bottom}
+                        y2={plot.bottom + 5}
+                        stroke="#98a2b3"
+                      />
+                      <text
+                        x={x(time)}
+                        y={plot.bottom + 21}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fill="#61748b"
+                      >
+                        {formatTime(time)}
+                      </text>
+                    </g>
+                  ))}
+                  <text
+                    x={plot.right}
+                    y="326"
+                    textAnchor="end"
+                    fontSize="11"
+                    fill="#61748b"
+                  >
+                    {energySeries ? '时间（北京时间）' : '时间'}
+                  </text>
+                  {!previewOnly &&
+                    windows.map((window) => (
+                      <rect
+                        key={window.id}
+                        aria-label="已添加标注区间"
+                        x={x(window.startTime)}
+                        y={plot.top}
+                        width={Math.max(
+                          2,
+                          x(window.endTime) - x(window.startTime),
+                        )}
+                        height={plot.bottom - plot.top}
+                        fill="#526fe522"
+                        stroke="#526fe5"
+                      />
+                    ))}
+                  {!previewOnly && selection && (
+                    <rect
+                      aria-label="当前选区"
+                      x={x(selection[0])}
+                      y={plot.top}
+                      width={Math.max(2, x(selection[1]) - x(selection[0]))}
+                      height={plot.bottom - plot.top}
+                      fill="#16a08533"
+                      stroke="#16a085"
+                      strokeDasharray="5 3"
+                    />
+                  )}
+                  {segments.map((points, index) => (
+                    <polyline
+                      key={index}
+                      points={points}
+                      fill="none"
+                      stroke="#2447b8"
+                      strokeWidth="2"
+                    />
+                  ))}
+                  {points.length <= 100 &&
+                    points.map(
+                      (point, index) =>
+                        typeof point.value === 'number' &&
+                        Number.isFinite(point.value) && (
+                          <circle
+                            key={point.time}
+                            cx={x(point.time)}
+                            cy={y(point.value)}
+                            r="2.5"
+                            fill="#2447b8"
+                            stroke="#fff"
+                            aria-label={`时间点 ${index + 1}`}
+                          />
+                        ),
+                    )}
+                  {hoverPoint && (
+                    <g pointerEvents="none" aria-label="时间点详情">
+                      <line
+                        x1={hoverX}
+                        x2={hoverX}
+                        y1={plot.top}
+                        y2={plot.bottom}
+                        stroke="#7287aa"
+                        strokeDasharray="3 3"
+                      />
+                      {typeof hoverPoint.value === 'number' &&
+                        Number.isFinite(hoverPoint.value) && (
+                          <circle
+                            cx={hoverX}
+                            cy={y(hoverPoint.value)}
+                            r="4"
+                            fill="#2447b8"
+                            stroke="#fff"
+                          />
+                        )}
+                      <g
+                        transform={`translate(${Math.max(plot.left, Math.min(hoverX + 12, plot.right - 236))}, ${plot.top + 8})`}
+                      >
+                        <rect
+                          width="236"
+                          height="52"
+                          rx="6"
+                          fill="#fff"
+                          stroke="#ccd7e6"
+                        />
+                        <text x="10" y="20" fontSize="12" fill="#243b53">
+                          {formatTime(hoverPoint.time, true)}
+                        </text>
+                        <text x="10" y="40" fontSize="12" fill="#243b53">
+                          {typeof hoverPoint.value === 'number' &&
+                          Number.isFinite(hoverPoint.value)
+                            ? `${energySeries ? '能耗' : '数值'}：${formatValue(hoverPoint.value)}${unit ? ` ${unit}` : ''}`
+                            : '缺测'}
+                        </text>
+                      </g>
+                    </g>
+                  )}
+                </svg>
+              </div>
+            </div>
+            {!previewOnly && selection && (
+              <div
+                role="status"
+                aria-label="选区时间范围"
+                style={{ marginTop: 12, color: '#087f75' }}
+              >
+                {dragging ? '正在选择' : '已选时间范围'}：
+                {formatTime(selection[0], true)} —{' '}
+                {formatTime(selection[1], true)}
+                {selection[0] === selection[1]
+                  ? '（请拖动到另一个时间点）'
+                  : ''}
+              </div>
+            )}
+            {!previewOnly && (
+              <Space wrap style={{ marginTop: 12 }}>
+                <Select
+                  aria-label="窗口标签"
+                  disabled={!editable || saving}
+                  style={{ minWidth: 220 }}
+                  value={selectedLabel || undefined}
+                  placeholder="选择窗口标签"
+                  onChange={setSelectedLabel}
+                  options={labels.map((label) => ({
+                    value: label.id,
+                    label: label.name,
+                  }))}
+                />
+                <Button
+                  disabled={
+                    !editable ||
+                    saving ||
+                    dragging ||
+                    !selection ||
+                    selection[0] === selection[1] ||
+                    !selectedLabel
+                  }
+                  onClick={addWindow}
+                >
+                  添加窗口
+                </Button>
+              </Space>
+            )}
+            {!previewOnly &&
+              (windows.length ? (
+                <div style={{ marginTop: 12 }}>
+                  {windows.map((window) => (
+                    <Space
+                      key={window.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        padding: '8px 0',
+                        borderBottom: '1px solid #e5eaf2',
+                      }}
+                    >
+                      <span>
+                        {formatTime(window.startTime, true)} —{' '}
+                        {formatTime(window.endTime, true)}
+                      </span>
+                      <Tag>
+                        {labels.find((label) => label.id === window.labelId)
+                          ?.name || window.labelId}
+                      </Tag>
+                      {editable && (
+                        <Button
+                          danger
+                          size="small"
+                          onClick={() => {
+                            setWindows((current) =>
+                              current.filter((item) => item.id !== window.id),
+                            );
+                            editState.current.dirty = true;
+                          }}
+                        >
+                          删除
+                        </Button>
+                      )}
+                    </Space>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  description="还没有添加窗口"
                 />
               ))}
-              {selection && (
-                <rect
-                  x={x(selection[0])}
-                  y="20"
-                  width={Math.max(2, x(selection[1]) - x(selection[0]))}
-                  height="230"
-                  fill="#16a08533"
-                  stroke="#16a085"
-                  strokeDasharray="5 3"
-                />
-              )}
-            </svg>
-            <Space wrap style={{ marginTop: 12 }}>
-              <Select
-                aria-label="窗口标签"
-                style={{ minWidth: 220 }}
-                value={selectedLabel || undefined}
-                placeholder="选择窗口标签"
-                onChange={setSelectedLabel}
-                options={labels.map((label) => ({
-                  value: label.id,
-                  label: label.name,
-                }))}
-              />
-              <Button
-                disabled={
-                  readOnly ||
-                  saving ||
-                  !selection ||
-                  selection[0] === selection[1] ||
-                  !selectedLabel
-                }
-                onClick={addWindow}
-              >
-                添加窗口
-              </Button>
-            </Space>
-            {windows.length ? (
-              <div style={{ marginTop: 12 }}>
-                {windows.map((window) => (
-                  <Space
-                    key={window.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      padding: '8px 0',
-                      borderBottom: '1px solid #e5eaf2',
-                    }}
-                  >
-                    <span>
-                      {new Date(window.startTime).toLocaleString()} —{' '}
-                      {new Date(window.endTime).toLocaleString()}
-                    </span>
-                    <Tag>
-                      {labels.find((label) => label.id === window.labelId)
-                        ?.name || window.labelId}
-                    </Tag>
-                    {!readOnly && (
-                      <Button
-                        danger
-                        size="small"
-                        onClick={() => {
-                          setWindows((current) =>
-                            current.filter((item) => item.id !== window.id),
-                          );
-                          setDirty(true);
-                        }}
-                      >
-                        删除
-                      </Button>
-                    )}
-                  </Space>
-                ))}
-              </div>
-            ) : (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="还没有添加窗口"
-              />
-            )}
-            {!readOnly && (
+            {editable && (
               <Space style={{ marginTop: 16 }}>
                 <Button
-                  disabled={saving}
+                  disabled={saving || dragging}
                   loading={saving}
                   onClick={() => void save(false)}
                 >
@@ -352,7 +703,9 @@ export default function TimeSeriesWindowEditor({
                 </Button>
                 <Button
                   type="primary"
-                  disabled={saving || (!allowEmpty && windows.length === 0)}
+                  disabled={
+                    saving || dragging || (!allowEmpty && windows.length === 0)
+                  }
                   loading={saving}
                   onClick={() => void save(true)}
                 >

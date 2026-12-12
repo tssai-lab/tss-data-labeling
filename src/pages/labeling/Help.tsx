@@ -18,42 +18,45 @@ export default function Help() {
         </Typography.Paragraph>
         <Typography.Title level={4}>导入数据</Typography.Title>
         <Typography.Paragraph>
-          上传 ZIP 数据包。任务 JSON 中的 data
-          保存每个样本的数据或文件引用；同包图片、CSV 作为引用资源。 一份 CSV
-          就是一条完整曲线时，选择“文件作为一个样本”；CSV
-          每行描述一个独立样本时，选择“每行一个样本”。
-          只有需要合并明细或调整字段时才使用“高级整理”。
+          上传 ZIP 数据包，先展开预览并勾选需要的数据，再生成标注样本。
+          图像选择图片，结构化和半结构化选择解析出的记录，时序选择曲线。
+          底部“我已核对文件、字段和样例”用于全选或取消全选，也可以只勾选部分数据。
+        </Typography.Paragraph>
+        <Typography.Title level={4}>能耗数据导入</Typography.Title>
+        <Typography.Paragraph>
+          当前时序只开放甲方提供的站点日能耗数据包。ZIP 根目录保留 manifest.json，
+          数据文件保留 sample/station_day_tasks_2k.csv，平台自动读取站点、日期和 h00～h23 小时值。
+          一个站点一天对应一条 24 小时曲线，无需配置 CSV 字段。预览并勾选曲线后，再生成标注样本。
+          普通 CSV 字段整理和通用时序 JSON 导入暂不开放。
         </Typography.Paragraph>
         <Typography.Title level={4}>模板与字段绑定</Typography.Title>
         <Typography.Paragraph>
-          在项目“标注设置”选择模板，编辑标签并预览。XML 的 value="$csv" 读取样本
-          data.csv； timeColumn 指定时间列，Channel 的 column
-          指定数值列。字段就是数据中的名称，必须与配置一致。
+          在项目“标注设置”选择模板，编辑标签和说明并预览。能耗时序的时间和值由数据包自动转换，
+          用户只需配置时间段标注所用的标签和说明。
           模板是可修改的配置起点，保存后生成项目规范版本。
         </Typography.Paragraph>
-        <Typography.Title level={4}>时序坐标与缩放</Typography.Title>
+        <Typography.Title level={4}>时序时间与数值</Typography.Title>
         <Typography.Paragraph>
-          横轴显示配置的时间列；未配置时间列时使用数据点序号。数字时间不会自动变成小时。
-          日期时间通过 timeFormat 解析，timeDisplayFormat 控制显示格式。
-          纵轴显示各 Channel 的数值，单位由数据和 Channel 的 units 决定。
-          下方概览用于选择时间范围，拖动选择区域调整范围。多通道可能分别显示纵轴。
+          横轴使用站点日的 00:00～23:00，时间按北京时间转换，纵轴使用对应小时能耗。
+          每条曲线有 24 个时间点。空数值保留为缺测，不自动补零或修改负值。
+          导入页的“曲线时间点”统计所有待选曲线的时间点总数。
         </Typography.Paragraph>
-        <Typography.Title level={4}>标注区域与关联</Typography.Title>
+        <Typography.Title level={4}>人工标注</Typography.Title>
         <Typography.Paragraph>
-          选择标签后在数据上创建区域。右侧“标注区域”用于选择和管理区域，“信息”显示所选区域的属性，
-          “历史”显示编辑记录。“关联”用于建立两个区域之间的关系，是否需要使用由项目规范决定。
-          面板支持拖动和调整大小，浏览器会记住布局。
+          图像分类选择整图标签；时序在曲线上拖动选择时间范围，再选择标签并添加窗口。
+          结构化实体抽取选择记录字段中的文本并标注实体；半结构化关系标注连接字段或已标注的实体。
+          具体可用操作由项目所用插件和标注规范决定。
         </Typography.Paragraph>
         <Typography.Title level={4}>保存与提交</Typography.Title>
         <Typography.Paragraph>
           “保存草稿”保留未完成内容；“标记完成并保存”检查当前样本；任务包内样本全部完成后可提交任务包。
           需求方核查后可确认、修订或再次发布。导出读取已确认并固定的成果。
         </Typography.Paragraph>
-        <Typography.Title level={4}>资源读取与开放控件</Typography.Title>
+        <Typography.Title level={4}>资源读取与权限</Typography.Title>
         <Typography.Paragraph>
           资源读取依赖登录状态、项目权限和任务领取关系。读取失败时先检查是否登录、任务是否仍由自己领取，
-          以及数据字段绑定是否正确。当前开放计算机视觉和时序分析，具体控件以配置校验为准；
-          不支持在标注配置中执行用户上传的 React 或 JavaScript 代码。
+          以及输入文件是否仍然可用。平台为图像、时序、结构化和半结构化提供自己的编辑器，
+          标注配置不执行用户上传的 React 或 JavaScript 代码。
         </Typography.Paragraph>
       </Card>
     </WorkspaceLayout>

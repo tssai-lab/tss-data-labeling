@@ -17,7 +17,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   describeLabelingError,
   labelingJson,
@@ -48,6 +48,9 @@ export default function NativeAssignment() {
     saving = useRef(false),
     intentional = useRef(false),
     releaseText = useRef('');
+  const registerGuard = useCallback((next: () => boolean): void => {
+    guard.current = next;
+  }, []);
   const editorKey = work?.specification?.editorKey;
   const native = [
     'time-series-window-editor',
@@ -343,7 +346,7 @@ export default function NativeAssignment() {
                     )
                   }
                   allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                  onGuard={(fn) => { guard.current = fn; }}
+                  onGuard={registerGuard}
                   onSave={async (value, done) => {
                     const receipt = await labelingJson<any>(
                       `/assignments/${assignmentId}/drafts/${sampleId}`,
@@ -394,7 +397,7 @@ export default function NativeAssignment() {
                       </Button>
                     )
                   }
-                  onGuard={(fn) => { guard.current = fn; }}
+                  onGuard={registerGuard}
                   onSave={readOnly ? undefined : async (value, done) => {
                     const receipt = await labelingJson<any>(
                       `/assignments/${assignmentId}/drafts/${sampleId}`,
