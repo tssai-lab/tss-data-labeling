@@ -82,6 +82,10 @@ npm run build
 
 类型检查、测试和生产构建是不同检查，不能相互替代。`npm test` 不等于浏览器全流程验收。构建产物位于 `dist/`；不要手工修改 `node_modules/`、`.umi/` 或 `dist/`。
 
+## 自动部署
+
+统一前端的 PR 保留构建检查；正式 `frontend` 分支部署任务从同一提交重新构建后，通过 SSH 发布到服务器，不依赖 Actions 构建产物存储。审批、版本校验和入口失败回退保持启用，详见[统一前端部署说明](docs/labeling-frontend-deployment.md)。
+
 ## 从哪里开始读代码
 
 | 路径 | 职责 |
