@@ -108,7 +108,11 @@ export default function ArchiveImportPanel({
         <div>
           <Typography.Title level={5}>上传数据集</Typography.Title>
           <Typography.Text type="secondary">
-            {nativeTasks
+            {category === 'Structured Data'
+              ? '选择包含 CSV、XLSX 或 Parquet 表格的 ZIP，解析后可预览并选择记录。'
+              : category === 'Semi-structured Data'
+                ? '选择包含 JSON、JSONL、XML 或 YAML 文档的 ZIP，解析后可预览并选择记录。'
+                : nativeTasks
               ? '选择包含任务 JSON、CSV 或图片的 ZIP 文件。'
               : category === 'Computer Vision'
                 ? '选择包含图片的 ZIP 文件。'
@@ -246,7 +250,7 @@ export default function ArchiveImportPanel({
           已接收 {(batch.receivedBytes / 1024 / 1024).toFixed(2)} /{' '}
           {(batch.sizeBytes / 1024 / 1024).toFixed(2)} MiB ·{' '}
           {nativeTasks
-            ? `已解析文件 ${batch.resourceCount || 0} · 已生成样本 ${batch.validSampleCount || 0}`
+            ? `已解析${category === 'Computer Vision' ? '文件' : '项'} ${batch.resourceCount || 0} · 已生成样本 ${batch.validSampleCount || 0}`
             : `已解析有效样本 ${batch.validSampleCount || 0}`} · 已记录错误{' '}
           {batch.errorCount || 0}
           </div>

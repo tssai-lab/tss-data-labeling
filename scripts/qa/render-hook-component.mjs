@@ -8,6 +8,11 @@ export function renderHooks(entry, props, dependencies = {}, globals = {}) {
     effects = [],
     tree;
   const react = {
+    forwardRef: (render) => (props) => render(props, props.ref),
+    useImperativeHandle(ref, createHandle) {
+      index++;
+      if (ref) ref.current = createHandle();
+    },
     createElement: (type, attrs, ...children) => ({
       type,
       props: { ...attrs, children: children.flat(Infinity) },
@@ -22,6 +27,11 @@ export function renderHooks(entry, props, dependencies = {}, globals = {}) {
           hooks[i] = typeof value === 'function' ? value(hooks[i]) : value;
         },
       ];
+    },
+    useReducer(reducer, initialArg, init) {
+      const i = index++;
+      if (!(i in hooks)) hooks[i] = init ? init(initialArg) : initialArg;
+      return [hooks[i], (action) => { hooks[i] = reducer(hooks[i], action); }];
     },
     useRef(initial) {
       const i = index++;

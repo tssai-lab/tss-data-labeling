@@ -18,6 +18,9 @@ export function LabelDefinitionEditor({
   addLabel?: string;
   createId?: () => string;
 }) {
+  const lastLabelEmpty = labels.length > 0 && !labels[labels.length - 1].name.trim();
+  const names = labels.map((label) => label.name.trim());
+  const duplicateNames = new Set(names.filter((name, index) => name && names.indexOf(name) !== index));
   return (
     <section>
       {title && <Typography.Title level={5}>{title}</Typography.Title>}
@@ -27,6 +30,8 @@ export function LabelDefinitionEditor({
             <Input
               aria-label={`${title || addLabel.replace(/^添加/, '')} ${index + 1}`}
               value={label.name}
+              status={duplicateNames.has(label.name.trim()) ? 'error' : undefined}
+              aria-invalid={duplicateNames.has(label.name.trim()) || undefined}
               disabled={disabled}
               onChange={(event) =>
                 onChange(
@@ -49,9 +54,15 @@ export function LabelDefinitionEditor({
           </div>
         ))}
       </div>
+      {duplicateNames.size > 0 && (
+        <Typography.Text type="danger" role="alert">
+          名称不能重复：{Array.from(duplicateNames).join('、')}。请修改后再添加或保存。
+        </Typography.Text>
+      )}
         <Button
           style={{ marginTop: 12 }}
-          disabled={disabled}
+          disabled={disabled || lastLabelEmpty || duplicateNames.size > 0}
+          title={lastLabelEmpty ? '请先填写最后一个标签的名称' : duplicateNames.size > 0 ? '请先修改重复名称' : undefined}
           onClick={() =>
             onChange([...labels, { id: createId(), name: '' }])
           }

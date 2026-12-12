@@ -54,9 +54,11 @@ export default function RecordDataSpecSettings({
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
   const labels = structured ? entities : relations;
   const setLabels = structured ? setEntities : setRelations;
-  const valid = labels.length > 0 && labels.every((label) => label.name.trim()) &&
-    new Set(labels.map((label) => label.id)).size === labels.length &&
-    new Set(labels.map((label) => label.name.trim())).size === labels.length;
+  const validLabels = (items: Label[]): boolean => items.length > 0 &&
+    items.every((label) => label.id && label.name.trim()) &&
+    new Set(items.map((label) => label.id)).size === items.length &&
+    new Set(items.map((label) => label.name.trim())).size === items.length;
+  const valid = validLabels(labels) && (structured || validLabels(entities));
 
   useEffect(() => {
     const savedEntities = version?.editorConfig?.entityLabels || [];
@@ -162,7 +164,7 @@ export default function RecordDataSpecSettings({
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
           <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => { dirty.current = true; setAllowEmpty(checked); }} />
         </Card>
-        {!locked && <SpecSaveButton valid={valid && (structured || (!!entities.length && entities.every((item) => !!item.name.trim())))} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
+        {!locked && <SpecSaveButton valid={valid} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
         </SpecSection>
 
         <Card title={structured ? '实体抽取界面预览' : '关系标注界面预览'}>

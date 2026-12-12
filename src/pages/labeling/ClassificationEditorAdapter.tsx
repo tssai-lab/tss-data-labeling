@@ -59,22 +59,30 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
   const [saving, setSaving] = useState(false);
   const initial = initialClassification(props.draft, props.reference, props.labels);
   const [selected, setSelected] = useState(initial.labelId);
-  const dirty = selected !== initial.labelId;
+  const selectedRef = useRef(selected);
   function getState(): EditorState {
+    const current = selectedRef.current;
+    const modified = current !== initial.labelId;
     return {
       assignmentId: props.assignmentId,
       sampleId: props.sampleId,
       specVersionId: props.specVersionId,
-      dirty,
+      dirty: modified,
       saving: lock.current || saving,
-      valid: (!selected && !!props.allowEmpty) || props.labels.some((label) => label.id === selected),
-      explicitDone: dirty ? false : props.draft.explicitDone,
+      valid: (!current && !!props.allowEmpty) || props.labels.some((label) => label.id === current),
+      explicitDone: modified ? false : props.draft.explicitDone,
       revision: props.draft.revision,
     };
+  }
+  function changeSelection(labelId: string): void {
+    selectedRef.current = labelId;
+    setSelected(labelId);
+    props.onStateChange(getState());
   }
   useImperativeHandle(ref, () => ({ getState }));
   useEffect(() => { props.onStateChange(getState()); }, [selected, saving, uncertain, props.draft]);
   useEffect(() => {
+    selectedRef.current = initial.labelId;
     setSelected(initial.labelId);
     setUncertain(false);
   }, [props.sampleId, props.draft.revision, props.draft.result.labelId]);
@@ -109,14 +117,14 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
         imageUrl={props.imageUrl}
         labels={props.labels}
         value={selected}
-        onChange={setSelected}
+        onChange={changeSelection}
         disabled={props.readOnly || props.disabled || uncertain || saving}
       />
       {(props.instructions || !props.readOnly || props.footerActions) && (
         <div className={styles.editorFooter}>
           <Space wrap>
             {!props.readOnly && <>
-              <Button disabled={props.disabled || uncertain || saving || !selected} onClick={() => setSelected('')}>清空选择</Button>
+              <Button disabled={props.disabled || uncertain || saving || !selected} onClick={() => changeSelection('')}>清空选择</Button>
               <Button disabled={props.disabled || uncertain || saving} loading={saving} onClick={() => { void save(false).catch(() => undefined); }}>保存草稿</Button>
               <Button type="primary" disabled={props.disabled || uncertain || saving || (!selected && !props.allowEmpty)} loading={saving} onClick={() => { void save(true).catch(() => undefined); }}>标记完成并保存</Button>
             </>}

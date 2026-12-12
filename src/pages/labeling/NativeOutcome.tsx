@@ -147,7 +147,7 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
           <Button type="primary" disabled={busy || !count || (current && !writable)} onClick={() => setExportOpen(true)}>导出</Button>
         </span>
       </div>
-      {current && <Table rowKey="sampleId" size="small" dataSource={confirmed} scroll={{ x: 600 }}
+      {current && <Table tableLayout="fixed" rowKey="sampleId" size="small" dataSource={confirmed} scroll={{ x: 600 }}
         pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false,
           showTotal: (total) => `共 ${total} 个样本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
         locale={{ emptyText: '暂无已确认样本' }} columns={[
@@ -158,7 +158,7 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
     </Card>
 
     <Card className={styles.panel} title="交付记录" extra={<Button disabled={busy} onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
-      <Table rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 条记录 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
+      <Table tableLayout="fixed" rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 条记录 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
         locale={{ emptyText: '还没有交付记录，点击上方“导出”创建导出任务。' }} columns={[
           { title: '成果名称', render: (_, row) => (row.finalSnapshotIds || []).map((id: string) => {
             const snapshot = snapshots.find((item) => item.finalSnapshotId === id);
@@ -186,7 +186,7 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
         ]} />
       <details className={styles.historyDetails}><summary>历史成果版本（{orderedSnapshots.length}）</summary>
         <HelpHint text="用于回看或重新导出历史成果；相同内容只保留一个版本。" label="历史成果说明" />
-        <Table rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 个版本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }} columns={[
+        <Table tableLayout="fixed" rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 个版本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }} columns={[
           { title: '成果名称', render: (_, row) => displaySnapshotName(row) },
           { title: '样本数', dataIndex: 'sampleCount' },
           { title: '创建时间', dataIndex: 'createdAt', render: formatDisplayDateTime },

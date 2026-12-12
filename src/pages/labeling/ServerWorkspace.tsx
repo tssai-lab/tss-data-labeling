@@ -14,7 +14,6 @@ import {
   Space,
   Spin,
   Table,
-  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -51,6 +50,7 @@ import styles from './index.less';
 import NativeAi, { type DemoResult } from './NativeAi';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
+import ProjectFlowNavigation from './ProjectFlowNavigation';
 import type { ReworkScope } from './publicationFlow';
 import NativeReview from './NativeReview';
 import NativeSpecSettings from './NativeSpecSettings';
@@ -835,7 +835,7 @@ export default function ServerWorkspace() {
           </>
         ) : current ? (
           <section className={tab === 'publish' ? styles.projectWorkflowFrame : undefined}>
-            <Tabs
+            <ProjectFlowNavigation
               className={`${styles.projectFlowTabs} ${tab === 'review' ? styles.projectReviewTabs : ''}`}
               activeKey={tab}
               onTabClick={(key) => {
@@ -858,9 +858,9 @@ export default function ServerWorkspace() {
                   key: 'data',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>01</span>
+                      <span data-step-number className={styles.projectStepNumber}>01</span>
                       <span>数据管理</span>
-                      <span className={styles.projectStepCount}>
+                      <span data-step-count className={styles.projectStepCount}>
                         {samples.length}
                       </span>
                     </span>
@@ -870,7 +870,7 @@ export default function ServerWorkspace() {
                   key: 'settings',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>02</span>
+                      <span data-step-number className={styles.projectStepNumber}>02</span>
                       <span>标注设置</span>
                     </span>
                   ),
@@ -879,7 +879,7 @@ export default function ServerWorkspace() {
                   key: 'publish',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>03</span>
+                      <span data-step-number className={styles.projectStepNumber}>03</span>
                       <span>发布任务</span>
                     </span>
                   ),
@@ -891,7 +891,7 @@ export default function ServerWorkspace() {
                   key: 'review',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>04</span>
+                      <span data-step-number className={styles.projectStepNumber}>04</span>
                       <span>核查与重标</span>
                     </span>
                   ),
@@ -900,7 +900,7 @@ export default function ServerWorkspace() {
                   key: 'outcome',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>05</span>
+                      <span data-step-number className={styles.projectStepNumber}>05</span>
                       <span>成果与导出</span>
                     </span>
                   ),

@@ -206,8 +206,8 @@
 .publicationStatus { margin: 0; font-size: 13px; line-height: 24px; cursor: help; }
 .publicationPackages { min-width: 0; width: 100%; margin-bottom: 8px; > details { min-width: 0; margin-top: 8px; > summary { width: fit-content; margin-bottom: 10px; color: var(--label-blue); cursor: pointer; } } :global(.ant-table-wrapper) { max-width: 100%; min-width: 0; } }
 .publicationPackageSummary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.windowLabelGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px 16px; width: 100%; }
-.windowLabelItem { display: flex; align-items: center; gap: 8px; min-width: 0; > :global(.ant-input) { flex: 1; min-width: 0; } > :global(.ant-btn) { flex: none; } }
+.windowLabelGrid { display: flex; flex-wrap: wrap; gap: 12px 16px; width: 100%; }
+.windowLabelGrid > .windowLabelItem { display: flex; flex: 0 0 auto; width: 280px; max-width: 100%; align-items: center; gap: 8px; min-width: 0; > :global(.ant-input) { flex: 1; width: 0; min-width: 0; } > :global(.ant-btn) { flex: none; } }
 @media (max-width: 600px) { .projectHeading { gap: 8px; } .projectHeading .projectName { font-size: 22px; } }
 
 .sectionPageHeader { width: 100%; min-width: 0; margin: 0 0 18px; }
