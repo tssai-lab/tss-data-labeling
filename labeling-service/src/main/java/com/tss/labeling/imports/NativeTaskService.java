@@ -350,6 +350,7 @@ public class NativeTaskService {
         String selectedInputFormat = timeSeriesWindow ? "time-series-window-input-v2" : recordInputFormat;
         if (previewOnly && !timeSeriesWindow) throw error(422,"INVALID_MAPPING_INPUT","仅时序窗口任务支持曲线预览生成");
         int created=0;
+        var previewResourceIds=json.createArrayNode();
         for(JsonNode task:tasks) {
             if (!task.isObject()) throw error(422,"INVALID_TASKS","每个任务必须是 JSON 对象");
             if (selectedInputFormat != null && task.has("inputResourceId")) {
@@ -397,6 +398,7 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
             try{taskHash=ImportService.digest(json.writeValueAsBytes(task));}catch(IOException exc){throw new IllegalStateException(exc);}
             String source="mapped-"+taskHash;
             UUID id=UUID.nameUUIDFromBytes((batch+"\n"+source).getBytes(StandardCharsets.UTF_8));
+            if (previewOnly) previewResourceIds.add(id.toString());
             try {
                 Path path=storage.sampleDirectory(batch).resolve(id+".bin");
                 if (timeSeriesWindow) parser.writeTimeSeriesWindowTask(path, task);
@@ -413,7 +415,10 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
         db.update("UPDATE import_batch SET valid_sample_count=(SELECT count(*) FROM sample WHERE batch_id=?) WHERE id=?",batch,batch);
         if (previewOnly) db.update("UPDATE import_batch SET resource_count=(SELECT count(*) FROM input_resource WHERE batch_id=?) WHERE id=?",batch,batch);
         var out=json.createObjectNode().put("batchId",batch.toString()).put("createdTaskCount",previewOnly ? 0 : created).put("mappedTaskCount",tasks.size());
-        if (previewOnly) out.put("previewTaskCount", created);
+        if (previewOnly) {
+            out.put("previewTaskCount", created);
+            out.set("previewResourceIds", previewResourceIds);
+        }
         db.update("INSERT INTO idempotency_record(actor_id,operation,idempotency_key,request_hash,resource_id,response_body) VALUES (?,?,?,?,?,?::jsonb)",
                 actor.actorId(),op,key,hash,batch,out.toString());
         return out;

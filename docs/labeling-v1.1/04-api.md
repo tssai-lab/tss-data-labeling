@@ -752,6 +752,7 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 - `GET /projects/{projectId}/input-resources/{resourceId}/time-series-preview`：项目 owner 授权读取待选曲线，返回公共 `data` 包装的时序输入；他人或其他项目资源返回 404，非时序资源返回 422。预览不生成 sample。
 - `POST /projects/{projectId}/imports/{batchId}/tasks`：时序选择体为 `{"tasks":[{"inputResourceId":"<待选曲线UUID>"}]}`，带 `Idempotency-Key`。服务端校验项目、批次、输入格式与时间轴后生成样本，保留源路径、来源编号、数据版本及输入摘要。返回 `createdTaskCount`、`mappedTaskCount`；再次选择已生成项不重复新增，前端明确提示新增与跳过数量。
 - 普通 CSV 使用 `task-mapping` 配置时间列、单一数值列及分组列；预览批次先生成待选曲线，响应增加 `previewTaskCount`，`createdTaskCount=0`。用户继续展开曲线并选择，再生成最终样本；旧客户端的非预览批次仍直接生成。
+- 时序 CSV 映射预览响应另返回 `previewResourceIds`（本次映射对应的全部曲线编号，包含已存在项）和 `csvMapping`。`csvMapping` 包含 `config`、`previewResourceIds`、`sourceSha256`，同时保存到原 CSV 的 `metadata.csvMapping`；配置成功后才更新，失败保留原配置。前端据此恢复字段和选择文件对应曲线，仍只通过 `/imports/{batchId}/tasks` 提交曲线编号。V48 仅开放 `input_resource.metadata` 的列更新权限，不修改原文件或已有样本。
 - 手动勾选任意曲线即可生成，无需先勾底部确认框。底部仍显示“我已核对文件、字段和样例”，在待选曲线列表中承担全选／取消全选，并显示半选状态；未选择、只读或操作中不能生成。
 
 - 结构化 CSV／XLSX／Parquet 与半结构化 JSON／JSONL／XML／YAML 在预览批次中不立即生成样本；每条成功解析的记录成为待选资源，格式分别为 `structured-record-input-v1`、`semi-structured-document-input-v1`。原文件继续以 `original-record-file-v1` 留存，不能把原文件资源作为样本选择。错误行仍进入批次错误报告，不影响其他有效记录的选择。
