@@ -65,14 +65,24 @@ public class CsvTaskMappingService {
             meta.set("mapping",json.valueToTree(input));
         }
         if(key==null || key.isBlank() || key.length()>200)throw error(400,"INVALID_REQUEST","需要有效的幂等键");
-        int created=0;
+        boolean preview = Boolean.TRUE.equals(db.queryForObject("""
+                SELECT b.preview_before_import AND p.template_id='time-series-window' AND p.template_version='2.0.0'
+                FROM import_batch b JOIN project p ON p.id=b.project_id WHERE b.id=? AND p.id=?
+                """, Boolean.class, resourceRow.get("batch_id"), project));
+        int created=0, previewCount=0;
         for(int start=0;start<nativeTasks.size();start+=1000) {
             var part=json.createArrayNode();for(int index=start;index<Math.min(start+1000,nativeTasks.size());index++)part.add(nativeTasks.get(index));
             String internalKey=ImportService.digest(("csv:"+key+":"+start).getBytes(StandardCharsets.UTF_8));
-            created+=tasks.prepare(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey).path("createdTaskCount").asInt();
+            JsonNode receipt = preview
+                    ? tasks.previewTasks(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey)
+                    : tasks.prepare(actor,project,(UUID)resourceRow.get("batch_id"),part,internalKey);
+            created+=receipt.path("createdTaskCount").asInt();
+            previewCount+=receipt.path("previewTaskCount").asInt();
         }
-        return json.createObjectNode().put("batchId",resourceRow.get("batch_id").toString()).put("createdTaskCount",created)
+        var out = json.createObjectNode().put("batchId",resourceRow.get("batch_id").toString()).put("createdTaskCount",created)
                 .put("mappedTaskCount",nativeTasks.size());
+        if (preview) out.put("previewTaskCount", previewCount);
+        return out;
     }
     /** One CSV record becomes one native task; resources retain their archive-relative identity. */
     private JsonNode rows(ActorContext actor,UUID project,UUID resource,Mapping input,String key,ImportService.SampleFile file) {

@@ -129,10 +129,12 @@ public class ReviewService {
         }
         UUID after;
         try {
-            after = cursor == null ? new UUID(0, 0) : UUID.fromString(cursor);
+            after = cursor == null ? null : UUID.fromString(cursor);
         } catch (IllegalArgumentException ex) {
             throw error(400, "INVALID_CURSOR", "分页游标无效");
         }
+        if (after != null && db.queryForList("SELECT id FROM review_audit WHERE submission_id=? AND id=?", submissionId, after).isEmpty())
+            throw error(400, "INVALID_CURSOR", "分页游标不属于当前提交");
         var rows = db.queryForList(
                         """
 SELECT ra.id AS "auditId", ra.actor_id AS "actorId", ra.action, ra.sample_id AS "sampleId",
@@ -141,8 +143,10 @@ SELECT ra.id AS "auditId", ra.actor_id AS "actorId", ra.action, ra.sample_id AS 
   before_result::text AS "beforeResult", after_result::text AS "afterResult", reason,
   ra.created_at::text AS "createdAt"
 FROM review_audit ra LEFT JOIN actor a ON a.id=ra.actor_id LEFT JOIN sample sa ON sa.id=ra.sample_id
-WHERE ra.submission_id=? AND ra.id>? ORDER BY ra.id LIMIT ?
-""", submissionId, after, limit + 1);
+WHERE ra.submission_id=? AND (?::uuid IS NULL OR (ra.created_at,ra.id) >
+  (SELECT created_at,id FROM review_audit WHERE submission_id=? AND id=?))
+ORDER BY ra.created_at ASC,ra.id ASC LIMIT ?
+""", submissionId, after, submissionId, after, limit + 1);
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
         for (var item : items) {

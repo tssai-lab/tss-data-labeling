@@ -102,7 +102,7 @@ owner 的 DRAFT/OPEN 项目允许创建批次、上传、完成、重试和预�
 
 ### 3.2 创建、查询与批次字段
 
-创建请求使用 `Content-Type: application/json`。前端新上传增加 `previewBeforeImport=true`：图片先解析成资源，用户预览勾选后调用 `/projects/{projectId}/imports/{batchId}/tasks` 生成样本；省略时保留旧客户端行为。`filename` 为长度 1–255 的 ZIP 文件名，使用 `.zip` 后缀并且不含目录分隔符。`sizeBytes` 为正整数字节数，`sha256` 为整包原始字节的 64 位十六进制 SHA-256，大小受部署上限约束。
+创建请求使用 `Content-Type: application/json`。前端新上传增加 `previewBeforeImport=true`：图片、时序窗口、结构化和半结构化先校验并解析成待选资源，用户预览勾选后调用 `/projects/{projectId}/imports/{batchId}/tasks` 生成样本；省略时保留旧客户端行为。`filename` 为长度 1–255 的 ZIP 文件名，使用 `.zip` 后缀并且不含目录分隔符。`sizeBytes` 为正整数字节数，`sha256` 为整包原始字节的 64 位十六进制 SHA-256，大小受部署上限约束。
 
 ```json
 {
@@ -743,4 +743,18 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 - `GET /assignments/{assignmentId}/items`：每个样本增加 `historicalResults`，仅提供领取时间之前、其他轮次的人工提交、冻结标签及规范信息；无历史则为空数组。当前标注不从历史结果初始化。
 - `POST /projects/{projectId}/final-snapshots`：只提供 `{ "name": "成果名称" }` 时，服务端汇总全项目唯一已确认结果并固定快照。原有显式范围字段继续兼容。
 - 跨规范成果导出按 `specifications/{specVersionId}/` 分组，manifest 列出各规范标签、文件 SHA-256、导出人和时间；每条结果保留来源规范。
-- `POST /projects/{projectId}/imports`：新增 `previewBeforeImport`（默认 false，前端新上传传 true）；图片先保存 input_resource，经 `/projects/{projectId}/imports/{batchId}/tasks` 明确选定图片后生成 sample，避免上传即全量导入。
+- `POST /projects/{projectId}/imports`：新增 `previewBeforeImport`（默认 false，前端新上传传 true）；四类数据先保存 input_resource，经 `/projects/{projectId}/imports/{batchId}/tasks` 明确选择后生成 sample，避免上传即全量导入。
+
+### 四类数据导入预览与选择（2026-12-12）
+
+- 新前端统一传 `previewBeforeImport=true`。站点日能耗 ZIP 和平台时序 JSON 先完成输入校验，再登记待选曲线；此时 `validSampleCount=0`，`resourceCount` 表示解析项数量。省略此标记的已有客户端继续直接导入，不修改已生成样本。
+- `GET /projects/{projectId}/input-resources`：时序候选项的 `metadata.inputFormat=time-series-window-input-v2`，包含 `displayName`、`pointCount`、`startTime`、`endTime`。曲线与普通 CSV 文件分别展示；曲线数量不等于原始文件数。
+- `GET /projects/{projectId}/input-resources/{resourceId}/time-series-preview`：项目 owner 授权读取待选曲线，返回公共 `data` 包装的时序输入；他人或其他项目资源返回 404，非时序资源返回 422。预览不生成 sample。
+- `POST /projects/{projectId}/imports/{batchId}/tasks`：时序选择体为 `{"tasks":[{"inputResourceId":"<待选曲线UUID>"}]}`，带 `Idempotency-Key`。服务端校验项目、批次、输入格式与时间轴后生成样本，保留源路径、来源编号、数据版本及输入摘要。返回 `createdTaskCount`、`mappedTaskCount`；再次选择已生成项不重复新增，前端明确提示新增与跳过数量。
+- 普通 CSV 使用 `task-mapping` 配置时间列、单一数值列及分组列；预览批次先生成待选曲线，响应增加 `previewTaskCount`，`createdTaskCount=0`。用户继续展开曲线并选择，再生成最终样本；旧客户端的非预览批次仍直接生成。
+- 手动勾选任意曲线即可生成，无需先勾底部确认框。底部仍显示“我已核对文件、字段和样例”，在待选曲线列表中承担全选／取消全选，并显示半选状态；未选择、只读或操作中不能生成。
+
+- 结构化 CSV／XLSX／Parquet 与半结构化 JSON／JSONL／XML／YAML 在预览批次中不立即生成样本；每条成功解析的记录成为待选资源，格式分别为 `structured-record-input-v1`、`semi-structured-document-input-v1`。原文件继续以 `original-record-file-v1` 留存，不能把原文件资源作为样本选择。错误行仍进入批次错误报告，不影响其他有效记录的选择。
+- 待选记录的 `metadata` 包含 `record`、`sourcePath`、`sourceRow`、`sourceResourceId`、`sourceHash`；XLSX 保留 `sheet`，文档保留解析时的 `raw`。前端展开后展示字段和值或格式化文档，原始文本单独展开查看；分页切换保留选择，底部核对框对全部有效候选记录执行全选／取消全选。
+- 记录选择使用上述 `/imports/{batchId}/tasks` 和 `inputResourceId`，服务端校验项目、批次及对应大类输入格式，并确认原文件来源仍在同一批次。生成时沿用已解析记录的身份、内容、摘要和来源定位，不将记录重新转换为通用任务。重复选择返回新增数量为 0，混合选择仅新增尚未生成的记录。其他项目／批次、原文件资源及伪造的通用 `data` 任务均不能用于生成记录样本。
+- 本轮修改不改变原有记录解析器、实体／关系结果契约、核查及导出格式。旧批次已生成的样本保留，旧客户端省略预览标记仍使用原来的直接导入流程；新交互需要前后端同时更新后，用新的预览批次验证。

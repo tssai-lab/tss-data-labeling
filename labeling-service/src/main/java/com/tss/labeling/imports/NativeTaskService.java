@@ -301,13 +301,35 @@ public class NativeTaskService {
 
     @Transactional
     public JsonNode prepare(ActorContext actor,UUID project,UUID batch,JsonNode tasks,String key) {
+        return prepare(actor, project, batch, tasks, key, false);
+    }
+
+    @Transactional
+    public JsonNode previewTasks(ActorContext actor,UUID project,UUID batch,JsonNode tasks,String key) {
+        return prepare(actor, project, batch, tasks, key, true);
+    }
+
+    @Transactional
+    public JsonNode timeSeriesPreview(ActorContext actor, UUID project, UUID resource) {
+        var file = ownerInputResource(actor, project, resource);
+        var row = one("SELECT metadata::text AS metadata FROM input_resource WHERE id=? AND project_id=?", resource, project);
+        if (!"time-series-window-input-v2".equals(read((String) row.get("metadata")).path("inputFormat").asText()))
+            throw error(422, "INVALID_MAPPING_INPUT", "请选择已解析的时序曲线");
+        try (var input = file.resource().getInputStream()) {
+            return json.readTree(input);
+        } catch (IOException exception) {
+            throw error(503, "STORAGE_UNAVAILABLE", "时序预览暂不可读取");
+        }
+    }
+
+    private JsonNode prepare(ActorContext actor,UUID project,UUID batch,JsonNode tasks,String key,boolean previewOnly) {
         owner(actor,project);
         String state=(String)one("SELECT status FROM project WHERE id=? FOR UPDATE",project).get("status");
         if(!List.of("DRAFT","OPEN").contains(state))throw error(409,"PROJECT_CLOSED","项目当前只读");
         one("SELECT id FROM import_batch WHERE id=? AND project_id=? AND status='READY' FOR UPDATE",batch,project);
         if(key==null || key.isBlank() || key.length()>200)throw error(400,"INVALID_REQUEST","需要有效的幂等键");
         if(tasks==null || !tasks.isArray() || tasks.isEmpty() || tasks.size()>10000)throw error(422,"INVALID_TASKS","请提供 1 至 10000 个平台任务");
-        String op="POST:/imports/"+batch+"/tasks";
+        String op="POST:/imports/"+batch+(previewOnly ? "/preview-tasks" : "/tasks");
         String encoded;
         try{encoded=json.writeValueAsString(tasks);}catch(IOException exc){throw new IllegalStateException(exc);}
         String hash=ImportService.digest(encoded.getBytes(StandardCharsets.UTF_8));
@@ -316,29 +338,49 @@ public class NativeTaskService {
             if(!hash.equals(replays.get(0).get("request_hash")))throw error(409,"IDEMPOTENCY_CONFLICT","同一幂等键请求内容不同");
             return read((String)replays.get(0).get("body"));
         }
-        var projectBinding = one("SELECT template_id,template_version FROM project WHERE id=?", project);
+        var projectBinding = one("SELECT task_type,template_id,template_version FROM project WHERE id=?", project);
         boolean timeSeriesWindow = "time-series-window".equals(projectBinding.get("template_id"))
                 && "2.0.0".equals(projectBinding.get("template_version"));
         boolean image = List.of("image-classification", "image-multilabel").contains(projectBinding.get("template_id"));
+        String recordInputFormat = switch ((String) projectBinding.get("task_type")) {
+            case "STRUCTURED" -> "structured-record-input-v1";
+            case "SEMI_STRUCTURED" -> "semi-structured-document-input-v1";
+            default -> null;
+        };
+        String selectedInputFormat = timeSeriesWindow ? "time-series-window-input-v2" : recordInputFormat;
+        if (previewOnly && !timeSeriesWindow) throw error(422,"INVALID_MAPPING_INPUT","仅时序窗口任务支持曲线预览生成");
         int created=0;
         for(JsonNode task:tasks) {
             if (!task.isObject()) throw error(422,"INVALID_TASKS","每个任务必须是 JSON 对象");
-            if (timeSeriesWindow) {
-                JsonNode series = task.path("series");
-                JsonNode times = series.path("time");
-                JsonNode values = series.path("value");
-                if (!series.isObject() || !times.isArray() || !values.isArray() || times.size() < 2
-                        || times.size() != values.size())
-                    throw error(422,"INVALID_TASKS","时序窗口任务需要等长的 series.time 和 series.value 数组");
-                long previous = Long.MIN_VALUE;
-                for (int index = 0; index < times.size(); index++) {
-                    JsonNode time = times.get(index);
-                    JsonNode value = values.get(index);
-                    if (!time.isIntegralNumber() || !time.canConvertToLong() || time.longValue() <= previous
-                            || !(value.isNull() || value.isNumber() && Double.isFinite(value.doubleValue())))
-                        throw error(422,"INVALID_TASKS","时序窗口必须使用严格递增的毫秒时间轴和数值数组");
-                    previous = time.longValue();
+            if (selectedInputFormat != null && task.has("inputResourceId")) {
+                if (previewOnly || task.size() != 1) throw error(422,"INVALID_TASKS","请仅提供待选记录或曲线编号");
+                UUID resourceId;
+                try { resourceId = UUID.fromString(task.path("inputResourceId").asText()); }
+                catch (IllegalArgumentException exception) { throw error(422,"INVALID_TASKS","待选记录或曲线编号无效"); }
+                var resource = one("""
+                        SELECT * FROM input_resource WHERE id=? AND project_id=? AND batch_id=?
+                        AND media_type='application/json' AND metadata->>'inputFormat'=?
+                        """, resourceId, project, batch, selectedInputFormat);
+                if (timeSeriesWindow) validateTimeSeriesTask(timeSeriesPreview(actor, project, resourceId));
+                else {
+                    JsonNode metadata = read(resource.get("metadata").toString());
+                    if (!metadata.has("record")) throw error(422,"INVALID_TASKS","待选记录缺少解析内容");
+                    UUID source;
+                    try { source = UUID.fromString(metadata.path("sourceResourceId").asText()); }
+                    catch (IllegalArgumentException exception) { throw error(422,"INVALID_TASKS","待选记录缺少原文件来源"); }
+                    one("SELECT id FROM input_resource WHERE id=? AND project_id=? AND batch_id=? AND metadata->>'inputFormat'='original-record-file-v1'",
+                            source, project, batch);
                 }
+                created += db.update("""
+                        INSERT INTO sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
+                        VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT DO NOTHING
+                        """, resourceId, project, batch, resource.get("source_path"), resource.get("storage_key"),
+                        resource.get("content_sha256"), resource.get("media_type"), resource.get("metadata").toString());
+                continue;
+            }
+            if (recordInputFormat != null) throw error(422,"INVALID_TASKS","请先解析文件，再按 inputResourceId 选择记录生成样本");
+            if (timeSeriesWindow) {
+                validateTimeSeriesTask(task);
             } else if (!task.path("data").isObject()) {
                 throw error(422,"INVALID_TASKS","平台任务需要 data 对象");
             }
@@ -360,19 +402,36 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
                 if (timeSeriesWindow) parser.writeTimeSeriesWindowTask(path, task);
                 else parser.writeTask(path,task);
                 created+=db.update("""
-                        INSERT INTO sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
+                        INSERT INTO %s(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
                         VALUES (?,?,?,?,?,?,'application/json',?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
-                        """,id,project,batch,source,batch+"/samples/"+id+".bin",ImportStorage.sha256(path),
+                        """.formatted(previewOnly ? "input_resource" : "sample"),id,project,batch,source,batch+"/samples/"+id+".bin",ImportStorage.sha256(path),
                         json.writeValueAsString(timeSeriesWindow
                                 ? parser.timeSeriesWindowMetadata(task,Files.size(path))
                                 : parser.metadata(task,Files.size(path))));
             }catch(IOException exc){throw error(503,"STORAGE_UNAVAILABLE","任务输入保存失败");}
         }
         db.update("UPDATE import_batch SET valid_sample_count=(SELECT count(*) FROM sample WHERE batch_id=?) WHERE id=?",batch,batch);
-        var out=json.createObjectNode().put("batchId",batch.toString()).put("createdTaskCount",created).put("mappedTaskCount",tasks.size());
+        if (previewOnly) db.update("UPDATE import_batch SET resource_count=(SELECT count(*) FROM input_resource WHERE batch_id=?) WHERE id=?",batch,batch);
+        var out=json.createObjectNode().put("batchId",batch.toString()).put("createdTaskCount",previewOnly ? 0 : created).put("mappedTaskCount",tasks.size());
+        if (previewOnly) out.put("previewTaskCount", created);
         db.update("INSERT INTO idempotency_record(actor_id,operation,idempotency_key,request_hash,resource_id,response_body) VALUES (?,?,?,?,?,?::jsonb)",
                 actor.actorId(),op,key,hash,batch,out.toString());
         return out;
+    }
+
+    private void validateTimeSeriesTask(JsonNode task) {
+        JsonNode series = task.path("series"), times = series.path("time"), values = series.path("value");
+        if (!series.isObject() || !times.isArray() || !values.isArray() || times.size() < 2
+                || times.size() > 50000 || times.size() != values.size())
+            throw error(422,"INVALID_TASKS","时序窗口任务需要 2 至 50000 个时间点和等长数值数组");
+        long previous = Long.MIN_VALUE;
+        for (int index = 0; index < times.size(); index++) {
+            JsonNode time = times.get(index), value = values.get(index);
+            if (!time.isIntegralNumber() || !time.canConvertToLong() || time.longValue() <= previous
+                    || !(value.isNull() || value.isNumber() && Double.isFinite(value.doubleValue())))
+                throw error(422,"INVALID_TASKS","时序窗口必须使用严格递增的毫秒时间轴和数值数组");
+            previous = time.longValue();
+        }
     }
 
     private Map<String,Object> media(UUID resource) {

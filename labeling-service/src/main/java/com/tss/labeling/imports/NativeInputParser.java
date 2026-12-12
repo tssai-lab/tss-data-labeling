@@ -104,6 +104,12 @@ public class NativeInputParser {
         metadata.put("inputFormat", "time-series-window-input-v2");
         metadata.put("sizeBytes", bytes);
         metadata.put("inputFields", List.of("series.time", "series.value"));
+        JsonNode times = task.path("series").path("time");
+        metadata.put("pointCount", times.size());
+        if (!times.isEmpty()) {
+            metadata.put("startTime", times.get(0).asLong());
+            metadata.put("endTime", times.get(times.size() - 1).asLong());
+        }
         String name = task.path("meta").path("displayName").asText(task.path("id").asText(""));
         if (!name.isBlank()) metadata.put("displayName", name);
         return metadata;

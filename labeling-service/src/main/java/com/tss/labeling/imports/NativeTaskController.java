@@ -33,6 +33,11 @@ public class NativeTaskController {
             @PathVariable UUID project,@PathVariable UUID resource){
         return file(service.ownerInputResource(actor(auth),project,resource));
     }
+    @GetMapping("/projects/{project}/input-resources/{resource}/time-series-preview")
+    public ApiResponse<JsonNode> timeSeriesPreview(@RequestHeader(value="Authorization",required=false)String auth,
+            @PathVariable UUID project,@PathVariable UUID resource,HttpServletRequest req){
+        return response(service.timeSeriesPreview(actor(auth),project,resource),req);
+    }
     @PostMapping("/projects/{project}/imports/{batch}/tasks")
     public ApiResponse<JsonNode> prepare(@RequestHeader(value="Authorization",required=false)String auth,
             @PathVariable UUID project,@PathVariable UUID batch,@RequestHeader("Idempotency-Key")String key,

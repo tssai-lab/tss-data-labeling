@@ -1097,6 +1097,35 @@ class ImportIntegrationTest {
         }
     }
 
+    @Test void reviewAuditIsChronologicalAcrossPagesEvenWhenUuidOrderDiffers() throws Exception {
+        var fixture = fixture(1);
+        var submission = complete(fixture, "audit-order-" + UUID.randomUUID(), "normal");
+        String submissionId = submission.path("submissionId").asText();
+        String sample = submission.at("/items/0/sampleId").asText();
+        for (int i = 0; i < 3; i++) {
+            reviewOne(submissionId, sample, "ACCEPT", "时间排序验收", 200);
+            reviewOne(submissionId, sample, "CANCEL_ACCEPT", "时间排序验收", 200);
+        }
+        var ids = db.queryForList("SELECT id FROM review_audit WHERE submission_id=?::uuid ORDER BY id", UUID.class, submissionId);
+        var fixtureDb = new JdbcTemplate(PG.getPostgresDatabase());
+        for (int i = 0; i < ids.size(); i++) {
+            // 让时间顺序与随机编号顺序相反，并包含同一时间的多条记录。
+            var time = java.sql.Timestamp.from(java.time.Instant.parse("2026-01-01T00:00:00Z").plusSeconds((ids.size() - i - 1) / 2));
+            fixtureDb.update("UPDATE labeling.review_audit SET created_at=? WHERE id=?", time, ids.get(i));
+        }
+        var expected = db.queryForList("SELECT id FROM review_audit WHERE submission_id=?::uuid ORDER BY created_at,id", UUID.class, submissionId);
+        var actual = new java.util.ArrayList<UUID>();
+        String cursor = null;
+        do {
+            var page = resultGet("/submissions/" + submissionId + "/review/audit?limit=2" + (cursor == null ? "" : "&cursor=" + cursor), "owner", 200);
+            page.path("items").forEach(item -> actual.add(UUID.fromString(item.path("auditId").asText())));
+            cursor = page.path("nextCursor").isNull() ? null : page.path("nextCursor").asText();
+        } while (cursor != null);
+        assertEquals(expected, actual);
+        assertEquals(ids.size(), new java.util.HashSet<>(actual).size());
+        resultGet("/submissions/" + submissionId + "/review/audit?cursor=" + UUID.randomUUID(), "owner", 400);
+    }
+
     @Test void cancellationReopensAlternativesAndPreservesFrozenDelivery() throws Exception {
         var fixture = fixture(2);
         var first = complete(fixture, "cancel-first-" + UUID.randomUUID(), "normal");
@@ -1166,6 +1195,97 @@ class ImportIntegrationTest {
         taskPost("/projects/" + project + "/imports/" + batch + "/tasks", "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(Map.of("data", Map.of("image", "a.png")))), 200);
         assertEquals(1, statusOf(batch).path("validSampleCount").asInt());
         assertEquals("a.png", resultGet("/imports/" + batch + "/samples", "owner", 200).at("/items/0/sourcePath").asText());
+    }
+
+    String previewUploaded(String project, byte[] bytes) throws Exception {
+        String batch = taskPost("/projects/" + project + "/imports", "owner", UUID.randomUUID().toString(),
+                Map.of("filename", "preview.zip", "sizeBytes", bytes.length, "sha256", sha(bytes), "previewBeforeImport", true), 201)
+                .path("batchId").asText();
+        for (int offset = 0; offset < bytes.length; offset += 256)
+            chunk(batch, offset, Arrays.copyOfRange(bytes, offset, Math.min(offset + 256, bytes.length))).andExpect(status().isOk());
+        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        return batch;
+    }
+
+    @Test void timeSeriesPreviewRequiresExplicitSelectionAndDeduplicatesGeneration() throws Exception {
+        String project = timeSeriesWindowProject();
+        byte[] archive = energyArchive("preview-series-v1", energyRow("a", "station-a", "0", ""),
+                energyRow("b", "station-b", "2", ""), energyRow("c", "station-c", "3", ""));
+        String batch = previewUploaded(project, archive);
+        assertEquals("READY", statusOf(batch).path("status").asText());
+        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
+        assertEquals(3, statusOf(batch).path("resourceCount").asInt());
+        assertTrue(resultGet("/projects/" + project + "/input-samples", "owner", 200).path("items").isEmpty());
+        var resources = resultGet("/projects/" + project + "/input-resources", "owner", 200).path("items");
+        String first = resources.get(0).path("resourceId").asText();
+        String second = resources.get(1).path("resourceId").asText();
+        String previewPath = "/projects/" + project + "/input-resources/" + first + "/time-series-preview";
+        assertEquals(24, resultGet(previewPath, "owner", 200).at("/series/time").size());
+        assertEquals(24, resources.get(0).at("/metadata/pointCount").asInt());
+        resultGet(previewPath, "other", 404);
+        var selected = Map.of("tasks", List.of(Map.of("inputResourceId", first), Map.of("inputResourceId", second)));
+        String endpoint = "/projects/" + project + "/imports/" + batch + "/tasks";
+        String key = UUID.randomUUID().toString();
+        var receipt = taskPost(endpoint, "owner", key, selected, 200);
+        assertEquals(2, receipt.path("createdTaskCount").asInt());
+        assertEquals(receipt, taskPost(endpoint, "owner", key, selected, 200));
+        assertEquals(0, taskPost(endpoint, "owner", UUID.randomUUID().toString(), selected, 200).path("createdTaskCount").asInt());
+        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
+        assertEquals(24, resultGet("/projects/" + project + "/samples/" + first + "/data", "owner", 200).at("/series/time").size());
+        taskPost(endpoint, "other", UUID.randomUUID().toString(), selected, 404);
+        taskPost(endpoint, "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(Map.of("inputResourceId", UUID.randomUUID().toString()))), 404);
+        var rest = Map.of("tasks", List.of(Map.of("inputResourceId", resources.get(2).path("resourceId").asText())));
+        assertEquals(1, taskPost(endpoint, "owner", UUID.randomUUID().toString(), rest, 200).path("createdTaskCount").asInt());
+        assertEquals(3, statusOf(batch).path("validSampleCount").asInt());
+        String duplicate = previewUploaded(project, archive);
+        assertEquals("DUPLICATE_TIME_SERIES_SAMPLE", statusOf(duplicate).path("errorCode").asText());
+    }
+
+    @Test void nativeTimeSeriesPreviewStillRejectsInvalidInput() throws Exception {
+        String project = timeSeriesWindowProject();
+        byte[] good = zip(Map.of("series.json", json.writeValueAsBytes(List.of(
+                Map.of("series", Map.of("time", List.of(1000, 2000), "value", List.of(1, 2)))))));
+        String batch = previewUploaded(project, good);
+        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
+        assertEquals(1, statusOf(batch).path("resourceCount").asInt());
+        byte[] bad = zip(Map.of("bad.json", json.writeValueAsBytes(List.of(
+                Map.of("series", Map.of("time", List.of(2000, 1000), "value", List.of(1, 2)))))));
+        String rejected = previewUploaded(project, bad);
+        assertEquals("FAILED", statusOf(rejected).path("status").asText());
+        assertEquals("INVALID_TIME_SERIES_WINDOW", statusOf(rejected).path("errorCode").asText());
+    }
+
+    @Test void csvTimeSeriesMappingPreviewsGroupsBeforeSampleGeneration() throws Exception {
+        String project = timeSeriesWindowProject();
+        String batch = previewUploaded(project, zip(Map.of("readings.csv",
+                "station,time,value\na,1000,0\na,2000,1\nb,1000,-2\nb,2000,\n".getBytes(StandardCharsets.UTF_8))));
+        String resource = resultGet("/projects/" + project + "/input-resources", "owner", 200).at("/items/0/resourceId").asText();
+        String path = "/projects/" + project + "/input-resources/" + resource + "/task-mapping";
+        var mapping = Map.of("mode", "timeseries", "timeColumn", "time", "channelColumns", List.of("value"),
+                "groupColumns", List.of("station"), "timeType", "number", "timeUnit", "ms");
+        String key = UUID.randomUUID().toString();
+        var receipt = taskPost(path, "owner", key, mapping, 200);
+        assertEquals(0, receipt.path("createdTaskCount").asInt());
+        assertEquals(2, receipt.path("previewTaskCount").asInt());
+        assertEquals(receipt, taskPost(path, "owner", key, mapping, 200));
+        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
+        var resources = resultGet("/projects/" + project + "/input-resources", "owner", 200).path("items");
+        assertEquals(3, resources.size());
+        for (var row : resources) {
+            if (!row.at("/metadata/inputFormat").asText().equals("time-series-window-input-v2")) continue;
+            var preview = resultGet("/projects/" + project + "/input-resources/" + row.path("resourceId").asText() + "/time-series-preview", "owner", 200);
+            assertEquals(2, preview.at("/series/time").size());
+            if (preview.path("station").asText().equals("b")) {
+                assertEquals(-2, preview.at("/series/value/0").asInt());
+                assertTrue(preview.at("/series/value/1").isNull());
+            }
+            var selected = Map.of("tasks", List.of(Map.of("inputResourceId", row.path("resourceId").asText())));
+            assertEquals(1, taskPost("/projects/" + project + "/imports/" + batch + "/tasks", "owner", UUID.randomUUID().toString(), selected, 200).path("createdTaskCount").asInt());
+            break;
+        }
+        assertEquals(1, statusOf(batch).path("validSampleCount").asInt());
+        resultGet("/projects/" + project + "/input-resources/" + resource + "/time-series-preview", "owner", 422);
     }
 
     @Test void frozenEmptyResultSettingControlsCompletionAndDuplicateSpecsAreRejected() throws Exception {

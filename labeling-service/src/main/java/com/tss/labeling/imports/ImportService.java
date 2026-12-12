@@ -178,13 +178,14 @@ updated_at = CURRENT_TIMESTAMP WHERE id = ?
             plugin=plugins.resolve(taskType,(String)binding.get("template_id"),(String)binding.get("template_version"));
             verifyArchive(batch, view(batch));
             parsed = plugin.parseArchive(batch, project);
-            if (Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(taskType)
+            plugin.validateImport(project, parsed);
+            if ((Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL", "STRUCTURED", "SEMI_STRUCTURED").contains(taskType)
+                    || "time-series-window".equals(binding.get("template_id")))
                     && Boolean.TRUE.equals(db.queryForObject("SELECT preview_before_import FROM import_batch WHERE id=?", Boolean.class, batch))) {
                 var files = new ArrayList<>(parsed.resources());
                 files.addAll(parsed.samples());
                 parsed = new ArchiveParser.ParsedArchive(List.of(), files, parsed.errors(), parsed.errorCount());
             }
-            plugin.validateImport(project, parsed);
         } catch (com.tss.labeling.plugins.TaskPlugin.ImportFailure exception) {
             db.update(
                     "UPDATE import_batch SET"
