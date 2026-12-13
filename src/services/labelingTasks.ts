@@ -157,8 +157,11 @@ export const tasks = {
     >(`/me/submissions?${pageQuery(cursor)}`, { signal }),
   me: (signal?: AbortSignal) =>
     labelingJson<LabelingIdentity>('/me', { signal }),
-  pool: (cursor?: string | null, signal?: AbortSignal) =>
-    labelingJson<Page<Package>>(`/task-pool?${pageQuery(cursor)}`, { signal }),
+  pool: (cursor?: string | null, signal?: AbortSignal, limit = 20) => {
+    const query = new URLSearchParams(pageQuery(cursor));
+    query.set('limit', String(limit));
+    return labelingJson<Page<Package>>(`/task-pool?${query}`, { signal });
+  },
   mine: (cursor?: string | null, signal?: AbortSignal) =>
     labelingJson<Page<Assignment>>(
       `/assignments?scope=mine&${pageQuery(cursor)}`,
