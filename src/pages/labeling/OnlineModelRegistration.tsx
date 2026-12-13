@@ -1,3 +1,4 @@
+import { completePagination } from './presentation';
 import {
   Alert,
   Button,
@@ -237,8 +238,9 @@ export default function OnlineModelRegistration() {
         rowKey="connectionId"
         size="small"
         dataSource={connections}
+        pagination={completePagination(10, '个模型')}
         columns={[
-          { title: '模型 ID', dataIndex: 'modelVersion' },
+          { title: '模型 ID', dataIndex: 'modelVersion', ellipsis: true },
           {
             title: '凭据',
             render: (_, row) =>

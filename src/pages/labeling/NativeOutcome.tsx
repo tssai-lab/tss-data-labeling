@@ -1,10 +1,11 @@
+import { completePagination, specVersionName } from './presentation';
 import { Alert, Button, Card, Checkbox, Dropdown, Input, Modal, Select, Space, Table, Tag, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { describeLabelingError, labelingBlob, labelingJson, operationKey, post } from '@/services/labeling';
 import { collectPages, type NativeProject, type NativeSpec } from '@/services/nativeLabeling';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import OutcomeDetails from './OutcomeDetails';
-import { HelpHint } from './SpecSettingsUi';
+import { DisabledAction, HelpHint } from './SpecSettingsUi';
 import { fileSizeName, sampleName } from './resultDisplay';
 import styles from './outcome.less';
 
@@ -12,7 +13,7 @@ function displaySnapshotName(snapshot: { name?: string; createdAt?: string; fina
   const name = snapshot.name?.trim();
   if (name && name !== '确认成果') return name;
   const createdAt = formatDisplayDateTime(snapshot.createdAt);
-  return `成果版本 · ${createdAt !== '-' ? createdAt : snapshot.finalSnapshotId?.slice(0, 8) || '未命名'}`;
+  return `成果版本 · ${createdAt !== '时间未获取' ? createdAt : snapshot.finalSnapshotId?.slice(0, 8) || '未命名'}`;
 }
 
 const formatNames: Record<string, string> = {
@@ -144,21 +145,22 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
         <HelpHint text="仅导出已确认结果。每次导出保留一份可追溯的成果，内容未变化时复用已有版本。尚无确认结果时，请先在核查与重标中确认样本。" label="导出范围说明" />
         {!current && <Button onClick={() => setDetailId(scope)}>查看成果明细</Button>}
         <span className={styles.exportAction} title={!count ? '暂无已确认结果，请先在核查与重标中确认样本。' : current && !writable ? '当前项目只读，可选择历史成果版本导出。' : undefined}>
-          <Button type="primary" disabled={busy || !count || (current && !writable)} onClick={() => setExportOpen(true)}>导出</Button>
+          <DisabledAction reason={busy ? '正在处理操作，请稍候。' : !count ? '暂无已确认结果，请先核查并确认样本。' : current && !writable ? '当前项目只读，可选择历史成果导出。' : undefined}>
+            <Button type="primary" disabled={busy || !count || (current && !writable)} onClick={() => setExportOpen(true)}>导出</Button>
+          </DisabledAction>
         </span>
       </div>
       {current && <Table tableLayout="fixed" rowKey="sampleId" size="small" dataSource={confirmed} scroll={{ x: 600 }}
-        pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false,
-          showTotal: (total) => `共 ${total} 个样本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
+        pagination={completePagination(5, '个样本')}
         locale={{ emptyText: '暂无已确认样本' }} columns={[
           { title: '样本', render: (_, row) => sampleName(row) },
-          { title: '来源规范', width: 150, render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` },
+          { title: '来源规范', width: 150, render: (_, row) => specVersionName(project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo) },
         ]} />}
 
     </Card>
 
     <Card className={styles.panel} title="交付记录" extra={<Button disabled={busy} onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
-      <Table tableLayout="fixed" rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 条记录 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
+      <Table tableLayout="fixed" rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={completePagination(5)}
         locale={{ emptyText: '还没有交付记录，点击上方“导出”创建导出任务。' }} columns={[
           { title: '成果名称', render: (_, row) => (row.finalSnapshotIds || []).map((id: string) => {
             const snapshot = snapshots.find((item) => item.finalSnapshotId === id);
@@ -186,7 +188,7 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
         ]} />
       <details className={styles.historyDetails}><summary>历史成果版本（{orderedSnapshots.length}）</summary>
         <HelpHint text="用于回看或重新导出历史成果；相同内容只保留一个版本。" label="历史成果说明" />
-        <Table tableLayout="fixed" rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 个版本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }} columns={[
+        <Table tableLayout="fixed" rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={completePagination(5, '个成果版本')} columns={[
           { title: '成果名称', render: (_, row) => displaySnapshotName(row) },
           { title: '样本数', dataIndex: 'sampleCount' },
           { title: '创建时间', dataIndex: 'createdAt', render: formatDisplayDateTime },

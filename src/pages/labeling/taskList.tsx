@@ -1,3 +1,5 @@
+import { loadedPagination } from './presentation';
+import { DisabledAction, HelpHint } from './SpecSettingsUi';
 import { history, useLocation } from '@umijs/max';
 import {
   Alert,
@@ -7,7 +9,6 @@ import {
   Empty,
   Input,
   Modal,
-  Select,
   Space,
   Table,
   Tabs,
@@ -17,7 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 import { describeLabelingError, operationKey } from '@/services/labeling';
 import type { Assignment, Package } from '@/services/labelingTasks';
 import { tasks } from '@/services/labelingTasks';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import MySubmissions from './MySubmissions';
 import StatusBadge from './StatusBadge';
 import useOwnerAction from './useOwnerAction';
@@ -44,20 +45,24 @@ export default function TaskList() {
   const [canAnnotate, setCanAnnotate] = useState(false);
   const keys = useRef(new Map<string, string>());
   const version = useRef(0);
+  const loadVersion = useRef(0);
+  const [pageNumber, setPageNumber] = useState(1);
 
   async function load(next?: string | null) {
     const current = version.current;
+    const request = ++loadVersion.current;
     setBusy(true);
     setError('');
     try {
       const page = mine ? await tasks.mine(next) : await tasks.pool(next);
-      if (current !== version.current) return;
+      if (current !== version.current || request !== loadVersion.current) return;
+      if (!next) setPageNumber(1);
       setRows((old) => (next ? [...old, ...page.items] : page.items));
       setCursor(page.nextCursor);
     } catch (e) {
-      if (current === version.current) setError(describeLabelingError(e));
+      if (current === version.current && request === loadVersion.current) setError(describeLabelingError(e));
     } finally {
-      if (current === version.current) setBusy(false);
+      if (current === version.current && request === loadVersion.current) setBusy(false);
     }
   }
   useEffect(() => {
@@ -67,6 +72,8 @@ export default function TaskList() {
     const current = version.current;
     setRows([]);
     setCursor(null);
+    setFilter(undefined);
+    setPageNumber(1);
     setCanAnnotate(false);
     setClaiming('');
     void tasks
@@ -171,32 +178,6 @@ export default function TaskList() {
         >
           {mine && (
             <Space className={ui.taskListToolbar} wrap>
-              <Select
-                aria-label="本人任务状态筛选"
-                allowClear
-                value={filter}
-                onChange={setFilter}
-                placeholder="全部任务状态"
-                style={{ width: 180 }}
-                options={[
-                  'CLAIMED',
-                  'IN_PROGRESS',
-                  'SUBMITTED',
-                  'RELEASED',
-                  'REVOKED',
-                ].map((value) => ({
-                  value,
-                  label: (
-                    {
-                      CLAIMED: '已领取',
-                      IN_PROGRESS: '标注中',
-                      SUBMITTED: '已交回',
-                      RELEASED: '已释放',
-                      REVOKED: '已撤销',
-                    } as Record<string, string>
-                  )[value],
-                }))}
-              />
               <Input.Search
                 aria-label="已知提交编号"
                 placeholder="输入提交编号查看结果"
@@ -211,9 +192,7 @@ export default function TaskList() {
                 enterButton="查看提交"
                 style={{ width: 380, maxWidth: '100%' }}
               />
-              <Typography.Text type="secondary">
-                状态筛选只作用于当前已加载的任务
-              </Typography.Text>
+
             </Space>
           )}
           <Table<Row>
@@ -224,7 +203,11 @@ export default function TaskList() {
               mine && filter ? rows.filter((r) => r.status === filter) : rows
             }
             loading={busy}
-            pagination={false}
+            pagination={{ ...loadedPagination(rows.length, !!cursor), current: pageNumber }}
+            onChange={(pagination, filters, _sorter, extra) => {
+              setFilter(filters.status?.[0] ? String(filters.status[0]) : undefined);
+              setPageNumber(extra.action === 'filter' ? 1 : pagination.current || 1);
+            }}
             locale={{
               emptyText: (
                 <Empty
@@ -283,8 +266,16 @@ export default function TaskList() {
                     { title: '轮次', dataIndex: 'roundId', ellipsis: true },
                     { title: '席位', dataIndex: 'slotNo' },
                     {
-                      title: '状态',
+                      title: <Space size={6}>状态<HelpHint text="状态筛选只作用于当前已加载的任务；可继续加载更多记录。" label="状态筛选说明" /></Space>,
+                      key: 'status',
                       dataIndex: 'status',
+                      filterMultiple: false,
+                      filteredValue: filter ? [filter] : null,
+                      filters: [
+                        { text: '已领取', value: 'CLAIMED' }, { text: '标注中', value: 'IN_PROGRESS' },
+                        { text: '已交回', value: 'SUBMITTED' }, { text: '已释放', value: 'RELEASED' },
+                        { text: '已撤销', value: 'REVOKED' },
+                      ],
                       render: (value: string) => (
                         <StatusBadge status={value}>
                           {(
@@ -292,6 +283,7 @@ export default function TaskList() {
                               CLAIMED: '已领取',
                               IN_PROGRESS: '标注中',
                               SUBMITTED: '已交回 · 待需求方审核',
+                              RELEASED: '已释放', REVOKED: '已撤销',
                             } as Record<string, string>
                           )[value]}
                         </StatusBadge>
@@ -358,24 +350,25 @@ export default function TaskList() {
                       width: 180,
                       render: formatDisplayDateTime,
                     },
-                    { title: '图片数', dataIndex: 'sampleCount' },
+                    { title: '样本数', dataIndex: 'sampleCount' },
                     { title: '所需人数', dataIndex: 'requiredCount' },
                     { title: '剩余席位', dataIndex: 'remainingSlots' },
                     {
                       title: '操作',
                       render: (_, row) => (
+                        <DisabledAction reason={busy ? '正在读取任务。' : !canAnnotate ? '当前账号没有标注资格。' : claiming ? '正在领取任务，请稍候。' : !row.remainingSlots ? '该任务包暂无空余席位。' : undefined}>
                         <Button
                           type="primary"
                           loading={claiming === (row.roundId || row.packageId)}
                           disabled={
-                            !canAnnotate ||
+                            busy || !canAnnotate ||
                             Boolean(claiming) ||
                             !row.remainingSlots
                           }
                           onClick={() => void claim(row)}
                         >
                           领取任务包
-                        </Button>
+                        </Button></DisabledAction>
                       ),
                     },
                   ]

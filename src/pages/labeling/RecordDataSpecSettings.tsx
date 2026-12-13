@@ -1,4 +1,5 @@
 import AiPromptField, { validateAiPrompt } from './AiPromptField';
+import { specVersionName } from './presentation';
 import BusinessTemplatePicker from './BusinessTemplatePicker';
 import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -119,7 +120,7 @@ export default function RecordDataSpecSettings({
             <Space>
               <Typography.Text>正在编辑</Typography.Text>
               <Select aria-label="选择要编辑的规范版本" style={{ minWidth: 180 }} value={version?.specVersionId} placeholder="尚未保存规范" disabled={!specVersions.length} onChange={onVersionChange}
-                options={specVersions.filter((item) => item.schemaVersion === resultFormat).map((item) => ({ value: item.specVersionId, label: `第 ${item.versionNo} 版` }))} />
+                options={specVersions.filter((item) => item.schemaVersion === resultFormat).map((item) => ({ value: item.specVersionId, label: specVersionName(item.versionNo) }))} />
             </Space>
           </SpecSection>
         )}

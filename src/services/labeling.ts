@@ -68,11 +68,14 @@ export class LabelingError extends Error {
   }
 }
 
-export function describeLabelingError(error: unknown): string {
+export function describeLabelingError(
+  error: unknown,
+  options: { includeRequestId?: boolean } = {},
+): string {
   if (error instanceof LabelingError || error instanceof Error) {
     const e = error as Error &
       Partial<{ status: number; code: string; requestId: string }>;
-    return `${e.status === 403 ? '标注身份或权限不足：' : ''}${e.message}${typeof e.code === 'string' ? `（${e.code}）` : ''}${typeof e.requestId === 'string' ? ` · 请求编号 ${e.requestId}` : ''}`;
+    return `${e.status === 403 ? '标注身份或权限不足：' : ''}${e.message}${typeof e.code === 'string' ? `（${e.code}）` : ''}${options.includeRequestId !== false && typeof e.requestId === 'string' ? ` · 请求编号 ${e.requestId}` : ''}`;
   }
   return '操作失败';
 }

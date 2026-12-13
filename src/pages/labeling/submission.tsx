@@ -1,3 +1,5 @@
+import { completePagination } from './presentation';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { history, useParams } from '@umijs/max';
 import {
   Alert,
@@ -198,11 +200,11 @@ export default function SubmissionView() {
               {
                 key: 'time',
                 label: '提交时间',
-                children: new Date(value.submittedAt).toLocaleString('zh-CN'),
+                children: formatDisplayDateTime(value.submittedAt),
               },
               {
                 key: 'spec',
-                label: '规范版本编号',
+                label: '规范编号',
                 children: value.specVersionId,
               },
             ]}
@@ -243,7 +245,7 @@ export default function SubmissionView() {
                 </div>
               ),
             }}
-            pagination={{ pageSize: 20 }}
+            pagination={completePagination(20, '个样本')}
             dataSource={value.items}
             scroll={{ x: 550 }}
             columns={[
