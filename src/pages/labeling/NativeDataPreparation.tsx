@@ -616,7 +616,7 @@ export default function NativeDataPreparation({
             showSizeChanger: true,
             hideOnSinglePage: false,
             onShowSizeChange: (_page, size) => setSamplePageSize(size),
-            showTotal: (total, range) => `已选 ${selectedSamples.length} 个 · ${pageSummary(total, samplePageSize, range, '个样本')}`,
+            showTotal: (total, range) => pageSummary(total, samplePageSize, range, '个样本'),
           }}
           columns={[
             {
