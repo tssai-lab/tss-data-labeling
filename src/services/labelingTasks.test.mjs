@@ -51,6 +51,26 @@ const page = (id, cursor, items, spec = 'frozen-spec') => ({
   nextCursor: cursor,
 });
 
+test('任务广场每页条数与不透明游标正确传递，默认页大小及取消信号保持兼容', async () => {
+  const calls = [];
+  const signal = new AbortController().signal;
+  const api = client(async (path, init) => {
+    calls.push({ path, signal: init.signal });
+    assert.equal(init.headers.get('Authorization'), 'Bearer test-token');
+    return Response.json({ data: { items: [], nextCursor: null } });
+  });
+  await api.tasks.pool('cursor/+=', signal, 50);
+  await api.tasks.pool();
+  const custom = new URL(calls[0].path, 'http://unit.test');
+  assert.equal(custom.pathname, '/api/labeling/v1/task-pool');
+  assert.equal(custom.searchParams.get('limit'), '50');
+  assert.equal(custom.searchParams.get('cursor'), 'cursor/+=');
+  assert.equal(calls[0].signal, signal);
+  const initial = new URL(calls[1].path, 'http://unit.test');
+  assert.equal(initial.searchParams.get('limit'), '20');
+  assert.equal(initial.searchParams.has('cursor'), false);
+});
+
 test('all package pages load through opaque encoded cursors before submission', async () => {
   const paths = [];
   const api = client(async (path) => {

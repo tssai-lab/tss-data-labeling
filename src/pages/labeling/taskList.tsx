@@ -38,26 +38,57 @@ export default function TaskList() {
   const [submissionId, setSubmissionId] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
+  const [poolPage, setPoolPage] = useState(1);
+  const [poolPageSize, setPoolPageSize] = useState(20);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [claiming, setClaiming] = useState('');
   const [canAnnotate, setCanAnnotate] = useState(false);
   const keys = useRef(new Map<string, string>());
   const version = useRef(0);
+  const loadVersion = useRef(0);
+  const poolPageCount = Math.ceil(rows.length / poolPageSize);
+  const visibleRows = mine
+    ? filter ? rows.filter((row) => row.status === filter) : rows
+    : rows.slice((poolPage - 1) * poolPageSize, poolPage * poolPageSize);
 
-  async function load(next?: string | null) {
+  async function load(next?: string | null): Promise<void> {
     const current = version.current;
+    const request = ++loadVersion.current;
+    const isCurrent = (): boolean => current === version.current && request === loadVersion.current;
     setBusy(true);
     setError('');
     try {
-      const page = mine ? await tasks.mine(next) : await tasks.pool(next);
-      if (current !== version.current) return;
-      setRows((old) => (next ? [...old, ...page.items] : page.items));
-      setCursor(page.nextCursor);
+      if (mine) {
+        const page = await tasks.mine(next);
+        if (!isCurrent()) return;
+        setRows((old) => next ? [...old, ...page.items] : page.items);
+        setCursor(page.nextCursor);
+      } else {
+        // 读齐服务器分页后再计算总页数，避免把已读取页数当作总页数。
+        const available = new Map<string, Row>();
+        const seen = new Set<string>();
+        let nextCursor: string | null = null;
+        do {
+          const page = await tasks.pool(nextCursor, undefined, 100);
+          if (!isCurrent()) return;
+          for (const row of page.items) {
+            const id = row.roundId || row.packageId;
+            if (!id) throw new Error('任务列表缺少任务包编号，请刷新后重试');
+            available.set(id, row);
+          }
+          nextCursor = page.nextCursor;
+          if (nextCursor && seen.has(nextCursor)) throw new Error('任务分页信息已变化，请刷新后重试');
+          if (nextCursor) seen.add(nextCursor);
+        } while (nextCursor);
+        setRows([...available.values()]);
+        setCursor(null);
+        setPoolPage(1);
+      }
     } catch (e) {
-      if (current === version.current) setError(describeLabelingError(e));
+      if (isCurrent()) setError(describeLabelingError(e));
     } finally {
-      if (current === version.current) setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   }
   useEffect(() => {
@@ -67,6 +98,7 @@ export default function TaskList() {
     const current = version.current;
     setRows([]);
     setCursor(null);
+    setPoolPage(1);
     setCanAnnotate(false);
     setClaiming('');
     void tasks
@@ -84,6 +116,11 @@ export default function TaskList() {
       ++version.current;
     };
   }, [mine, search]);
+
+  function changePoolPage(page: number): void {
+    if (busy || claiming || page < 1 || page > poolPageCount || page === poolPage) return;
+    setPoolPage(page);
+  }
 
   async function claim(row: Row) {
     if (claiming) return;
@@ -164,7 +201,7 @@ export default function TaskList() {
         <Card
           title={mine ? '已领取任务' : '可领取任务'}
           extra={
-            <Button loading={busy} onClick={() => void load()}>
+            <Button loading={busy} disabled={!!claiming} onClick={() => void load()}>
               刷新
             </Button>
           }
@@ -220,9 +257,7 @@ export default function TaskList() {
             rowKey={(row) =>
               row.assignmentId || row.roundId || row.packageId || ''
             }
-            dataSource={
-              mine && filter ? rows.filter((r) => r.status === filter) : rows
-            }
+            dataSource={visibleRows}
             loading={busy}
             pagination={false}
             locale={{
@@ -358,7 +393,7 @@ export default function TaskList() {
                       width: 180,
                       render: formatDisplayDateTime,
                     },
-                    { title: '图片数', dataIndex: 'sampleCount' },
+                    { title: '样本数', dataIndex: 'sampleCount' },
                     { title: '所需人数', dataIndex: 'requiredCount' },
                     { title: '剩余席位', dataIndex: 'remainingSlots' },
                     {
@@ -369,6 +404,7 @@ export default function TaskList() {
                           loading={claiming === (row.roundId || row.packageId)}
                           disabled={
                             !canAnnotate ||
+                              busy ||
                             Boolean(claiming) ||
                             !row.remainingSlots
                           }
@@ -381,7 +417,24 @@ export default function TaskList() {
                   ]
             }
           />
-          {cursor && (
+          {!mine && <nav className={ui.taskPoolPagination} aria-label="任务广场分页">
+            <Typography.Text type="secondary">{busy ? '正在读取任务…' : `共 ${rows.length} 个任务包 · 共 ${poolPageCount} 页`}</Typography.Text>
+            <div className={ui.taskPoolPagingControls}>
+              <Select aria-label="任务广场每页条数" value={poolPageSize} disabled={busy || !!claiming}
+                options={[10, 20, 50, 100].map((size) => ({ value: size, label: `${size} 条/页` }))}
+                onChange={(size: number) => {
+                  if (!busy && !claiming && size !== poolPageSize && [10, 20, 50, 100].includes(size)) {
+                    setPoolPageSize(size);
+                    setPoolPage(1);
+                  }
+                }} />
+              <Button aria-label="任务广场上一页" disabled={busy || !!claiming || poolPage <= 1} onClick={() => changePoolPage(poolPage - 1)}>上一页</Button>
+              <Select aria-label="任务广场页码" value={poolPageCount ? poolPage : undefined} placeholder="暂无页码" disabled={busy || !!claiming || !poolPageCount}
+                options={Array.from({ length: poolPageCount }, (_, index) => ({ value: index + 1, label: `第 ${index + 1} 页` }))} onChange={changePoolPage} />
+              <Button aria-label="任务广场下一页" disabled={busy || !!claiming || poolPage >= poolPageCount} onClick={() => changePoolPage(poolPage + 1)}>下一页</Button>
+            </div>
+          </nav>}
+          {mine && cursor && (
             <Space style={{ marginTop: 16 }}>
               <Button loading={busy} onClick={() => void load(cursor)}>
                 加载更多

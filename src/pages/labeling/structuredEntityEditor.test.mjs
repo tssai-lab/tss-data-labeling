@@ -215,24 +215,204 @@ test('空结果遵循规范开关，切换样本清除临时选区和实体类�
   } finally { r.dispose(); }
 });
 
-test('半结构化保留逐字段视图与字段/实体关系端点，删除实体级联清除关联关系', async () => {
+test('半结构化使用统一字段编辑区，保留字段/实体关系端点，删除实体级联清除关联关系', async () => {
   const { r, saves } = await setup({ mode: 'relation' }, { record: { name: '李四', org: '远山设备有限公司' } });
   try {
-    assert.equal(r.nodes('table').length, 0);
-    assert.equal(r.nodes('TextArea').filter((node) => node.props['aria-label']?.startsWith('字段内容 ')).length, 2);
-    const area = editor(r);
-    const target = { selectionStart: 0, selectionEnd: 2 };
-    area.props.ref({ resizableTextArea: { textArea: target } });
-    area.props.onSelect({ currentTarget: target }); r.render();
-    r.nodes('Button').find((node) => textOf(node) === '标记所选实体' && !node.props.disabled).props.onClick(); r.render();
+    assert.equal(r.nodes('table').length, 1);
+    assert.equal(r.nodes('TextArea').filter((node) => node.props['aria-label']?.startsWith('字段内容 ')).length, 1);
+    field(r, '/name').props.onClick(); r.render();
+    selectText(r, '李四', 'person');
     const select = (label, value) => { r.nodes('Select').find((node) => node.props['aria-label'] === label).props.onChange(value); r.render(); };
     select('关系起点', 'entity:entity-1'); select('关系终点', 'field:/org');
     button(r, '添加关系').props.onClick(); r.render();
     button(r, '标记完成并保存').props.onClick(); await flushHooks(); r.render();
     assert.deepEqual(plain(saves[0].result.relations), [{ from: 'entity-1', to: '/org', labelId: 'works' }]);
-    r.nodes('Tag').find((node) => node.props.closable).props.onClose(); r.render();
+    r.nodes('Button').find((node) => node.props['aria-label'] === '删除实体 李四').props.onClick(); r.render();
     button(r, '保存草稿').props.onClick(); await flushHooks();
     assert.equal(saves[1].result.entities.length, 0);
     assert.equal(saves[1].result.relations.length, 0);
+  } finally { r.dispose(); }
+});
+
+const documentSource = { sourcePath: 'records.json', sourceRow: 2, record: {
+  person: { name: '李四' }, organization: { name: '远山设备有限公司', city: '苏州' },
+  description: '任职记录😀：李四目前在远山设备有限公司任工程师。',
+  amount: -12.5, zero: 0, review_needed: false, note: null,
+  empty: {}, list: [], related: [{ name: '另一位李四' }], 'a/b~c': '特殊字段',
+} };
+const relationSelect = (r, label, value) => {
+  r.nodes('Select').find((node) => node.props['aria-label'] === label).props.onChange(value); r.render();
+};
+
+test('半结构化显示嵌套字段路径与原始类型，默认描述且只有一套实体工具栏', async () => {
+  const { r } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    assert.equal(editor(r).props['aria-label'], '字段内容 /description');
+    assert.equal(r.nodes('Select').filter((node) => node.props['aria-label'] === '实体类型').length, 1);
+    assert.equal(r.nodes('Select').find((node) => node.props['aria-label'] === '实体类型').props.value, undefined);
+    for (const path of ['/person/name', '/organization/name', '/organization/city', '/related/0/name', '/a~1b~0c']) {
+      assert.ok(field(r, path));
+    }
+    for (const [path, expected] of [['/amount', '-12.5'], ['/zero', '0'], ['/review_needed', 'false'], ['/note', 'null'], ['/empty', '{}'], ['/list', '[]']]) {
+      field(r, path).props.onClick(); r.render();
+      assert.equal(textOf(r.nodes('pre')[0]), expected);
+      assert.equal(editor(r), undefined);
+    }
+    field(r, '/description').props.onClick(); r.render();
+    assert.equal(editor(r).props.value, documentSource.record.description);
+  } finally { r.dispose(); }
+});
+
+test('半结构化跨字段添加实体和实体关系，保存与重新载入保留备注和 UTF-16 位置', async () => {
+  const { r, saves, guard } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    const span = selectText(r, '李四', 'person');
+    field(r, '/organization/name').props.onClick(); r.render();
+    selectText(r, '远山设备有限公司', 'org');
+    relationSelect(r, '关系起点', 'entity:entity-1');
+    relationSelect(r, '关系终点', 'entity:entity-2');
+    const choices = r.nodes('Select').find((node) => node.props['aria-label'] === '关系终点').props.options;
+    assert.ok(choices.some((option) => option.value === 'entity:entity-2' && option.label.includes('/organization/name')));
+    button(r, '添加关系').props.onClick(); r.render();
+    r.nodes('TextArea').find((node) => node.props['aria-label'] === '标注备注').props.onChange({ target: { value: '半结构化验收' } }); r.render();
+    assert.equal(guard(), false);
+    button(r, '保存草稿').props.onClick(); await flushHooks(); r.render();
+    assert.equal(guard(), true);
+    assert.equal(saves[0].done, false);
+    assert.deepEqual(plain(saves[0].result.entities[0]), { id: 'entity-1', path: '/description', ...span, labelId: 'person' });
+    assert.deepEqual(plain(saves[0].result.relations), [{ from: 'entity-1', to: 'entity-2', labelId: 'works' }]);
+    r.props.result = plain(saves[0].result); r.props.readOnly = true; r.render(); r.render();
+    assert.ok(r.nodes('td').some((node) => textOf(node) === '李四'));
+    assert.ok(r.nodes('td').some((node) => textOf(node) === '远山设备有限公司'));
+    assert.ok(r.nodes('section').some((node) => node.props['aria-label'] === '标注备注' && textOf(node).includes('半结构化验收')));
+    assert.equal(r.nodes('Select').length, 0);
+    assert.equal(r.nodes('Button').length, 0);
+  } finally { r.dispose(); }
+});
+
+test('半结构化只选字段也可完成关系标注，删除关系保留实体且关闭空结果时不能完成', async () => {
+  const { r, saves } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    assert.equal(button(r, '标记完成并保存').props.disabled, true);
+    relationSelect(r, '关系起点', 'field:/person/name');
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(button(r, '标记完成并保存').props.disabled, false);
+    button(r, '标记完成并保存').props.onClick(); await flushHooks(); r.render();
+    assert.equal(saves[0].done, true);
+    assert.equal(saves[0].result.entities.length, 0);
+    assert.deepEqual(plain(saves[0].result.relations), [{ from: '/person/name', to: '/organization/name', labelId: 'works' }]);
+    selectText(r, '李四', 'person');
+    r.nodes('Button').find((node) => node.props['aria-label'] === '删除关系 1').props.onClick(); r.render();
+    assert.equal(button(r, '标记完成并保存').props.disabled, true);
+    button(r, '保存草稿').props.onClick(); await flushHooks();
+    assert.equal(saves[1].result.entities.length, 1);
+    assert.equal(saves[1].result.relations.length, 0);
+    r.props.allowEmpty = true; r.render();
+    assert.equal(button(r, '标记完成并保存').props.disabled, false);
+  } finally { r.dispose(); }
+});
+
+test('半结构化删除实体后清除关联关系和待选端点，阻止失效端点或自连接', async () => {
+  const { r, saves } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    selectText(r, '李四', 'person');
+    relationSelect(r, '关系起点', 'entity:entity-1');
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    relationSelect(r, '关系起点', 'entity:entity-1');
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    r.nodes('Button').find((node) => node.props['aria-label'] === '删除实体 李四').props.onClick(); r.render();
+    assert.equal(r.nodes('Select').find((node) => node.props['aria-label'] === '关系起点').props.value, undefined);
+    relationSelect(r, '关系起点', 'entity:entity-1');
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.ok(r.nodes('Alert').some((node) => node.props.type === 'warning' && node.props.message === '所选关系起点已失效，请重新选择'));
+    relationSelect(r, '关系起点', 'field:/organization/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    button(r, '保存草稿').props.onClick(); await flushHooks();
+    assert.equal(saves[0].result.relations.length, 0);
+  } finally { r.dispose(); }
+});
+
+test('关系添加失败在操作区显示具体警告并标出缺失或相同的端点，修正后可添加且清除警告', async () => {
+  const { r, saves, guard } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    const select = (name) => r.nodes('Select').find((node) => node.props['aria-label'] === name);
+    const warning = () => r.nodes('Alert').find((node) => node.props.type === 'warning');
+    assert.equal(warning(), undefined);
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(warning().props.message, '请先选择关系起点和终点');
+    assert.equal(warning().props.role, 'alert');
+    for (const name of ['关系起点', '关系终点']) {
+      assert.equal(select(name).props.status, 'warning');
+      assert.equal(select(name).props['aria-invalid'], true);
+      assert.equal(select(name).props['aria-describedby'], warning().props.id);
+    }
+    assert.equal(guard(), true);
+    relationSelect(r, '关系起点', 'field:/person/name');
+    assert.equal(warning().props.message, '请先选择关系终点');
+    assert.equal(select('关系起点').props.status, undefined);
+    relationSelect(r, '关系终点', 'field:/person/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(warning().props.message, '关系起点和终点不能相同，请重新选择');
+    assert.equal(select('关系起点').props.status, 'warning');
+    assert.equal(select('关系终点').props.status, 'warning');
+    button(r, '保存草稿').props.onClick(); await flushHooks(); r.render();
+    assert.equal(saves[0].result.relations.length, 0);
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    assert.equal(warning(), undefined);
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(warning(), undefined);
+    assert.equal(select('关系起点').props.status, undefined);
+    button(r, '保存草稿').props.onClick(); await flushHooks();
+    assert.equal(saves[1].result.relations.length, 1);
+  } finally { r.dispose(); }
+});
+
+test('只选终点或关系类型无效时有对应警告，切换样本后清除警告', async () => {
+  const { r, saves } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    const warning = () => r.nodes('Alert').find((node) => node.props.type === 'warning');
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(warning().props.message, '请先选择关系起点');
+    relationSelect(r, '关系类型', '');
+    relationSelect(r, '关系起点', 'field:/person/name');
+    button(r, '添加关系').props.onClick(); r.render();
+    assert.equal(warning().props.message, '请先选择有效的关系类型');
+    assert.equal(r.nodes('Select').find((node) => node.props['aria-label'] === '关系类型').props.status, 'warning');
+    button(r, '保存草稿').props.onClick(); await flushHooks();
+    assert.equal(saves[0].result.relations.length, 0);
+    r.props.path = '/input/next-document'; r.props.result = { entities: [], relations: [] };
+    r.render(); await flushHooks(); r.render(); r.render();
+    assert.equal(warning(), undefined);
+    for (const name of ['关系起点', '关系类型', '关系终点']) {
+      assert.equal(r.nodes('Select').find((node) => node.props['aria-label'] === name).props.status, undefined);
+    }
+  } finally { r.dispose(); }
+});
+
+test('半结构化点击实体字段可定位原文，切换样本后清除待选关系和文字选区', async () => {
+  const { r } = await setup({ mode: 'relation' }, documentSource);
+  try {
+    const span = selectText(r, '李四', 'person');
+    const locations = [];
+    r.nodes('section').find((node) => node.props['aria-label'] === '当前字段标注').props.ref.current = {
+      scrollIntoView: () => locations.push('scrolled'),
+      querySelector: () => ({ focus: () => {}, setSelectionRange: (start, end) => locations.push([start, end]) }),
+    };
+    field(r, '/person/name').props.onClick(); r.render();
+    r.nodes('button').find((node) => node.props['aria-label'] === '定位实体 李四，字段 /description').props.onClick(); r.render();
+    assert.equal(editor(r).props.value, documentSource.record.description);
+    assert.deepEqual(locations, ['scrolled', [span.start, span.end]]);
+    relationSelect(r, '关系起点', 'entity:entity-1');
+    relationSelect(r, '关系终点', 'field:/organization/name');
+    r.props.path = '/input/next-document'; r.props.result = { entities: [], relations: [] };
+    r.render(); await flushHooks(); r.render(); r.render();
+    for (const label of ['关系起点', '关系终点', '实体类型']) {
+      assert.equal(r.nodes('Select').find((node) => node.props['aria-label'] === label).props.value, undefined);
+    }
+    assert.equal(button(r, '标记所选实体').props.disabled, true);
+    assert.equal(locations.length, 2);
   } finally { r.dispose(); }
 });
