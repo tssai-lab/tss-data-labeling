@@ -29,11 +29,12 @@
 .imageCanvasViewport img { height:auto; max-width:none; user-select:none; }
 .classificationLabels { display:flex; flex-direction:column; align-items:flex-start; gap:16px; padding:16px; }
 @media (max-width:760px) { .classificationLayout { grid-template-columns:1fr; } .imageCanvasViewport { height:45vh; } }
-.classificationWithAssistant {
+.editorWithAssistant {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
 }
+.editorWithAssistant > :first-child { min-width: 0; }
 .assistantPanel {
   display: flex;
   flex-direction: column;
@@ -73,7 +74,7 @@
   overflow-wrap: anywhere;
 }
 @media (max-width: 991px) {
-  .classificationWithAssistant { grid-template-columns: minmax(0, 1fr); }
+  .editorWithAssistant { grid-template-columns: minmax(0, 1fr); }
 }
 .specSettings { min-width: 0; }
 .specLead { display:flex; flex-direction:column; gap:4px; padding:12px 14px; border:1px solid #d9e5f4; border-radius:8px; background:#f5f8fc; }

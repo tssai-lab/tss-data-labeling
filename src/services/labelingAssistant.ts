@@ -25,17 +25,16 @@ function request(
   });
 }
 
-export async function requestClassificationSuggestion(
+export async function requestAnnotationSuggestion(
   sample: AssistantSample,
   signal: AbortSignal,
-): Promise<string | null> {
+): Promise<Record<string, unknown> | null> {
   const { result } = await request(sample, 'suggestions', {}, signal);
   if (result === null) return null;
-  if (!result || typeof result !== 'object' || !('labelId' in result) ||
-      typeof result.labelId !== 'string' || !result.labelId.trim()) {
-    throw new Error('助手返回的分类建议格式无效');
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('助手返回的标注建议格式无效');
   }
-  return result.labelId;
+  return result as Record<string, unknown>;
 }
 
 export async function askLabelingAssistant(

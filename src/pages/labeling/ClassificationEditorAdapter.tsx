@@ -5,6 +5,7 @@ import { describeLabelingError } from '@/services/labeling';
 import type { Draft } from '@/services/labelingTasks';
 import ClassificationImageEditor from './ClassificationImageEditor';
 import styles from './annotationWorkspace.less';
+import type { AssistantEditor } from './AnnotationAssistant';
 
 export type EditorIdentity = {
   assignmentId: string;
@@ -30,20 +31,9 @@ export type EditorState = EditorIdentity & {
   explicitDone: boolean;
   revision: number;
 };
-export type ClassificationAssistantEditor = {
-  revision: number;
-  editVersion: number;
-  blocked: boolean;
-  hasWork: boolean;
-};
-
 export type ClassificationEditorProps = EditorIdentity & {
   footerActions?: ReactNode;
-  renderAssistant?: (editor: {
-    disabled: boolean;
-    readEditor: () => ClassificationAssistantEditor;
-    applyLabel: (labelId: string) => void;
-  }) => ReactNode;
+  renderAssistant?: (editor: AssistantEditor) => ReactNode;
   allowEmpty?: boolean;
   imageUrl: string;
   labels: ReadonlyArray<{ id: string; name: string }>;
@@ -139,17 +129,20 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
     <div className={styles.editorPane}>
       {initial.referenceShown && !props.draft.explicitDone && <Alert type="info" showIcon message="上一轮参考结果 · 仍需明确完成并保存" />}
       {props.renderAssistant ? (
-        <div className={styles.classificationWithAssistant}>
+        <div className={styles.editorWithAssistant}>
           {editor}
           {props.renderAssistant({
             disabled,
             readEditor: () => ({
-              revision: props.draft.revision,
               editVersion: editVersion.current,
               blocked: disabled || lock.current,
-              hasWork: props.draft.revision > 0 || props.draft.explicitDone || Boolean(selectedRef.current),
+              hasWork: Boolean(selectedRef.current),
             }),
-            applyLabel: changeSelection,
+            prepareSuggestion: ({ labelId }) => {
+              const label = props.labels.find((item) => item.id === labelId);
+              if (!label) throw new Error('模型建议的标签不属于当前标注规范');
+              return { description: label.name, apply: () => changeSelection(label.id) };
+            },
           })}
         </div>
       ) : editor}
