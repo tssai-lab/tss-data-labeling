@@ -96,6 +96,12 @@ export default [
     hideInMenu: true,
   },
   {
+    path: '/platforms/security',
+    component: './platforms/security',
+    layout: false,
+    hideInMenu: true,
+  },
+  {
     path: '/platforms',
     component: './platforms',
     layout: false,

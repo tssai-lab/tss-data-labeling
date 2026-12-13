@@ -106,7 +106,10 @@ export default function ReviewAudit({
         rowKey="auditId"
         size="small"
         loading={busy}
-        dataSource={rows}
+        dataSource={[...rows].sort((a, b) =>
+          (Date.parse(a.createdAt) - Date.parse(b.createdAt))
+          || String(a.createdAt).localeCompare(String(b.createdAt))
+          || String(a.auditId).localeCompare(String(b.auditId)))}
         pagination={false}
         scroll={{ x: 680 }}
         columns={[

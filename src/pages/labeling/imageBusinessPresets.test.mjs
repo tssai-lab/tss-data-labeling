@@ -3,9 +3,9 @@ import test from 'node:test';
 import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
 
 test('business presets prefill editable specs without changing the selected image plugin', async () => {
-  for (const [taskType, presetId, expectedNames, presetIndex] of [
-    ['IMAGE_CLASSIFICATION', 'bearing-quality', ['合格', '不合格'], 0],
-    ['IMAGE_CLASSIFICATION', 'helmet-use', ['已佩戴', '未佩戴', '无法判断'], 1],
+  for (const [taskType, presetId, expectedNames] of [
+    ['IMAGE_CLASSIFICATION', 'bearing-quality', ['合格', '不合格']],
+    ['IMAGE_CLASSIFICATION', 'helmet-use', ['已佩戴', '未佩戴', '无法判断']],
   ]) {
     const calls = [];
     const Input = Object.assign(() => {}, { TextArea: 'TextArea' });
@@ -21,23 +21,29 @@ test('business presets prefill editable specs without changing the selected imag
         antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Input, Select: 'Select', Space: 'Space', Typography },
         '@/services/labeling': { operationKey: () => 'key', post: async (path, body) => { calls.push({ path, body }); return { specVersionId: 'spec' }; } },
         './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
+      './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
+      './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelDefinitionEditor' },
+      './SpecSettingsUi': { SpecSaveButton: 'SpecSaveButton', CompletionRule: 'CompletionRule',
+        SpecSection: 'SpecSection', InlineHeading: 'InlineHeading', specificationVersionNote: '' },
+
         './AiPromptField': { default: 'AiPromptField', validateAiPrompt: (value) => value.trim() ? '' : '必填' },
         './annotationWorkspace.less': { default: {} },
       },
       { window: { addEventListener() {}, removeEventListener() {} } },
     );
     runtime.render(); runtime.render();
-    const preset = runtime.nodes('Button').filter((node) => node.props.children.includes('使用此模板'))[presetIndex];
-    assert.ok(preset);
-    preset.props.onClick();
+    const picker = runtime.nodes('BusinessTemplatePicker')[0];
+    assert.equal(picker.props.templateId, 'image-classification');
+    picker.props.onApply({ id: presetId, labels: expectedNames.map((name, index) => ({ id: String(index), name })),
+      instructions: '检查图片并选择标签' });
     runtime.render();
-    assert.deepEqual(Array.from(runtime.nodes(Input), (node) => node.props.value), expectedNames);
+    assert.deepEqual(Array.from(runtime.nodes('LabelDefinitionEditor')[0].props.labels, (label) => label.name), expectedNames);
     assert.match(runtime.nodes('TextArea')[0].props.value, /检查|判断/);
     assert.equal(calls.length, 0);
     const prompt = runtime.nodes('AiPromptField')[0];
     prompt.props.onChange(prompt.props.instructions);
     runtime.render();
-    runtime.nodes('Button').find((node) => node.props.children.includes('保存为新规范版本')).props.onClick();
+    runtime.nodes('SpecSaveButton')[0].props.onSave();
     await flushHooks();
     assert.equal(calls[0].body.taskType, taskType);
     assert.deepEqual(Array.from(calls[0].body.labels, (label) => label.name), expectedNames);

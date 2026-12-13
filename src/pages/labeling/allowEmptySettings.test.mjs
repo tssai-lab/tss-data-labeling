@@ -33,7 +33,7 @@ for (const [taskType, component] of [
     const sent = [];
     const version = {
       specVersionId: 'v1', versionNo: 1, labels: [{ id: 'ok', name: '正常' }],
-      instructions: '按人工规则标注', editorConfig: {},
+      instructions: '按人工规则标注', editorConfig: { entityLabels: [{ id: 'entity', name: '实体' }] },
     };
     const props = {
       project: { projectId: 'p', status: 'OPEN', taskType },
@@ -47,22 +47,27 @@ for (const [taskType, component] of [
       './ProjectSampleEditor': { default: 'Preview' },
       './TimeSeriesWindowEditor': { default: 'Preview' },
       './RecordDataEditor': { default: 'Preview' },
+      './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
+      './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelDefinitionEditor' },
+      './SpecSettingsUi': { SpecSaveButton: 'SpecSaveButton', CompletionRule: 'CompletionRule',
+        SpecSection: 'SpecSection', InlineHeading: 'InlineHeading', specificationVersionNote: '' },
+
       './AiPromptField': { default: 'AiPromptField', validateAiPrompt: (value) => value.trim() ? '' : '必填' },
       './annotationWorkspace.less': { default: {} },
     }, { window: { addEventListener() {}, removeEventListener() {}, confirm: () => true } });
-    const checkbox = () => r.nodes('Checkbox').find((node) => text(node) === '允许提交无标注结果');
-    const save = () => r.nodes('Button').find((node) => text(node) === '保存为新规范版本');
+    const checkbox = () => r.nodes('CompletionRule')[0];
+    const save = () => r.nodes('SpecSaveButton')[0];
     const prompt = () => r.nodes('AiPromptField')[0];
     r.render(); r.render();
     assert.equal(checkbox().props.checked, false);
-    checkbox().props.onChange({ target: { checked: true } }); r.render();
+    checkbox().props.onChange(true); r.render();
     assert.equal(prompt().props.value, '');
-    assert.equal(save().props.disabled, true);
+    assert.equal(save().props.valid, false);
     prompt().props.onChange('  '); r.render();
-    assert.equal(save().props.disabled, true);
+    assert.equal(save().props.valid, false);
     prompt().props.onChange('给模型的完整提示 {{labels}}'); r.render();
-    assert.equal(save().props.disabled, false);
-    save().props.onClick(); await flushHooks();
+    assert.equal(save().props.valid, true);
+    save().props.onSave(); await flushHooks();
     assert.equal(sent[0].editorConfig.completion.allowEmpty, true);
     assert.equal(sent[0].editorConfig.aiPrompt, '给模型的完整提示 {{labels}}');
     assert.equal(sent[0].instructions, '按人工规则标注');
@@ -70,8 +75,8 @@ for (const [taskType, component] of [
     r.render(); r.render();
     assert.equal(checkbox().props.checked, true);
     assert.equal(prompt().props.value, '给模型的完整提示 {{labels}}');
-    checkbox().props.onChange({ target: { checked: false } }); r.render();
-    save().props.onClick(); await flushHooks();
+    checkbox().props.onChange(false); r.render();
+    save().props.onSave(); await flushHooks();
     assert.equal(sent[1].editorConfig.completion.allowEmpty, false);
     r.dispose();
   });

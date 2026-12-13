@@ -14,7 +14,6 @@ import {
   Space,
   Spin,
   Table,
-  Tabs,
   Tag,
   Typography,
 } from 'antd';
@@ -51,11 +50,14 @@ import styles from './index.less';
 import NativeAi, { type DemoResult } from './NativeAi';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
-import NativePublish, { type ReworkScope } from './NativePublish';
+import ProjectFlowNavigation from './ProjectFlowNavigation';
+import type { ReworkScope } from './publicationFlow';
 import NativeReview from './NativeReview';
 import NativeSpecSettings from './NativeSpecSettings';
 import ParallelPublish from './ParallelPublish';
-import ProjectBreadcrumbs from './ProjectBreadcrumbs';
+import SectionPageHeader from './SectionPageHeader';
+import SearchHighlight from './SearchHighlight';
+import ProjectHeader from './ProjectHeader';
 import ProjectManagement from './ProjectManagement';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
@@ -134,8 +136,8 @@ export default function ServerWorkspace() {
       model: string;
     }[]
   >([]);
-  const [projectNameQuery, setProjectNameQuery] = useState('');
-  const [projectDescriptionQuery, setProjectDescriptionQuery] = useState('');
+  const [projectQuery, setProjectQuery] = useState('');
+  const [projectPage, setProjectPage] = useState(1);
   const [projectStatus, setProjectStatus] = useState('ALL');
   const [projectTaskType, setProjectTaskType] = useState('ALL');
   const [createdAtRange, setCreatedAtRange] = useState<
@@ -154,10 +156,6 @@ export default function ServerWorkspace() {
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
-  const [publishSelection, setPublishSelection] = useState<string[]>([]);
-  const [publishMode, setPublishMode] = useState<'HUMAN' | 'AI' | 'MIXED'>(
-    'HUMAN',
-  );
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -169,7 +167,10 @@ export default function ServerWorkspace() {
   const refresh = useCallback(() => setReload((value) => value + 1), []);
   useEffect(() => {
     const query = new URLSearchParams(location.search);
-    setTab(projectPanel(location.pathname, query));
+    const nextPanel = projectPanel(location.pathname, query);
+    setTab(nextPanel);
+    // Rework is an explicit review action, never a persistent publish-tab mode.
+    if (nextPanel !== 'publish') setRework(undefined);
   }, [location.pathname, location.search]);
   useEffect(() => {
     const unblock = history.block((transition) => {
@@ -183,10 +184,8 @@ export default function ServerWorkspace() {
   useEffect(() => {
     setAiSession(undefined);
     setGroupExecutions([]);
-    setPublishMode('HUMAN');
     setSpecId('');
     setRework(undefined);
-    setPublishSelection([]);
   }, [projectId]);
   useEffect(() => {
     const abort = new AbortController();
@@ -447,15 +446,12 @@ export default function ServerWorkspace() {
 
   const current = project?.projectId === projectId ? project : undefined;
   const filteredProjects = projects.filter((value) => {
-    const nameQuery = projectNameQuery.trim().toLocaleLowerCase();
-    const descriptionQuery = projectDescriptionQuery.trim().toLocaleLowerCase();
+    const nameQuery = projectQuery.trim().toLocaleLowerCase();
     const createdAt = value.createdAt ? dayjs(value.createdAt) : null;
     const [startDate, endDate] = createdAtRange || [];
     return (
-      value.name.toLocaleLowerCase().includes(nameQuery) &&
-      (value.description || '')
-        .toLocaleLowerCase()
-        .includes(descriptionQuery) &&
+      (value.name.toLocaleLowerCase().includes(nameQuery) ||
+        (value.description || '').toLocaleLowerCase().includes(nameQuery)) &&
       (projectTaskType === 'ALL' ||
         taskTypeFilterKey(value.taskType) === projectTaskType) &&
       (!startDate ||
@@ -483,14 +479,10 @@ export default function ServerWorkspace() {
         style={{ width: '100%' }}
       >
         {!projectId ? (
-          <div className={styles.heading}>
-            <div>
-              <ProjectBreadcrumbs current="我的项目" />
-              <h1>数据标注工作空间</h1>
-              <p className={styles.headingHint}>
-                创建图像或时序项目，再配置标注模板和数据；发布任务后核查并导出成果。
-              </p>
-            </div>
+          <SectionPageHeader
+            section="我的项目"
+            title="数据标注工作空间"
+            actions={
             <Button
               type="primary"
               icon={<PlusOutlined />}
@@ -505,24 +497,15 @@ export default function ServerWorkspace() {
             >
               创建项目
             </Button>
-          </div>
+            }
+          />
         ) : (
-          <div className={styles.managerToolbar}>
-            <Space wrap>
-              <Link to="/labeling">我的项目</Link>
-              {current && (
-                <>
-                  <span>/</span>
-                  <Typography.Title level={4} style={{ margin: 0 }}>
-                    {current.name}
-                  </Typography.Title>
-                  <StatusBadge status={current.status}>
-                    {statusName[current.status]}
-                  </StatusBadge>
-                </>
-              )}
-            </Space>
-          </div>
+          <ProjectHeader
+            name={current?.name}
+            description={current?.description}
+            status={current?.status}
+            statusText={current ? statusName[current.status] : undefined}
+          />
         )}
         {error && <Alert type="error" showIcon message={error} />}
         {loading && !current ? (
@@ -540,63 +523,23 @@ export default function ServerWorkspace() {
               }
             >
               <div className={styles.projectListTools}>
-                <Input
-                  allowClear
-                  aria-label="按项目名称搜索"
-                  placeholder="按项目名称搜索"
-                  value={projectNameQuery}
-                  onChange={(event) => setProjectNameQuery(event.target.value)}
-                />
-                <Input
-                  allowClear
-                  aria-label="按项目说明搜索"
-                  placeholder="按项目说明搜索"
-                  value={projectDescriptionQuery}
-                  onChange={(event) =>
-                    setProjectDescriptionQuery(event.target.value)
-                  }
-                />
-                <Select
-                  aria-label="按任务类型筛选"
-                  value={projectTaskType}
-                  onChange={setProjectTaskType}
-                  options={[
-                    { value: 'ALL', label: '全部任务类型' },
-                    ...Array.from(
-                      new Set(
-                        projects.map((value) =>
-                          taskTypeFilterKey(value.taskType),
-                        ),
-                      ),
-                    ).map((value) => ({
-                      value,
-                      label:
-                        value === 'IMAGE'
-                          ? '图像标注'
-                          : value === 'TIME_SERIES'
-                            ? '时序标注'
-                            : taskName[value] || value,
-                    })),
-                  ]}
-                />
+                <label className={styles.projectSearch}>
+                  <span>搜索：</span>
+                  <Input
+                    allowClear
+                    aria-label="按照项目名称或说明搜索"
+                    placeholder="按照项目名称或说明搜索"
+                    value={projectQuery}
+                    onChange={(event) => { setProjectQuery(event.target.value); setProjectPage(1); }}
+                  />
+                </label>
                 <DatePicker.RangePicker
+                  className={styles.projectDateRange}
                   aria-label="按创建时间筛选"
                   value={createdAtRange}
-                  onChange={(value) => setCreatedAtRange(value)}
+                  onChange={(value) => { setCreatedAtRange(value); setProjectPage(1); }}
                   format="YYYY-MM-DD"
                   placeholder={['开始日期', '结束日期']}
-                />
-                <Select
-                  aria-label="按项目状态筛选"
-                  value={projectStatus}
-                  onChange={setProjectStatus}
-                  options={[
-                    { value: 'ALL', label: '全部状态' },
-                    ...['DRAFT', 'OPEN', 'PAUSED', 'ARCHIVED'].map((value) => ({
-                      value,
-                      label: statusName[value],
-                    })),
-                  ]}
                 />
               </div>
               <Typography.Text
@@ -610,7 +553,12 @@ export default function ServerWorkspace() {
                 rowKey="projectId"
                 loading={loading}
                 dataSource={filteredProjects}
-                pagination={{ pageSize: 10, showSizeChanger: false }}
+                pagination={{ current: projectPage, pageSize: 10, showSizeChanger: false }}
+                onChange={(pagination, filters, _sorter, extra) => {
+                  setProjectTaskType(String(filters.taskType?.[0] || 'ALL'));
+                  setProjectStatus(String(filters.status?.[0] || 'ALL'));
+                  setProjectPage(extra.action === 'filter' ? 1 : pagination.current || 1);
+                }}
                 locale={{
                   emptyText: (
                     <Empty
@@ -629,7 +577,7 @@ export default function ServerWorkspace() {
                     width: '22%',
                     render: (_, value) => (
                       <Link to={`/labeling/projects/${value.projectId}`}>
-                        {value.name}
+                        <SearchHighlight text={value.name} query={projectQuery} />
                       </Link>
                     ),
                   },
@@ -638,10 +586,17 @@ export default function ServerWorkspace() {
                     dataIndex: 'description',
                     ellipsis: true,
                     width: '18%',
-                    render: (value: string) => value || '—',
+                    render: (value: string) => <SearchHighlight text={value} query={projectQuery} />,
                   },
                   {
                     title: '任务类型',
+                    key: 'taskType',
+                    filterMultiple: false,
+                    filteredValue: projectTaskType === 'ALL' ? null : [projectTaskType],
+                    filters: [...new Set(projects.map((value) => taskTypeFilterKey(value.taskType)))].map((value) => ({
+                      value,
+                      text: value === 'IMAGE' ? '图像标注' : value === 'TIME_SERIES' ? '时序标注' : taskName[value] || value,
+                    })),
                     width: '16%',
                     render: (_, value) =>
                       taskName[value.taskType] || value.taskType,
@@ -698,6 +653,10 @@ export default function ServerWorkspace() {
                   },
                   {
                     title: '状态',
+                    key: 'status',
+                    filterMultiple: false,
+                    filteredValue: projectStatus === 'ALL' ? null : [projectStatus],
+                    filters: ['DRAFT', 'OPEN', 'PAUSED', 'COMPLETED', 'ARCHIVED'].map((value) => ({ value, text: statusName[value] || value })),
                     width: 100,
                     render: (_, value) => (
                       <StatusBadge status={value.status}>
@@ -872,28 +831,31 @@ export default function ServerWorkspace() {
             </Modal>
           </>
         ) : current ? (
-          <>
-            {current.status === 'COMPLETED' && (
-              <Alert
-                type="success"
-                message="项目已完成。可查看历史结果和导出成果。"
-              />
-            )}
-            <Tabs
-              className={styles.projectFlowTabs}
+          <section className={tab === 'publish' ? styles.projectWorkflowFrame : undefined}>
+            <ProjectFlowNavigation
+              className={`${styles.projectFlowTabs} ${tab === 'review' ? styles.projectReviewTabs : ''}`}
               activeKey={tab}
+              onTabClick={(key) => {
+                // Ant Design does not call onChange when the active tab is clicked.
+                if (key === 'publish' && rework && guard.current()) {
+                  setRework(undefined);
+                  setSpecId('');
+                  navigate(`/labeling/projects/${projectId}?panel=publish`);
+                }
+              }}
               onChange={(key) => {
-                if (guard.current())
-                  history.push(`/labeling/projects/${projectId}?panel=${key}`);
+                if (!guard.current()) return;
+                setRework(undefined);
+                navigate(`/labeling/projects/${projectId}?panel=${key}`);
               }}
               items={[
                 {
                   key: 'data',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>01</span>
+                      <span data-step-number className={styles.projectStepNumber}>01</span>
                       <span>数据管理</span>
-                      <span className={styles.projectStepCount}>
+                      <span data-step-count className={styles.projectStepCount}>
                         {samples.length}
                       </span>
                     </span>
@@ -903,7 +865,7 @@ export default function ServerWorkspace() {
                   key: 'settings',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>02</span>
+                      <span data-step-number className={styles.projectStepNumber}>02</span>
                       <span>标注设置</span>
                     </span>
                   ),
@@ -912,19 +874,19 @@ export default function ServerWorkspace() {
                   key: 'publish',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>03</span>
+                      <span data-step-number className={styles.projectStepNumber}>03</span>
                       <span>发布任务</span>
                     </span>
                   ),
                 },
-                ...(publishMode !== 'HUMAN' || tab === 'ai' || aiSession
+                ...(tab === 'ai' || aiSession
                   ? [{ key: 'ai', label: 'AI 执行' }]
                   : []),
                 {
                   key: 'review',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>04</span>
+                      <span data-step-number className={styles.projectStepNumber}>04</span>
                       <span>核查与重标</span>
                     </span>
                   ),
@@ -933,7 +895,7 @@ export default function ServerWorkspace() {
                   key: 'outcome',
                   label: (
                     <span className={styles.projectStepLabel}>
-                      <span className={styles.projectStepNumber}>05</span>
+                      <span data-step-number className={styles.projectStepNumber}>05</span>
                       <span>成果与导出</span>
                     </span>
                   ),
@@ -944,17 +906,6 @@ export default function ServerWorkspace() {
               <NativeDataPreparation
                 version={version}
                 reviews={reviews}
-                onPublish={(ids) => {
-                  setPublishSelection(ids);
-                  setRework(undefined);
-                  const hasSavedSpec = (current?.specVersions.length || 0) > 0;
-                  if (hasSavedSpec && !version && current?.specVersions[0]) {
-                    setSpecId(current.specVersions[0].specVersionId);
-                  }
-                  navigate(
-                    `/labeling/projects/${projectId}?panel=${hasSavedSpec ? 'publish' : 'settings'}`,
-                  );
-                }}
                 onGuard={(fn) => {
                   guard.current = fn;
                 }}
@@ -1039,15 +990,22 @@ export default function ServerWorkspace() {
                 }
               />
             )}
-            {!rework && (
-              <div hidden={tab !== 'publish'}>
+              <div className={styles.publishHost} hidden={tab !== 'publish'}>
                 <ParallelPublish
+                  key={JSON.stringify([projectId, rework || null])}
+                  rework={rework}
+                  onReturnToReview={() => {
+                    if (!guard.current()) return;
+                    setRework(undefined);
+                    setSpecId('');
+                    navigate(`/labeling/projects/${projectId}?panel=review`);
+                  }}
                   project={current}
                   samples={samples}
                   version={version}
                   specVersions={current.specVersions}
                   reviews={reviews}
-                  initialSelection={publishSelection}
+                  initialSelection={rework?.ids}
                   onVersionChange={setSpecId}
                   refresh={refresh}
                   onExecutions={setGroupExecutions}
@@ -1085,51 +1043,7 @@ export default function ServerWorkspace() {
                   }}
                 />
               </div>
-            )}
-            {tab === 'publish' && !!rework && (
-              <NativePublish
-                mode={publishMode}
-                onModeChange={(mode) => {
-                  setPublishMode(mode);
-                }}
-                onAiPublished={(selectedSamples, selectedVersion, plan) => {
-                  const executionId = plan.aiExecutions?.[0]?.executionId;
-                  if (!executionId) return;
-                  void ownerApi
-                    .execution(executionId)
-                    .then((execution) => {
-                      if (execution.projectId !== current.projectId) return;
-                      setAiSession({
-                        projectId: current.projectId,
-                        samples: selectedSamples,
-                        version: selectedVersion,
-                        config: {
-                          modelId:
-                            execution.agentDisplayName ||
-                            execution.modelVersion,
-                          instructions: '',
-                        },
-                        execution,
-                        results: [],
-                      });
-                      setTab('ai');
-                      navigate(`/labeling/projects/${projectId}?panel=ai`);
-                    })
-                    .catch((e) => setError(describeLabelingError(e)));
-                }}
-                initialSelection={publishSelection}
-                project={current}
-                samples={samples}
-                version={version}
-                specVersions={current.specVersions}
-                onVersionChange={(id) => setSpecId(id)}
-                reviews={reviews}
-                rework={rework}
-                run={run}
-                refresh={refresh}
-                busy={busy}
-              />
-            )}
+
             {tab === 'review' && (
               <NativeReview
                 samples={samples}
@@ -1196,36 +1110,12 @@ export default function ServerWorkspace() {
                     items,
                     operationKey(),
                   );
-                  const needsRework = results.filter(
-                    (row) =>
-                      row.reviewable &&
-                      before.get(row.sample.sampleId) === '待核查' &&
-                      row.status === '需重标',
-                  );
                   setAiSession((session) =>
                     session?.execution.executionId ===
                     aiSession.execution.executionId
                       ? { ...session, results }
                       : session,
                   );
-                  if (needsRework.length) {
-                    setPublishSelection([]);
-                    setRework({
-                      ids: needsRework.map((row) => row.sample.sampleId),
-                      references: Object.fromEntries(
-                        needsRework.flatMap((row): [string, string][] =>
-                          row.resultId
-                            ? [[row.sample.sampleId, row.resultId]]
-                            : [],
-                        ),
-                      ),
-                      referenceKind: 'RESULT_CANDIDATE',
-                      specVersionId: aiSession.version.specVersionId,
-                    });
-                    setSpecId(aiSession.version.specVersionId);
-                    setPublishMode('HUMAN');
-                    navigate(`/labeling/projects/${projectId}?panel=publish`);
-                  }
                   refresh();
                 }}
                 project={current}
@@ -1237,7 +1127,6 @@ export default function ServerWorkspace() {
                   guard.current = fn;
                 }}
                 rework={(scope) => {
-                  setPublishSelection([]);
                   setRework(scope);
                   setSpecId(scope.specVersionId);
                   navigate(`/labeling/projects/${projectId}?panel=publish`);
@@ -1256,7 +1145,7 @@ export default function ServerWorkspace() {
                 busy={busy}
               />
             )}
-          </>
+          </section>
         ) : null}
       </Space>
     </WorkspaceLayout>

@@ -26,6 +26,8 @@ import {
 import {
   categoryOf,
   collectPages,
+  type CsvTimeSeriesMapping,
+  type CsvTimeSeriesMappingState,
   type InputResource,
   type NativeProject,
   type NativeSample,
@@ -34,6 +36,8 @@ import {
 import ArchiveImportPanel from './ArchiveImportPanel';
 import styles from './index.less';
 import ProjectSampleEditor from './ProjectSampleEditor';
+import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
+import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
 type RawInputPreview = {
@@ -51,6 +55,42 @@ type RawInputPreview = {
   series?: unknown;
   source?: { sourceTaskId?: string };
 };
+
+const recordSourceCollator = new Intl.Collator('zh-CN', { numeric: true });
+
+function compareRecordSourceOrder(left: InputResource, right: InputResource): number {
+  const sourceOrder = recordSourceCollator.compare(
+    left.metadata.sourcePath || left.sourcePath,
+    right.metadata.sourcePath || right.sourcePath,
+  );
+  if (sourceOrder) return sourceOrder;
+  // 同一文件的解析记录在前，原始文件在最后，仅作来源追溯。
+  const originalOrder = Number(left.metadata.inputFormat === 'original-record-file-v1')
+    - Number(right.metadata.inputFormat === 'original-record-file-v1');
+  if (originalOrder) return originalOrder;
+  const sheetOrder = recordSourceCollator.compare(left.metadata.sheet || '', right.metadata.sheet || '');
+  if (sheetOrder) return sheetOrder;
+  const rowNumber = (resource: InputResource): number => {
+    const value = resource.metadata.sourceRow;
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? value : Number.POSITIVE_INFINITY;
+  };
+  const leftRow = rowNumber(left);
+  const rightRow = rowNumber(right);
+  if (leftRow < rightRow) return -1;
+  if (leftRow > rightRow) return 1;
+  // 缺少行号或同名文件重复导入时，仍使用固定的次序，避免刷新后跳动。
+  return recordSourceCollator.compare(left.batchId, right.batchId)
+    || recordSourceCollator.compare(left.sourcePath, right.sourcePath)
+    || recordSourceCollator.compare(left.resourceId, right.resourceId);
+}
+
+function formatPreviewTime(value?: number): string {
+  const date = new Date(value ?? NaN);
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : formatDisplayDateTime(date.toISOString());
+}
 
 function RawSamplePreview({
   projectId,
@@ -200,11 +240,11 @@ export default function NativeDataPreparation({
   onGuard,
   version,
   reviews = [],
-  onPublish,
+  generalTimeSeriesImport = false,
 }: {
   version?: NativeSpec;
   reviews?: { sampleId: string; specVersionId: string; status: string }[];
-  onPublish?: (ids: string[]) => void;
+  generalTimeSeriesImport?: boolean;
   project: NativeProject;
   samples: NativeSample[];
   resources: InputResource[];
@@ -222,17 +262,15 @@ export default function NativeDataPreparation({
     [time, setTime] = useState(''),
     [channels, setChannels] = useState<string[]>([]),
     [groups, setGroups] = useState<string[]>([]),
-    [timeType, setTimeType] = useState('number'),
+    [timeType, setTimeType] = useState<'number' | 'timestamp'>('number'),
     [zone, setZone] = useState('Asia/Shanghai'),
     [field, setField] = useState('series'),
-    [unit, setUnit] = useState(''),
-    [timeUnit, setTimeUnit] = useState('s');
+    [unit, setUnit] = useState('');
   const [importOpen, setImportOpen] = useState(!samples.length),
     [query, setQuery] = useState(''),
     [previewId, setPreviewId] = useState('');
   const [previewExpanded, setPreviewExpanded] = useState(true);
-  const [selectedSamples, setSelectedSamples] = useState<React.Key[]>([]),
-    [status, setStatus] = useState('ALL');
+  const [status, setStatus] = useState('ALL');
   const activeVersion = version || project.specVersions[0];
   const reviewsBySample = useMemo(() => {
     const grouped = new Map<
@@ -249,9 +287,10 @@ export default function NativeDataPreparation({
     });
     return grouped;
   }, [reviews]);
-  const [resultSpecsBySample, setResultSpecsBySample] = useState<
-    Map<string, Set<string>> | null
-  >(null);
+  const [resultSpecsBySample, setResultSpecsBySample] = useState<Map<
+    string,
+    Set<string>
+  > | null>(null);
   const [resultStatusError, setResultStatusError] = useState(false);
   const specVersionIds = project.specVersions
     .map((spec) => spec.specVersionId)
@@ -271,7 +310,9 @@ export default function NativeDataPreparation({
           sampleId: string;
           hasResult: boolean;
         }>(
-          `/projects/${project.projectId}/results?specVersionId=${encodeURIComponent(specVersionId)}`,
+          `/projects/${
+            project.projectId
+          }/results?specVersionId=${encodeURIComponent(specVersionId)}`,
           controller.signal,
         ),
       ),
@@ -323,16 +364,19 @@ export default function NativeDataPreparation({
   const previewIndex = visibleSamples.findIndex(
     (row) => row.sampleId === previewId,
   );
-  useEffect(
-    () => setSelectedSamples([]),
-    [project.projectId],
-  );
   const previousCount = useRef(samples.length);
   useEffect(() => {
     if (previousCount.current === 0 && samples.length > 0) setImportOpen(false);
     previousCount.current = samples.length;
   }, [samples.length]);
-  const [selectedImages, setSelectedImages] = useState<React.Key[]>([]);
+  const [selectedResources, setSelectedResources] = useState<React.Key[]>([]);
+  const [sampleGeneration, setSampleGeneration] = useState<{
+    created: number;
+    skipped: number;
+  } | null>(null);
+  const [curvePreviewCount, setCurvePreviewCount] = useState<number | null>(null);
+  const [csvMappingError, setCsvMappingError] = useState('');
+  const [csvMappings, setCsvMappings] = useState<Record<string, CsvTimeSeriesMappingState>>({});
   const resourceSnapshot = useMemo(
     () =>
       JSON.stringify(
@@ -359,16 +403,89 @@ export default function NativeDataPreparation({
   const parsedFields = Array.from(
     new Set(
       resources.flatMap(
-        (row) => row.metadata.columns || row.metadata.inputFields || [],
+        (row) => row.metadata.columns || row.metadata.inputFields ||
+          (row.metadata.record && typeof row.metadata.record === 'object' ? Object.keys(row.metadata.record) : []),
       ),
     ),
   );
-  const imageResourceCount = resources.filter((row) =>
+  const imageResources = resources.filter((row) =>
     row.mediaType.startsWith('image/'),
-  ).length;
-  const hasCsvResources = resources.some((row) => row.mediaType === 'text/csv');
-  const isImagePlugin = ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType) ||
-    (activeVersion?.editorConfig.templateId || project.templateId) === 'image-classification';
+  );
+  const imageResourceCount = imageResources.length;
+  const csvResources = resources.filter((row) => row.mediaType === 'text/csv');
+  const hasCsvResources = csvResources.length > 0;
+  const csvRows = csvResources.reduce(
+    (total, resource) => total + (resource.metadata.rowCount || 0),
+    0,
+  );
+  const csvColumns = Array.from(new Set(
+    csvResources.flatMap((resource) => resource.metadata.columns || []),
+  ));
+  const isImagePlugin =
+    ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(project.taskType) ||
+    (activeVersion?.editorConfig.templateId || project.templateId) ===
+      'image-classification';
+  const isTimeSeriesPlugin = categoryOf(project) === 'Time Series Analysis';
+  const energyOnlyTimeSeries = isTimeSeriesPlugin && !generalTimeSeriesImport;
+  const isRecordPlugin = ['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType);
+  const recordInputFormat = project.taskType === 'STRUCTURED'
+    ? 'structured-record-input-v1'
+    : 'semi-structured-document-input-v1';
+  const recordResources = isRecordPlugin
+    ? resources.filter((row) => row.metadata.inputFormat === recordInputFormat)
+    : [];
+  const originalRecordResources = resources.filter((row) => row.metadata.inputFormat === 'original-record-file-v1');
+  const timeSeriesResources = resources.filter(
+    (row) => row.metadata.inputFormat === 'time-series-window-input-v2'
+      && (!energyOnlyTimeSeries || (row.metadata.datasetVersion && row.metadata.sourceTaskId)),
+  );
+  const orderedRecordResources = useMemo(
+    () => isRecordPlugin ? [...resources].sort(compareRecordSourceOrder) : resources,
+    [isRecordPlugin, resources],
+  );
+  const visibleResources = energyOnlyTimeSeries ? timeSeriesResources : orderedRecordResources;
+  const csvMappingFor = (resource: InputResource): CsvTimeSeriesMappingState | undefined => {
+    const saved = csvMappings[resource.resourceId] || resource.metadata.csvMapping;
+    return saved && resource.contentSha256 && saved.sourceSha256 !== resource.contentSha256 ? undefined : saved;
+  };
+  const curvesById = new Map(timeSeriesResources.map((resource) => [resource.resourceId, resource]));
+  const csvCurveIds = new Map((energyOnlyTimeSeries ? [] : csvResources).map((resource) => [
+    resource.resourceId,
+    (csvMappingFor(resource)?.previewResourceIds || []).filter((id) => curvesById.get(id)?.batchId === resource.batchId),
+  ]));
+  const totalTimePoints = timeSeriesResources.reduce(
+    (total, resource) => total + (resource.metadata.pointCount || 0),
+    0,
+  );
+  const selectableResources = isRecordPlugin ? recordResources : isTimeSeriesPlugin
+    ? timeSeriesResources
+    : imageResources;
+  const selectableResourceIds = new Set(selectableResources.map((row) => row.resourceId));
+  const selectedImportResources = selectableResources.filter((row) =>
+    selectedResources.includes(row.resourceId),
+  );
+  const displayedSelectedResourceIds = isTimeSeriesPlugin ? [
+    ...selectedResources,
+    ...csvResources.filter((resource) => {
+      const ids = csvCurveIds.get(resource.resourceId) || [];
+      return ids.length > 0 && ids.every((id) => selectedResources.includes(id));
+    }).map((resource) => resource.resourceId),
+  ] : selectedResources;
+  const changeResourceSelection = (keys: React.Key[]): void => {
+    if (!isTimeSeriesPlugin) { setSelectedResources(keys); return; }
+    const requested = new Set(keys.map(String));
+    const selected = new Set(keys.map(String).filter((id) => curvesById.has(id)));
+    // 勾选 CSV 等价于勾选其曲线；提交时只使用曲线编号，避免重复或误导入原文件。
+    for (const [id, curveIds] of csvCurveIds) {
+      const wasSelected = displayedSelectedResourceIds.includes(id);
+      if (requested.has(id) && !wasSelected) curveIds.forEach((curveId) => selected.add(curveId));
+      if (!requested.has(id) && wasSelected) curveIds.forEach((curveId) => selected.delete(curveId));
+    }
+    setSelectedResources([...selected]);
+  };
+  const selectionImport =
+    isImagePlugin || isRecordPlugin || isTimeSeriesPlugin;
+  const sampleKind = isRecordPlugin ? '记录' : isTimeSeriesPlugin ? '时序' : '图片';
   const [mode, setMode] = useState(
     categoryOf(project) === 'Computer Vision' ? 'rows' : 'timeseries',
   );
@@ -377,7 +494,7 @@ export default function NativeDataPreparation({
     [jsonFields, setJsonFields] = useState<string[]>([]),
     [delimiter, setDelimiter] = useState(',');
   const pending = useRef(false);
-  pending.current = Boolean(resourceId);
+  pending.current = Boolean(resourceId) && !energyOnlyTimeSeries;
   useEffect(() => {
     onGuard?.(
       () => !pending.current || window.confirm('字段映射尚未应用，是否离开？'),
@@ -394,25 +511,38 @@ export default function NativeDataPreparation({
       window.removeEventListener('beforeunload', beforeUnload);
     };
   }, [onGuard]);
-  const current = resources.find(
+  const current = energyOnlyTimeSeries ? undefined : resources.find(
     (resource) => resource.resourceId === resourceId,
   );
   const options =
     current?.metadata.columns?.map((value) => ({ value, label: value })) || [];
   const locked = !['DRAFT', 'OPEN'].includes(project.status);
+  const runCsvMapping = (action: () => Promise<void>): void => {
+    setCsvMappingError('');
+    void run(async () => {
+      try {
+        await action();
+      } catch (error) {
+        // 错误显示在字段抽屉中，避免被父页面遮罩遮住。
+        setCsvMappingError(describeLabelingError(error));
+        throw error;
+      }
+    });
+  };
+  const closeCsvMapping = (): void => {
+    if (busy || !window.confirm('字段配置尚未应用，是否放弃并返回导入页面？')) return;
+    pending.current = false;
+    setResourceId('');
+  };
   const removeResource = (resource: InputResource) => {
-    if (
-      !window.confirm(
-        `确定从当前导入批次删除“${resource.sourcePath}”吗？`,
-      )
-    )
+    if (!window.confirm(`确定从当前导入批次删除“${resource.sourcePath}”吗？`))
       return;
     void run(async () => {
       await labelingJson(
         `/projects/${project.projectId}/input-resources/${resource.resourceId}`,
         { method: 'DELETE' },
       );
-      setSelectedImages((keys) =>
+      setSelectedResources((keys) =>
         keys.filter((key) => key !== resource.resourceId),
       );
       setConfirmedResourceSnapshot('');
@@ -421,6 +551,23 @@ export default function NativeDataPreparation({
   };
   return (
     <Space direction="vertical" style={{ width: '100%' }} size="middle">
+      {sampleGeneration && (
+        <Alert
+          showIcon
+          closable
+          onClose={() => setSampleGeneration(null)}
+          type={sampleGeneration.created ? 'success' : 'info'}
+          message={
+            sampleGeneration.created
+              ? `已生成 ${sampleGeneration.created} 个样本${
+                  sampleGeneration.skipped
+                    ? `，跳过 ${sampleGeneration.skipped} 个已生成项`
+                    : ''
+                }。`
+              : `所选${sampleKind}已生成样本，本次未新增。`
+          }
+        />
+      )}
       <Card
         title={`标注样本（${samples.length}）`}
         extra={
@@ -456,48 +603,11 @@ export default function NativeDataPreparation({
               { value: 'NEEDS_REVISION', label: '需重标' },
             ]}
           />
-          <Typography.Text type="secondary">
-            已选择 {selectedSamples.length} 个样本
-          </Typography.Text>
-          {!activeVersion && !!samples.length && (
-            <Typography.Text type="secondary">
-              可先勾选样本；发布前需保存标注设置。
-            </Typography.Text>
-          )}
-          {!!selectedSamples.length && (
-            <Button type="link" onClick={() => setSelectedSamples([])}>
-              清空选择
-            </Button>
-          )}
-          {onPublish && (
-            <Button
-              disabled={
-                locked ||
-                busy ||
-                !selectedSamples.length ||
-                selectedSamples.length > 10000
-              }
-              onClick={() => onPublish(selectedSamples.map(String))}
-            >
-              {activeVersion ? '下一步：配置任务发布' : '下一步：配置标注规范'}
-            </Button>
-          )}
         </Space>
         <Table
           rowKey="sampleId"
           size="small"
           dataSource={visibleSamples}
-          rowSelection={{
-            selectedRowKeys: selectedSamples,
-            onChange: setSelectedSamples,
-            preserveSelectedRowKeys: true,
-            getCheckboxProps: (row) => ({
-              disabled:
-                locked ||
-                busy ||
-                reviewState(row.sampleId) === 'ACCEPTED',
-            }),
-          }}
           pagination={{
             defaultPageSize: 20,
             showSizeChanger: true,
@@ -509,7 +619,9 @@ export default function NativeDataPreparation({
               render: (_, row) => (
                 <Button
                   type="link"
-                  aria-label={`预览样本 ${row.metadata.displayName || row.sourcePath}`}
+                  aria-label={`预览样本 ${
+                    row.metadata.displayName || row.sourcePath
+                  }`}
                   style={{
                     padding: 0,
                     height: 'auto',
@@ -533,7 +645,7 @@ export default function NativeDataPreparation({
                   NOT_ANNOTATED: '未标注',
                   LOADING: '状态读取中',
                   ERROR: '状态读取失败',
-                })[reviewState(row.sampleId)],
+                }[reviewState(row.sampleId)]),
             },
             {
               title: '样本编号',
@@ -613,7 +725,7 @@ export default function NativeDataPreparation({
         onClose={() => {
           if (
             !busy &&
-            (!resourceId || window.confirm('字段映射尚未应用，是否放弃？'))
+            (!pending.current || window.confirm('字段映射尚未应用，是否放弃？'))
           ) {
             setResourceId('');
             setImportOpen(false);
@@ -627,15 +739,14 @@ export default function NativeDataPreparation({
               category={categoryOf(project)}
               adapter={adapter}
               nativeTasks
+              energyOnlyTimeSeries={energyOnlyTimeSeries}
               locked={locked}
               previewExpanded={previewExpanded}
               onReady={() => {
                 refresh();
                 setPreviewExpanded(true);
               }}
-              onTogglePreview={() =>
-                setPreviewExpanded((open) => !open)
-              }
+              onTogglePreview={() => setPreviewExpanded((open) => !open)}
             />
           </section>
           <div id="parsed-files-preview" hidden={!previewExpanded}>
@@ -644,33 +755,44 @@ export default function NativeDataPreparation({
               title="文件解析预览"
               extra={
                 <Typography.Text type="secondary">
-                  {resources.length} 个文件
+                  {visibleResources.length} 个{isTimeSeriesPlugin || isRecordPlugin ? '解析项' : '文件'}
                 </Typography.Text>
               }
             >
               <section
-                className={`${styles.importSummary} ${isImagePlugin ? styles.imageOnlyImportSummary : ''}`}
+                className={`${styles.importSummary} ${
+                  isImagePlugin ? styles.imageOnlyImportSummary : ''
+                }`}
                 aria-label="解析统计"
               >
                 <div>
-                  <strong>{imageResourceCount}</strong>
-                  <span>图片文件</span>
+                  <strong>
+                    {isRecordPlugin ? originalRecordResources.length : isTimeSeriesPlugin
+                      ? timeSeriesResources.length
+                      : imageResourceCount}
+                  </strong>
+                  <span>
+                    {isRecordPlugin ? '原始文件' : isTimeSeriesPlugin ? '待选时序曲线' : '图片文件'}
+                  </span>
                 </div>
                 {!isImagePlugin && (
                   <div>
-                    <strong>{totalParsedRows}</strong>
-                    <span>数据行</span>
+                    <strong>{isRecordPlugin ? recordResources.length : isTimeSeriesPlugin ? totalTimePoints : totalParsedRows}</strong>
+                    <span>{isRecordPlugin ? '待选记录' : isTimeSeriesPlugin ? '曲线时间点' : '数据行'}</span>
                   </div>
                 )}
                 <div>
                   <strong>{samples.length}</strong>
-                  <span>标注样本</span>
+                  <span>已生成样本</span>
                 </div>
                 {!isImagePlugin && (
                   <div className={styles.importFieldsSummary}>
-                    <span>识别字段</span>
+                    <span>{isTimeSeriesPlugin ? hasCsvResources && !energyOnlyTimeSeries ? 'CSV 列名' : '曲线数据字段' : '识别字段'}</span>
                     <strong>
-                      {parsedFields.length
+                      {isTimeSeriesPlugin
+                        ? hasCsvResources && !energyOnlyTimeSeries ? csvColumns.join(' · ') || '等待文件解析'
+                          : timeSeriesResources.length ? '时间 · 数值' : '等待文件解析'
+                        : parsedFields.length
                         ? parsedFields.join(' · ')
                         : '等待文件解析'}
                     </strong>
@@ -678,16 +800,32 @@ export default function NativeDataPreparation({
                 )}
               </section>
               <Typography.Text className={styles.importHint} type="secondary">
-                JSON 任务可直接导入；CSV
-                可按文件或按行生成样本，需要调整字段时再使用“高级整理”。
+                {isRecordPlugin
+                  ? '先展开核对字段和记录内容，勾选需要的记录，再生成所选样本。原始文件保留用于来源追溯，不作为单独样本。'
+                  : isTimeSeriesPlugin
+                  ? energyOnlyTimeSeries
+                    ? '每条曲线对应一个站点一天的 24 小时能耗。展开预览并勾选，再生成所选样本。'
+                    : hasCsvResources
+                    ? `已读取 ${csvResources.length} 个 CSV 文件、${csvRows} 行数据。点击文件旁的“配置时间与数值列”，选择时间列、一个数值列及可选分组列，先生成待选曲线，再勾选生成标注样本。`
+                    : '展开查看曲线并勾选，再生成所选时序样本。每条曲线生成一个标注样本，无需额外配置 CSV 字段。'
+                  : 'JSON 任务可直接导入；CSV 可按文件或按行生成样本，需要调整字段时再使用“高级整理”。'}
               </Typography.Text>
+              {curvePreviewCount !== null && (
+                <Alert
+                  type="success"
+                  showIcon
+                  message={curvePreviewCount > 0
+                    ? `已生成 ${curvePreviewCount} 条待选曲线，请预览并勾选后再生成标注样本。`
+                    : '本次未新增待选曲线，请在列表中查看已有曲线。'}
+                />
+              )}
               <Table
                 className={styles.importResourceTable}
                 rowKey="resourceId"
                 size="small"
-                dataSource={resources}
+                dataSource={visibleResources}
                 scroll={{ x: 700 }}
-                pagination={false}
+                pagination={isRecordPlugin || energyOnlyTimeSeries ? { defaultPageSize: 20, showSizeChanger: true } : false}
                 locale={{
                   emptyText: (
                     <div className={styles.importEmpty}>
@@ -704,25 +842,49 @@ export default function NativeDataPreparation({
                 }}
                 rowSelection={{
                   hideSelectAll: true,
-                  selectedRowKeys: selectedImages,
-                  onChange: setSelectedImages,
+                  preserveSelectedRowKeys: true,
+                  selectedRowKeys: displayedSelectedResourceIds,
+                  onChange: changeResourceSelection,
                   getCheckboxProps: (r) => ({
-                    disabled: !r.mediaType.startsWith('image/') || locked,
+                    disabled:
+                      (!selectableResourceIds.has(r.resourceId) && !(isTimeSeriesPlugin && csvCurveIds.get(r.resourceId)?.length)) ||
+                      locked ||
+                      busy,
+                    indeterminate: isTimeSeriesPlugin && (csvCurveIds.get(r.resourceId) || []).some((id) => selectedResources.includes(id))
+                      && !(csvCurveIds.get(r.resourceId) || []).every((id) => selectedResources.includes(id)),
                   }),
                 }}
                 columns={[
-                  { title: '文件', dataIndex: 'sourcePath' },
-                  { title: '类型', dataIndex: 'mediaType' },
-                  ...(!isImagePlugin
+                  {
+                    title: isRecordPlugin ? '文件 / 记录' : isTimeSeriesPlugin ? '文件 / 样本' : '文件',
+                    dataIndex: 'sourcePath',
+                    render: (value: string, resource: InputResource) =>
+                      resource.metadata.displayName || value,
+                  },
+                  { title: '类型', dataIndex: 'mediaType',
+                    render: (value: string, resource: InputResource) => isTimeSeriesPlugin
+                      ? resource.mediaType === 'text/csv'
+                        ? csvCurveIds.get(resource.resourceId)?.length ? `CSV（${csvCurveIds.get(resource.resourceId)?.length} 条曲线）` : 'CSV（待配置）'
+                        : resource.metadata.inputFormat === 'time-series-window-input-v2' ? '时序曲线' : value
+                      : !isRecordPlugin ? value
+                      : resource.metadata.inputFormat === 'original-record-file-v1' ? '原始文件'
+                        : project.taskType === 'STRUCTURED' ? '表格记录' : '文档记录' },
+                  ...(isRecordPlugin ? [
+                    { title: '来源文件', render: (_: unknown, resource: InputResource) => resource.metadata.sourcePath || resource.sourcePath },
+                    { title: '工作表', render: (_: unknown, resource: InputResource) => resource.metadata.sheet || '—' },
+                    { title: '来源行 / 记录序号', render: (_: unknown, resource: InputResource) => resource.metadata.sourceRow ?? '—' },
+                  ] : !isImagePlugin
                     ? [
                         {
-                          title: '数据行数',
+                          title: isTimeSeriesPlugin
+                            ? '时间点 / CSV 行数'
+                            : '数据行数',
                           render: (_: unknown, r: InputResource) =>
-                            r.metadata.rowCount ?? '—',
+                            r.metadata.pointCount ?? r.metadata.rowCount ?? '—',
                         },
                       ]
                     : []),
-                  ...(isImagePlugin || hasCsvResources
+                  ...(isImagePlugin || (!energyOnlyTimeSeries && hasCsvResources)
                     ? [
                         {
                           title: '操作',
@@ -736,82 +898,74 @@ export default function NativeDataPreparation({
                                 删除
                               </Button>
                             ) : r.mediaType === 'text/csv' ? (
-                        <Space wrap>
-                          {categoryOf(project) === 'Time Series Analysis' && (
-                            <Button
-                              disabled={locked || !parseConfirmed || busy}
-                              onClick={() =>
-                                void run(async () => {
-                                  await post(
-                                    `/projects/${project.projectId}/imports/${r.batchId}/tasks`,
-                                    {
-                                      tasks: [
-                                        {
-                                          data: { csv: r.sourcePath },
-                                          meta: { displayName: r.sourcePath },
-                                        },
-                                      ],
-                                    },
-                                    operationKey(),
-                                  );
-                                  setImportOpen(false);
-                                  refresh();
-                                })
-                              }
-                            >
-                              文件作为一个样本
-                            </Button>
-                          )}
-                          <Button
-                            disabled={locked || !parseConfirmed || busy}
-                            onClick={() =>
-                              void run(async () => {
-                                const columns = r.metadata.columns || [];
-                                if (!columns.length)
-                                  throw Error('CSV 没有有效列。');
-                                await post(
-                                  `/projects/${project.projectId}/input-resources/${r.resourceId}/task-mapping`,
-                                  {
-                                    mode: 'rows',
-                                    columnMapping: Object.fromEntries(
-                                      columns.map((column) => [column, column]),
-                                    ),
-                                    delimiter: r.metadata.delimiter || ',',
-                                  },
-                                  operationKey(),
-                                );
-                                setImportOpen(false);
-                                refresh();
-                              })
-                            }
-                          >
-                            每行一个样本
-                          </Button>
-                          <Button
-                            aria-label="配置字段映射"
-                            disabled={locked || !parseConfirmed || busy}
-                            onClick={() => {
-                              setResourceId(r.resourceId);
-                              setTime('');
-                              setChannels([]);
-                              setGroups([]);
-                              setDelimiter(r.metadata.delimiter || ',');
-                              setColumns(
-                                Object.fromEntries(
-                                  (r.metadata.columns || []).map((name) => [
-                                    name,
-                                    name,
-                                  ]),
-                                ),
-                              );
-                              setResourceFields([]);
-                              setJsonFields([]);
-                            }}
-                          >
-                            高级整理
-                          </Button>
-                        </Space>
-                      ) : '—',
+                              <Space wrap>
+                                {!isTimeSeriesPlugin && (
+                                  <Button
+                                    disabled={locked || !parseConfirmed || busy}
+                                    onClick={() =>
+                                      void run(async () => {
+                                        const columns =
+                                          r.metadata.columns || [];
+                                        if (!columns.length)
+                                          throw Error('CSV 没有有效列。');
+                                        await post(
+                                          `/projects/${project.projectId}/input-resources/${r.resourceId}/task-mapping`,
+                                          {
+                                            mode: 'rows',
+                                            columnMapping: Object.fromEntries(
+                                              columns.map((column) => [
+                                                column,
+                                                column,
+                                              ]),
+                                            ),
+                                            delimiter:
+                                              r.metadata.delimiter || ',',
+                                          },
+                                          operationKey(),
+                                        );
+                                        setImportOpen(false);
+                                        refresh();
+                                      })
+                                    }
+                                  >
+                                    每行一个样本
+                                  </Button>
+                                )}
+                                <Button
+                                  aria-label="配置字段映射"
+                                  disabled={locked || (!isTimeSeriesPlugin && !parseConfirmed) || busy}
+                                  onClick={() => {
+                                    const saved = isTimeSeriesPlugin ? csvMappingFor(r)?.config : undefined;
+                                    const savedValueColumn = saved?.channelColumns[0];
+                                    setResourceId(r.resourceId);
+                                    setCurvePreviewCount(null);
+                                    setCsvMappingError('');
+                                    if (isTimeSeriesPlugin) setMode('timeseries');
+                                    setTime(saved?.timeColumn || '');
+                                    setChannels(saved?.channelColumns || []);
+                                    setGroups(saved?.groupColumns || []);
+                                    setTimeType(saved?.timeType || 'number');
+                                    setZone(saved?.timezone || 'Asia/Shanghai');
+                                    setField(saved?.fieldName || 'series');
+                                    setUnit(savedValueColumn ? saved?.units?.[savedValueColumn] || '' : '');
+                                    setDelimiter(saved?.delimiter || r.metadata.delimiter || ',');
+                                    setColumns(
+                                      Object.fromEntries(
+                                        (r.metadata.columns || []).map(
+                                          (name) => [name, name],
+                                        ),
+                                      ),
+                                    );
+                                    setResourceFields([]);
+                                    setJsonFields([]);
+                                  }}
+                                >
+                                  {isTimeSeriesPlugin ? '配置时间与数值列' : '高级整理'}
+                                </Button>
+                              </Space>
+                            ) : (
+                              '—'
+                            ),
                         },
                       ]
                     : []),
@@ -821,7 +975,8 @@ export default function NativeDataPreparation({
                     const fields =
                       resource.metadata.columns ||
                       resource.metadata.inputFields ||
-                      [];
+                      (resource.metadata.record && typeof resource.metadata.record === 'object'
+                        ? Object.keys(resource.metadata.record) : []);
                     const rows = resource.metadata.previewRows || [];
                     return (
                       <Space direction="vertical" style={{ width: '100%' }}>
@@ -836,6 +991,43 @@ export default function NativeDataPreparation({
                             projectId={project.projectId}
                             resource={resource}
                           />
+                        )}
+                        {resource.metadata.inputFormat ===
+                          'time-series-window-input-v2' && (
+                          <TimeSeriesWindowEditor
+                            path={`/projects/${project.projectId}/input-resources/${resource.resourceId}/time-series-preview`}
+                            readOnly
+                            previewOnly
+                          />
+                        )}
+                        {isRecordPlugin && resource.metadata.inputFormat === recordInputFormat && (
+                          <>
+                            {project.taskType === 'STRUCTURED' ? (
+                              <Table
+                                aria-label="待选表格记录预览"
+                                size="small"
+                                pagination={false}
+                                rowKey={() => resource.resourceId}
+                                dataSource={[resource.metadata.record || {}]}
+                                scroll={{ x: 'max-content' }}
+                                columns={(resource.metadata.columns || Object.keys(resource.metadata.record || {})).map((name) => ({
+                                  title: name,
+                                  dataIndex: name,
+                                  render: (value: unknown) => value === null ? 'null' : value === undefined ? ''
+                                    : typeof value === 'object' ? JSON.stringify(value) : String(value),
+                                }))}
+                              />
+                            ) : (
+                              <pre aria-label="待选文档记录预览" style={{ maxHeight: 420, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                                {JSON.stringify(resource.metadata.record, null, 2)}
+                              </pre>
+                            )}
+                            {resource.metadata.raw !== undefined && (
+                              <details><summary>查看原始文本</summary>
+                                <pre style={{ maxHeight: 420, overflow: 'auto', whiteSpace: 'pre-wrap' }}>{resource.metadata.raw}</pre>
+                              </details>
+                            )}
+                          </>
                         )}
                         {rows.length > 0 ? (
                           <div style={{ overflowX: 'auto' }}>
@@ -852,7 +1044,15 @@ export default function NativeDataPreparation({
                               }))}
                             />
                           </div>
-                        ) : !resource.mediaType.startsWith('image/') ? (
+                        ) : resource.metadata.inputFormat ===
+                          'time-series-window-input-v2' ? (
+                          <Typography.Text type="secondary">
+                            {resource.metadata.pointCount ?? '—'} 个时间点；
+                            {formatPreviewTime(
+                              resource.metadata.startTime,
+                            )} ～ {formatPreviewTime(resource.metadata.endTime)}
+                          </Typography.Text>
+                        ) : !isRecordPlugin && !resource.mediaType.startsWith('image/') ? (
                           <Typography.Text type="secondary">
                             当前文件没有可展示的行样例。
                           </Typography.Text>
@@ -865,7 +1065,10 @@ export default function NativeDataPreparation({
                       resource.metadata.columns?.length ||
                         resource.metadata.inputFields?.length ||
                         resource.metadata.previewRows?.length ||
-                        resource.mediaType.startsWith('image/'),
+                        resource.mediaType.startsWith('image/') ||
+                        resource.metadata.inputFormat ===
+                          'time-series-window-input-v2' ||
+                        (isRecordPlugin && resource.metadata.inputFormat === recordInputFormat),
                     ),
                 }}
               />
@@ -873,27 +1076,47 @@ export default function NativeDataPreparation({
             <div className={styles.importConfirmBar}>
               <div>
                 <Checkbox
-                  checked={parseConfirmed}
-                  disabled={!resources.length || locked || busy}
+                  checked={
+                    selectionImport
+                      ? selectableResources.length > 0 &&
+                        selectedImportResources.length ===
+                          selectableResources.length
+                      : parseConfirmed
+                  }
+                  indeterminate={
+                    selectionImport &&
+                    selectedImportResources.length > 0 &&
+                    selectedImportResources.length < selectableResources.length
+                  }
+                  disabled={
+                    !(selectionImport
+                      ? selectableResources.length
+                      : resources.length) ||
+                    locked ||
+                    busy
+                  }
                   onChange={(event) => {
                     const checked = event.target.checked;
+                    if (selectionImport)
+                      setSelectedResources(
+                        checked
+                          ? selectableResources.map(
+                              (resource) => resource.resourceId,
+                            )
+                          : [],
+                      );
                     setConfirmedResourceSnapshot(
                       checked ? resourceSnapshot : '',
                     );
-                    if (categoryOf(project) === 'Computer Vision')
-                      setSelectedImages(
-                        checked
-                          ? resources
-                              .filter((resource) =>
-                                resource.mediaType.startsWith('image/'),
-                              )
-                              .map((resource) => resource.resourceId)
-                          : [],
-                      );
                   }}
                 >
-                  我已核对文件、字段和样例（勾选后全选图片）
+                  我已核对文件、字段和样例
                 </Checkbox>
+                {isTimeSeriesPlugin && !energyOnlyTimeSeries && hasCsvResources && !timeSeriesResources.length && (
+                  <Typography.Text type="secondary">
+                    请先配置 CSV 的时间与数值列，生成待选曲线后即可勾选。
+                  </Typography.Text>
+                )}
                 {categoryOf(project) === 'Computer Vision' &&
                   resources.length > 0 &&
                   imageResourceCount === 0 && (
@@ -904,62 +1127,104 @@ export default function NativeDataPreparation({
                   )}
                 {categoryOf(project) === 'Computer Vision' &&
                   imageResourceCount > 0 &&
-                  parseConfirmed &&
-                  selectedImages.length === 0 && (
+                  selectedImportResources.length === 0 && (
                     <Typography.Text type="secondary">
                       请至少保留一张要生成样本的图片。
                     </Typography.Text>
                   )}
-                {!parseConfirmed && resources.length > 0 && (
-                  <Typography.Text type="secondary">
-                    新增或替换文件后，请重新确认解析结果。
-                  </Typography.Text>
+                {!selectionImport &&
+                  !parseConfirmed &&
+                  resources.length > 0 && (
+                    <Typography.Text type="secondary">
+                      新增或替换文件后，请重新确认解析结果。
+                    </Typography.Text>
+                  )}
+                {isTimeSeriesPlugin &&
+                  timeSeriesResources.length > 0 &&
+                  !selectedImportResources.length && (
+                    <Typography.Text type="secondary">
+                      请至少选择一条要生成样本的时序曲线。
+                    </Typography.Text>
+                  )}
+                {isRecordPlugin && recordResources.length > 0 && !selectedImportResources.length && (
+                  <Typography.Text type="secondary">请至少选择一条要生成样本的记录。</Typography.Text>
                 )}
               </div>
-              {categoryOf(project) === 'Computer Vision' && (
+              {(isImagePlugin || isTimeSeriesPlugin || isRecordPlugin) && (
                 <Button
                   type="primary"
-                  disabled={
-                    locked || !parseConfirmed || !selectedImages.length || busy
-                  }
+                  disabled={locked || !selectedImportResources.length || busy}
                   onClick={() =>
                     void run(async () => {
+                      setSampleGeneration(null);
+                      let created = 0,
+                        skipped = 0;
                       const batches = new Map<string, InputResource[]>();
-                      for (const resource of resources.filter((r) =>
-                        selectedImages.includes(r.resourceId),
-                      ))
+                      for (const resource of selectedImportResources)
                         batches.set(resource.batchId, [
                           ...(batches.get(resource.batchId) || []),
                           resource,
                         ]);
-                      for (const [batch, files] of batches)
-                        await post(
+                      for (const [batch, files] of batches) {
+                        const receipt = await post<{
+                          createdTaskCount: number;
+                          mappedTaskCount: number;
+                        }>(
                           `/projects/${project.projectId}/imports/${batch}/tasks`,
                           {
                             tasks: files
                               .sort((a, b) =>
                                 a.resourceId.localeCompare(b.resourceId),
                               )
-                              .map((resource) => ({
-                                data: { image: resource.sourcePath },
-                              })),
+                              .map((resource) =>
+                                isTimeSeriesPlugin || isRecordPlugin
+                                  ? { inputResourceId: resource.resourceId }
+                                  : { data: { image: resource.sourcePath } },
+                              ),
                           },
                           operationKey(),
                         );
-                      setSelectedImages([]);
+                        if (
+                          !Number.isSafeInteger(receipt.createdTaskCount) ||
+                          receipt.createdTaskCount < 0 ||
+                          !Number.isSafeInteger(receipt.mappedTaskCount) ||
+                          receipt.mappedTaskCount < receipt.createdTaskCount
+                        )
+                          throw new Error(
+                            '样本生成回执无效，请刷新样本列表核对，本次不自动重试。',
+                          );
+                        created += receipt.createdTaskCount;
+                        skipped +=
+                          receipt.mappedTaskCount - receipt.createdTaskCount;
+                        setSampleGeneration({ created, skipped });
+                      }
+                      setSelectedResources([]);
                       setImportOpen(false);
                       refresh();
                     })
                   }
                 >
-                  生成所选图片样本
-                  {selectedImages.length ? `（${selectedImages.length}）` : ''}
+                  生成所选{sampleKind}样本
+                  {selectedImportResources.length
+                    ? `（${selectedImportResources.length}）`
+                    : ''}
                 </Button>
               )}
             </div>
           </div>
+        </div>
+        <Drawer
+          title="整理 CSV 字段"
+          open={Boolean(current)}
+          width="min(860px, calc(100vw - 24px))"
+          onClose={closeCsvMapping}
+          maskClosable={!busy}
+          closable={!busy}
+          keyboard={!busy}
+          destroyOnClose
+          extra={<Button disabled={busy} onClick={closeCsvMapping}>返回导入页面</Button>}
+        >
           {current && (
-            <Card className={styles.importMappingCard} title="整理 CSV 字段">
               <Form
                 disabled={busy || locked}
                 layout="vertical"
@@ -968,6 +1233,7 @@ export default function NativeDataPreparation({
                 <Typography.Title level={5}>
                   {current.sourcePath}
                 </Typography.Title>
+                {csvMappingError && <Alert type="error" showIcon message={csvMappingError} />}
                 <Form.Item label="生成方式">
                   <Select
                     aria-label="CSV 生成方式"
@@ -978,7 +1244,9 @@ export default function NativeDataPreparation({
                         value: 'timeseries',
                         label: '按时间和分组生成时序样本',
                       },
-                      { value: 'rows', label: '每行生成一个样本' },
+                      ...(!isTimeSeriesPlugin
+                        ? [{ value: 'rows', label: '每行生成一个样本' }]
+                        : []),
                     ]}
                   />
                 </Form.Item>
@@ -989,8 +1257,8 @@ export default function NativeDataPreparation({
                       delimiter === ','
                         ? '逗号'
                         : delimiter === ';'
-                          ? '分号'
-                          : '制表符'
+                        ? '分号'
+                        : '制表符'
                     }
                   />
                 </Form.Item>
@@ -1071,7 +1339,7 @@ export default function NativeDataPreparation({
                         !Object.keys(columns).length
                       }
                       onClick={() =>
-                        void run(async () => {
+                        runCsvMapping(async () => {
                           if (
                             Object.values(columns).some(
                               (value) => !value.trim(),
@@ -1107,7 +1375,7 @@ export default function NativeDataPreparation({
                   </>
                 ) : (
                   <>
-                    <Form.Item
+                    {!isTimeSeriesPlugin && <Form.Item
                       label="输入字段名"
                       extra="与标注设置中的数据字段对应，默认无需修改。"
                     >
@@ -1115,22 +1383,25 @@ export default function NativeDataPreparation({
                         value={field}
                         onChange={(e) => setField(e.target.value)}
                       />
-                    </Form.Item>
+                    </Form.Item>}
                     <Form.Item label="时间列" required>
                       <Select
                         aria-label="时间列"
                         options={options}
                         value={time || undefined}
-                        onChange={setTime}
+                        onChange={(value: string) => {
+                          setTime(value);
+                          if (channels.includes(value)) setChannels([]);
+                        }}
                       />
                     </Form.Item>
-                    <Form.Item label="数值通道" required>
+                    <Form.Item label="数值列" required extra="每次选择一个数值列，空值保留为缺测。">
                       <Select
-                        aria-label="数值通道"
-                        mode="multiple"
+                        aria-label="数值列"
+                        allowClear
                         options={options.filter((o) => o.value !== time)}
-                        value={channels}
-                        onChange={setChannels}
+                        value={channels[0]}
+                        onChange={(value: string | undefined) => setChannels(value ? [value] : [])}
                       />
                     </Form.Item>
                     <Form.Item label="样本分组列">
@@ -1145,10 +1416,11 @@ export default function NativeDataPreparation({
                     </Form.Item>
                     <Form.Item label="时间类型">
                       <Select
+                        aria-label="时间类型"
                         value={timeType}
                         onChange={setTimeType}
                         options={[
-                          { value: 'number', label: '数值时间轴' },
+                          { value: 'number', label: '整数毫秒时间戳' },
                           { value: 'timestamp', label: '日期／时间' },
                         ]}
                       />
@@ -1156,6 +1428,7 @@ export default function NativeDataPreparation({
                     {timeType === 'timestamp' ? (
                       <Form.Item label="无时区日期／时间的所属时区">
                         <Select
+                          aria-label="日期时间所属时区"
                           value={zone}
                           onChange={setZone}
                           options={[
@@ -1165,14 +1438,14 @@ export default function NativeDataPreparation({
                         />
                       </Form.Item>
                     ) : (
-                      <Form.Item label="时间单位">
+                      <Form.Item label="时间单位" extra="数值时间须使用整数毫秒时间戳，不会自动将秒或小时换算成毫秒。">
                         <Input
-                          value={timeUnit}
-                          onChange={(e) => setTimeUnit(e.target.value)}
+                          value="毫秒（ms）"
+                          readOnly
                         />
                       </Form.Item>
                     )}
-                    <Form.Item label="通道单位（可不填）">
+                    <Form.Item label="数值单位（可不填）">
                       <Input
                         value={unit}
                         onChange={(e) => setUnit(e.target.value)}
@@ -1181,55 +1454,72 @@ export default function NativeDataPreparation({
                     <Alert
                       type="info"
                       showIcon
-                      message="按分组和时间排序；空值保留为缺测，不自动补零或修改负值。"
+                      message="每行对应一个时间点，按分组和时间排序；每条曲线需要 2～50000 个时间点。同组时间不能重复，空值保留为缺测，不自动补零或修改负值。"
                     />
                     <Button
                       type="primary"
                       loading={busy}
                       disabled={
                         locked ||
-                        !parseConfirmed ||
+                        (!isTimeSeriesPlugin && !parseConfirmed) ||
+                        busy ||
                         !time ||
                         !channels.length ||
                         !field
                       }
                       style={{ marginTop: 14 }}
                       onClick={() =>
-                        void run(async () => {
-                          await post(
+                        runCsvMapping(async () => {
+                          const mapping: CsvTimeSeriesMapping & { mode: 'timeseries' } = {
+                            mode: 'timeseries', delimiter, timeColumn: time, channelColumns: channels,
+                            groupColumns: groups, timeType, timezone: zone, timeUnit: 'ms', fieldName: field,
+                            units: Object.fromEntries(channels.map((name) => [name, unit])),
+                          };
+                          const receipt = await post<{
+                            createdTaskCount: number;
+                            mappedTaskCount: number;
+                            previewTaskCount?: number;
+                            previewResourceIds?: string[];
+                            csvMapping?: CsvTimeSeriesMappingState;
+                          }>(
                             `/projects/${project.projectId}/input-resources/${current.resourceId}/task-mapping`,
-                            {
-                              mode: 'timeseries',
-                              delimiter,
-                              timeColumn: time,
-                              channelColumns: channels,
-                              groupColumns: groups,
-                              timeType,
-                              timezone: zone,
-                              timeUnit,
-                              fieldName: field,
-                              units: Object.fromEntries(
-                                channels.map((name) => [name, unit]),
-                              ),
-                            },
+                            mapping,
                             operationKey(),
                           );
+                          if (isTimeSeriesPlugin) {
+                            if (!Number.isSafeInteger(receipt.previewTaskCount) || (receipt.previewTaskCount ?? -1) < 0)
+                              throw new Error(
+                                '当前后端尚未支持时序预览选择，请先更新后端服务。',
+                              );
+                            const saved = receipt.csvMapping || {
+                              config: mapping, previewResourceIds: receipt.previewResourceIds || [],
+                              sourceSha256: current.contentSha256,
+                            };
+                            setCsvMappings((mappings) => ({ ...mappings, [current.resourceId]: saved }));
+                          }
                           pending.current = false;
                           setResourceId('');
-                          setImportOpen(false);
                           refresh();
-                          onMappingComplete();
+                          if (isTimeSeriesPlugin) {
+                            setSelectedResources([]);
+                            setCurvePreviewCount(receipt.previewTaskCount ?? 0);
+                            setPreviewExpanded(true);
+                          } else {
+                            setImportOpen(false);
+                            onMappingComplete();
+                          }
                         })
                       }
                     >
-                      生成样本并设置标注
+                      {isTimeSeriesPlugin
+                        ? '预览时序样本'
+                        : '生成样本并设置标注'}
                     </Button>
                   </>
                 )}
               </Form>
-            </Card>
           )}
-        </div>
+        </Drawer>
       </Drawer>
     </Space>
   );

@@ -57,3 +57,8 @@
 @media (max-width: 760px) { .sampleNavigation { flex-wrap: nowrap; } .sampleSelect { flex: 1; width: auto; min-width: 80px; } .editorHost { max-height: max(260px, calc(100dvh - 300px)); } }
 @media (max-width: 760px) { .specMetaGrid { grid-template-columns:1fr; } .specSectionHeader { flex-direction:column; } .specPreviewSelect { width:100%; flex-basis:auto; } }
 @media (max-width: 600px) { .businessTemplateSection { padding:12px; } .businessTemplateHeading { flex-direction:column; } .businessTemplateCardTop { flex-direction:column; } .manualTemplateCard { flex-direction:column; } }
+
+// Keep icon navigation and the sample selector together in every task workspace.
+.toolbarNavigation { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 480px; > :global(.ant-btn) { flex: none; } .sampleNavigation { flex: 1; max-width: 550px; } .sampleSelect { flex: 1; width: auto; min-width: 80px; } }
+.toolbarActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; min-width: 0; margin-left: auto; }
+@media (max-width: 760px) { .toolbarNavigation { flex-basis: 100%; gap: 6px; .sampleNavigation { gap: 6px; } } .toolbarActions { width: 100%; } }

@@ -4,7 +4,10 @@ import dayjs from 'dayjs';
 import { renderHooks, flushHooks } from '../../../scripts/qa/render-hook-component.mjs';
 
 const text = (node) => (node?.props?.children || []).map((child) => typeof child === 'object' ? text(child) : child).join('');
-const button = (r, label) => r.nodes('Button').find((node) => text(node) === label);
+const button = (r, label) => r.nodes('Button').find((node) => text(node) === label)
+  || r.nodes('Modal').filter((node) => node.props.okText === label).map((node) => ({
+    props: { ...node.props.okButtonProps, onClick: node.props.onOk },
+  }))[0];
 
 function setup({ snapshots = [], reviews = [{ sampleId: 'a', specVersionId: 'v', status: 'ACCEPTED' }], failOnce = false, formats = [{ name: 'JSON', title: 'JSON', enabled: true }] } = {}) {
   const calls = [];
@@ -13,9 +16,10 @@ function setup({ snapshots = [], reviews = [{ sampleId: 'a', specVersionId: 'v',
   const props = { project: { projectId: 'project', status: 'OPEN', revision: 1, specVersions: [version] }, reviews, snapshots,
     run: async (action) => action(), refresh: () => refreshes++, busy: false };
   const antd = Object.fromEntries(['Alert', 'Button', 'Card', 'Checkbox', 'Dropdown', 'Input', 'Modal', 'Select', 'Space', 'Table', 'Tag'].map((name) => [name, name]));
-  antd.Typography = { Paragraph: 'Paragraph' };
+  antd.Typography = { Paragraph: 'Paragraph', Text: 'Text' };
   const r = renderHooks(new URL('./NativeOutcome.tsx', import.meta.url), props, {
     antd, dayjs: { default: dayjs }, './OutcomeDetails': { default: 'OutcomeDetails' }, './outcome.less': { default: {} },
+    './SpecSettingsUi': { HelpHint: 'HelpHint' },
     '@/services/labeling': { describeLabelingError: (e) => e.message, operationKey: () => `key-${calls.length}`,
       labelingJson: async (path, options) => {
         calls.push({ path, options });

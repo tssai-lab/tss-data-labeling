@@ -1,5 +1,6 @@
 import HistoryAnnotation from './HistoryAnnotation';
-import { LeftOutlined, RightOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import AssignmentToolbar from './AssignmentToolbar';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import { history, Link, useParams } from '@umijs/max';
 import {
   Alert,
@@ -136,6 +137,8 @@ function ClassificationAssignment() {
   const [error, setError] = useState('');
   const [draftError, setDraftError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const releaseLock = useRef(false);
   const [draftLoading, setDraftLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -177,11 +180,12 @@ function ClassificationAssignment() {
   }
 
   async function canLeave() {
-    if (saving || submitting || preparingLock.current) {
+    if (saving || submitting || preparingLock.current || releaseLock.current) {
       message.info('请求进行中，请等待结果');
       return false;
     }
-    const state = editorRef.current?.getState();
+    const state = editorRef.current?.getState()
+      ?? (editorState?.sampleId === selectedId ? editorState : undefined);
     if (state?.saving) {
       message.info('保存中，请等待平台回读');
       return false;
@@ -524,6 +528,36 @@ function ClassificationAssignment() {
     }
   }
 
+  async function releasePackage() {
+    if (!work || readOnly || pending || !(await canLeave())) return;
+    let reason = '';
+    modal.confirm({
+      title: '释放任务包？',
+      content: <Input.TextArea placeholder="释放原因" onChange={(event) => { reason = event.target.value; }} />,
+      okText: '释放任务包',
+      cancelText: '取消',
+      onOk: async () => {
+        if (releaseLock.current) return;
+        releaseLock.current = true;
+        setReleasing(true);
+        setError('');
+        try {
+          const latest = await labelingJson<{ revision: number }>(`/assignments/${encodeURIComponent(assignmentId)}/items?limit=1`);
+          await tasks.release(assignmentId, latest.revision, reason, operationKey());
+          setWork((previous) => previous ? { ...previous, status: 'RELEASED', readOnly: true } : previous);
+          setDraftRetry((value) => value + 1);
+          message.success('任务包已释放');
+        } catch (error) {
+          setError(describe(error));
+          throw error;
+        } finally {
+          releaseLock.current = false;
+          setReleasing(false);
+        }
+      },
+    });
+  }
+
   const editingDisabled =
     preparing ||
     readOnly ||
@@ -537,7 +571,7 @@ function ClassificationAssignment() {
     recoveryError ||
     !identity?.canAnnotate;
   const selectedIndex = work?.items.findIndex((item) => item.sampleId === selectedId) ?? -1;
-  const navigationDisabled = saving || submitting || preparing || Boolean(editorState?.saving);
+  const navigationDisabled = loading || releasing || saving || submitting || preparing || Boolean(editorState?.saving);
   async function changeSample(id: string): Promise<void> {
     if (id === selectedId) { setListOpen(false); return; }
     if (await canLeave()) { setSelectedId(id); setListOpen(false); }
@@ -552,37 +586,44 @@ function ClassificationAssignment() {
   return (
     <WorkspaceLayout workbench focusMode beforeAccountAction={canLeave}>
       <div className={workspace.workspace}>
-        <div className={workspace.toolbar}>
-          <div className={workspace.toolbarGroup}>
-            <Link to="/labeling/assignments">返回我的任务</Link>
-            <Button icon={<UnorderedListOutlined />} disabled={!work || navigationDisabled} onClick={() => setListOpen(true)}>任务包样本</Button>
-            <Button icon={<LeftOutlined />} aria-label="上一条样本" disabled={navigationDisabled || selectedIndex <= 0} onClick={() => { if (work) void changeSample(work.items[selectedIndex - 1].sampleId); }} />
-            <Select
-              className={workspace.sampleSelect}
-              aria-label="当前标注样本"
-              showSearch
-              optionFilterProp="label"
-              value={selectedId || undefined}
-              disabled={!work || navigationDisabled}
-              onChange={(id) => void changeSample(id)}
-              options={work?.items.map((item) => ({ value: item.sampleId, label: item.sourcePath })) || []}
-            />
-            <Button icon={<RightOutlined />} aria-label="下一条样本" disabled={navigationDisabled || !work || selectedIndex >= work.items.length - 1} onClick={() => { if (work) void changeSample(work.items[selectedIndex + 1].sampleId); }} />
-            {work && <span className={workspace.position}>{selectedIndex + 1} / {work.items.length}</span>}
-          </div>
-          <div className={workspace.toolbarGroup}>
+        <AssignmentToolbar
+          disabled={!work || navigationDisabled}
+          sampleDisabled={draftLoading || !selected}
+          readOnly={Boolean(readOnly)}
+          releaseDisabled={Boolean(pending || recoveryError)}
+          onBack={() => { void canLeave().then((ok) => { if (ok) history.push('/labeling/assignments'); }); }}
+          onSamples={() => setListOpen(true)}
+          onResetSample={() => { void canLeave().then((ok) => { if (ok) setDraftRetry((value) => value + 1); }); }}
+          onResetPackage={() => { void canLeave().then((ok) => { if (ok) setRefresh((value) => value + 1); }); }}
+          onRelease={() => { void releasePackage(); }}
+          navigation={
+            <div className={workspace.sampleNavigation}>
+              <Button icon={<LeftOutlined />} aria-label="上一条样本" disabled={navigationDisabled || selectedIndex <= 0} onClick={() => { if (work) void changeSample(work.items[selectedIndex - 1].sampleId); }} />
+              <Select
+                className={workspace.sampleSelect}
+                aria-label="当前标注样本"
+                showSearch
+                optionFilterProp="label"
+                value={selectedId || undefined}
+                disabled={!work || navigationDisabled}
+                onChange={(id) => void changeSample(id)}
+                options={work?.items.map((item) => ({ value: item.sampleId, label: item.sourcePath })) || []}
+              />
+              <Button icon={<RightOutlined />} aria-label="下一条样本" disabled={navigationDisabled || !work || selectedIndex >= work.items.length - 1} onClick={() => { if (work) void changeSample(work.items[selectedIndex + 1].sampleId); }} />
+              {work && <span className={workspace.position}>{selectedIndex + 1} / {work.items.length}</span>}
+            </div>
+          }
+          status={<>
             {work && <Tag>{completed} / {work.items.length} 个样本已完成</Tag>}
             {readOnly && <Tag>{work?.status === 'RELEASED' || work?.status === 'REVOKED' ? '领取已结束 · 只读' : '已交回 · 待需求方审核 · 只读'}</Tag>}
-            <Button disabled={navigationDisabled} onClick={() => { void canLeave().then((ok) => { if (ok) setRefresh((value) => value + 1); }); }}>重新读取任务</Button>
-            <Button disabled={navigationDisabled || draftLoading || !selected} onClick={() => { if (!editorRef.current?.getState().dirty || window.confirm('重新读取将替换未保存选择，是否继续？')) setDraftRetry((value) => value + 1); }}>重新读取草稿</Button>
             {receiptId && <Link to={`/labeling/submissions/${encodeURIComponent(receiptId)}`}>查看已交回包</Link>}
-          </div>
-        </div>
+          </>}
+        />
         {work && (
           <section className={workspace.instructionsPanel} aria-label="标注规范">
             <Typography.Text strong>标注规范</Typography.Text>
             <Typography.Paragraph className={workspace.instructions}>
-              {work.specification.instructions?.trim() || '未填写标注说明。'}
+              {work.specification.instructions?.trim() || '未填写标注规范。'}
             </Typography.Paragraph>
             {!!work.roundInstructions && (
               <>
@@ -610,7 +651,7 @@ function ClassificationAssignment() {
               <HistoryAnnotation assignmentId={assignmentId} sampleId={selected.sampleId} entries={selected.historicalResults} imageUrl={url} />
               {multilabel ? <MultilabelTaskEditor
                 binding={work.specification}
-                key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}`}
+                key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}:${draftRetry}`}
                 ref={editorRef}
                 assignmentId={assignmentId}
                 sampleId={selected.sampleId}
@@ -618,7 +659,7 @@ function ClassificationAssignment() {
                 imageUrl={url}
                 labels={work.specification.labels}
                 allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                instructions={work.specification.instructions}
+                instructions=""
                 draft={draft}
                 reference={selected.referenceResult ? { result: selected.referenceResult.result, sourceKind: selected.referenceResult.sourceKind } : null}
                 readOnly={Boolean(readOnly)}
@@ -629,7 +670,7 @@ function ClassificationAssignment() {
                 onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
               /> : <ClassificationTaskEditor
                 binding={work.specification}
-                key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}`}
+                key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}:${draftRetry}`}
                 ref={editorRef}
                 assignmentId={assignmentId}
                 sampleId={selected.sampleId}
@@ -637,7 +678,7 @@ function ClassificationAssignment() {
                 imageUrl={url}
                 labels={work.specification.labels}
                 allowEmpty={!!work.specification.editorConfig?.completion?.allowEmpty}
-                instructions={work.specification.instructions}
+                instructions=""
                 draft={draft}
                 reference={selected.referenceResult ? { result: selected.referenceResult.result, sourceKind: selected.referenceResult.sourceKind } : null}
                 readOnly={Boolean(readOnly)}

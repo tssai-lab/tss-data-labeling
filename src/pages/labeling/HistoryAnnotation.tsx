@@ -4,6 +4,7 @@ import ClassificationImageEditor from './ClassificationImageEditor';
 import MultilabelImageEditor from './MultilabelImageEditor';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
+import { nativeEditorResult } from './nativeEditorResult';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 
 export default function HistoryAnnotation({ assignmentId, sampleId, entries, imageUrl }: {
@@ -15,6 +16,7 @@ export default function HistoryAnnotation({ assignmentId, sampleId, entries, ima
   if (!entries?.length) return null;
   const entry = entries.find((item) => item.submissionId === selected) || entries[0];
   const path = `/assignments/${assignmentId}/samples/${sampleId}/data`;
+  const result = nativeEditorResult(entry.result);
   return <>
     <Button onClick={() => setOpen(true)}>查看历史标注（{entries.length}）</Button>
     <Modal title="历史标注（只读参考）" width="min(1200px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnClose>
@@ -27,8 +29,8 @@ export default function HistoryAnnotation({ assignmentId, sampleId, entries, ima
           entry.templateId === 'image-multilabel' && imageUrl ?
           <MultilabelImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelIds || []} disabled /> :
           entry.templateId === 'time-series-window' ?
-          <TimeSeriesWindowEditor key={entry.submissionId} path={path} labels={entry.labels} result={entry.result?.result} resultSchemaVersion={entry.templateVersion} readOnly instructions={entry.instructions} /> :
-          <RecordDataEditor key={entry.submissionId} path={path} mode={entry.templateId === 'structured-entity-extraction' ? 'entity' : 'relation'} result={entry.result?.result} resultSchemaId={entry.resultSchemaId} entityLabels={entry.editorConfig?.entityLabels || []} relationLabels={entry.templateId === 'structured-entity-extraction' ? [] : entry.labels} readOnly />)}
+          <TimeSeriesWindowEditor key={entry.submissionId} path={path} labels={entry.labels} result={result} resultSchemaVersion={entry.templateVersion} readOnly instructions={entry.instructions} /> :
+          <RecordDataEditor key={entry.submissionId} path={path} mode={entry.templateId === 'structured-entity-extraction' ? 'entity' : 'relation'} result={result} resultSchemaId={entry.resultSchemaId} entityLabels={entry.editorConfig?.entityLabels || []} relationLabels={entry.templateId === 'structured-entity-extraction' ? [] : entry.labels} readOnly />)}
       </Space>
     </Modal>
   </>;

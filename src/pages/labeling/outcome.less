@@ -1,4 +1,7 @@
 .workspace {
+  width: 100%;
+  max-width: 100%;
+  contain: inline-size;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -7,6 +10,8 @@
 }
 
 .panel {
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   border-color: #d3dfeb;
   border-radius: 12px;
@@ -16,8 +21,13 @@
   :global(.ant-card-head-title) { color: #173954; font-size: 17px; font-weight: 700; }
   :global(.ant-card-body) { padding: 24px; }
   :global(.ant-alert) { margin-bottom: 16px; }
+  :global(.ant-table-wrapper), :global(.ant-table-container) { min-width: 0; max-width: 100%; }
+  :global(.ant-table-cell) { overflow-wrap: anywhere; }
   :global(.ant-table-thead > tr > th) { background: #f2f6fa; color: #38546b; }
 }
+
+// 标注工作区保留滚动条空间，避免切换长短页面时宽度反复变化。
+:global(html):has(:global(#labeling-main-content)) { scrollbar-gutter: stable; }
 .scopeRow { display: flex; align-items: end; flex-wrap: wrap; gap: 16px 28px; margin-bottom: 16px; }
 .scopeField, .nameField { display: flex; flex-direction: column; gap: 8px; color: #38546d; font-size: 13px; }
 .scopeField { width: min(360px, 100%); }
@@ -36,3 +46,11 @@
   .panel :global(.ant-card-body) { padding: 16px; }
   .exportControls .nameField, .generateButton { width: 100%; }
 }
+
+.scopeRow { align-items: center; gap: 12px; }
+.scopeRow .scopeField { flex-direction: row; align-items: center; width: auto; min-width: 0; > span { flex: none; white-space: nowrap; } > :global(.ant-select) { width: min(360px, 50vw); min-width: 180px; } }
+.exportAction { margin-left: auto; display: inline-flex; }
+.exportDialogFields { display: flex; flex-direction: column; gap: 18px; padding-top: 8px; }
+.dialogScope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #38546d; }
+.dialogOption { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 600px) { .scopeRow .scopeField { flex: 1 1 100%; > :global(.ant-select) { flex: 1; width: auto; min-width: 0; } } }

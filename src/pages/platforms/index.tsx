@@ -1,129 +1,243 @@
-import {
-  AppstoreOutlined,
-  ArrowRightOutlined,
-  DeploymentUnitOutlined,
-  EditOutlined,
-} from '@ant-design/icons';
-import { Link, useModel } from '@umijs/max';
-import { useEffect } from 'react';
-import { AvatarDropdown, AvatarName } from '@/components';
-import { redirectToLogin } from '@/utils/loginRedirect';
+import { ArrowRightOutlined, SettingFilled } from '@ant-design/icons';
+import { Link } from '@umijs/max';
+import type { FocusEvent, PointerEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import styles from './index.less';
+import trainingMotion from './training-orbits.mp4';
+import trainingPoster from './training-orbits-poster.png';
+
+type Platform = 'labeling' | 'training' | 'security';
+
+const motionQuery = '(prefers-reduced-motion: no-preference)';
+function subscribeToMotionPreference(update: () => void) {
+  const query = window.matchMedia(motionQuery);
+  query.addEventListener('change', update);
+  return () => query.removeEventListener('change', update);
+}
 
 export default function Platforms() {
-  const { initialState } = useModel('@@initialState');
-  const user = initialState?.currentUser;
-  useEffect(() => {
-    if (!user) redirectToLogin({ replace: true });
-  }, [user]);
-  if (!user) return null;
+  const playMotion = useSyncExternalStore(
+    subscribeToMotionPreference,
+    () => window.matchMedia(motionQuery).matches,
+    () => false,
+  );
+  const [held, setHeld] = useState<Platform | null>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const showVideo = playMotion && held !== 'training';
 
+  useEffect(() => {
+    const hovered = navRef.current?.querySelector<HTMLAnchorElement>('a:hover');
+    if (hovered) setHeld(hovered.dataset.platform as Platform);
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (showVideo)
+      void video.play().catch(() => {}); // The poster remains visible if autoplay is blocked.
+    else video.pause();
+  }, [showVideo, playMotion]);
+
+  function cardEvents(platform: Platform) {
+    const release = () =>
+      setHeld((current) => (current === platform ? null : current));
+    return {
+      'data-platform': platform,
+      'data-logo-held': held === platform || undefined,
+      onPointerEnter(event: PointerEvent<HTMLAnchorElement>) {
+        if (event.pointerType !== 'touch') setHeld(platform);
+      },
+      onPointerLeave(event: PointerEvent<HTMLAnchorElement>) {
+        if (event.pointerType !== 'touch') release();
+      },
+      onFocus(event: FocusEvent<HTMLAnchorElement>) {
+        if (event.currentTarget.matches(':focus-visible')) setHeld(platform);
+      },
+      onBlur(event: FocusEvent<HTMLAnchorElement>) {
+        if (!event.currentTarget.matches(':hover')) release();
+      },
+    };
+  }
   return (
     <main className={styles.page}>
-      <div className={styles.glow} aria-hidden="true" />
       <header className={styles.header}>
         <Link
           to="/platforms"
           className={styles.brand}
-          aria-label="TSS AI 平台选择"
+          aria-label="TSS AI 平台首页"
         >
           <strong>
             TSS<span>/</span>
           </strong>
           <small>AI PLATFORM</small>
         </Link>
-        <AvatarDropdown>
-          <button className={styles.account} type="button">
-            <AvatarName />
-          </button>
-        </AvatarDropdown>
       </header>
       <section className={styles.content} aria-labelledby="platform-title">
         <div className={styles.intro}>
-          <span className={styles.eyebrow}>YOUR AI WORKSPACE</span>
-          <h1 id="platform-title">
-            一个空间，
-            <br />
-            开启 AI 的更多可能。
-          </h1>
-          <p>
-            欢迎回来，{user.name || user.username}
-            。选择一个平台，开始今天的工作。
-          </p>
+          <h1 id="platform-title">选择工作平台</h1>
+          <p>选择你要使用的平台，进入对应的工作空间。</p>
         </div>
-        <div className={styles.grid}>
-          <Link to="/dashboard" className={`${styles.card} ${styles.training}`}>
+        <nav ref={navRef} className={styles.grid} aria-label="平台入口">
+          <a
+            className={`${styles.card} ${styles.labeling}`}
+            href={process.env.LABELING_PLATFORM_URL}
+            aria-labelledby="labeling-title"
+            {...cardEvents('labeling')}
+          >
             <div className={styles.cardTop}>
-              <DeploymentUnitOutlined />
-              <span className={styles.live}>可用</span>
+              <small>DATA ANNOTATION</small>
             </div>
-            <div className={styles.orbit} aria-hidden="true">
-              <i />
-              <i />
-              <i />
-              <b>TSS</b>
+            <div className={styles.visual} aria-hidden="true">
+              <LabelingLogo animated />
+              {held === 'labeling' && <LabelingLogo />}
             </div>
-            <div className={styles.cardBody}>
+            <h2 id="labeling-title">数据标注平台</h2>
+            <p>创建标注任务，校核样本并导出成果。</p>
+            <div className={styles.cardBottom}>
+              <span>进入标注平台</span>
+              <ArrowRightOutlined />
+            </div>
+          </a>
+          <a
+            className={`${styles.card} ${styles.training}`}
+            href={process.env.TRAINING_PLATFORM_URL}
+            aria-labelledby="training-title"
+            {...cardEvents('training')}
+          >
+            <div className={styles.cardTop}>
               <small>MODEL TRAINING</small>
-              <h2>训练平台</h2>
-              <p>管理数据与模型，开展训练和推理</p>
             </div>
+            <div className={styles.visual} aria-hidden="true">
+              <div className={styles.trainingLogo}>
+                <img
+                  src={trainingPoster}
+                  width="864"
+                  height="702"
+                  alt=""
+                  hidden={showVideo}
+                />
+                {playMotion && (
+                  <video
+                    ref={videoRef}
+                    src={trainingMotion}
+                    poster={trainingPoster}
+                    width="576"
+                    height="468"
+                    hidden={!showVideo}
+                    muted
+                    loop
+                    playsInline
+                    disablePictureInPicture
+                  />
+                )}
+              </div>
+            </div>
+            <h2 id="training-title">模型训练平台</h2>
+            <p>管理数据与模型，开展训练和推理。</p>
             <div className={styles.cardBottom}>
               <span>进入训练平台</span>
               <ArrowRightOutlined />
             </div>
-          </Link>
+          </a>
           <Link
-            to="/labeling"
-            className={`${styles.card} ${styles.pending}`}
-            aria-labelledby="label-platform-title"
+            className={`${styles.card} ${styles.security}`}
+            to="/platforms/security"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-labelledby="security-title"
+            {...cardEvents('security')}
           >
             <div className={styles.cardTop}>
-              <AppstoreOutlined />
-              <span className={styles.developmentBadge}>开发中</span>
+              <small>AGENT SECURITY</small>
             </div>
             <div className={styles.visual} aria-hidden="true">
-              <AppstoreOutlined className={styles.shield} />
+              <SecurityLogo animated />
+              {held === 'security' && <SecurityLogo />}
             </div>
-            <div className={styles.cardBody}>
-              <small>DATA ANNOTATION</small>
-              <h2 id="label-platform-title">数据标注平台</h2>
-            </div>
+            <h2 id="security-title">智能体安全平台</h2>
+            <p>查看智能体资产、运行防护与审计记录。</p>
             <div className={styles.cardBottom}>
-              <span>敬请期待</span>
-            </div>
-          </Link>
-          <Link
-            to="/label-projects"
-            className={`${styles.card} ${styles.pending}`}
-          >
-            <div className={styles.cardTop}>
-              <EditOutlined />
-              <span className={styles.badge}>旧版 Demo</span>
-            </div>
-            <div className={styles.visual} aria-hidden="true">
-              <div className={styles.annotation}>
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
-            <div className={styles.cardBody}>
-              <small>DATA ANNOTATION DEMO</small>
-              <h2>数据标注平台 Demo</h2>
-              <p>导入数据，手动标注，保存工作成果</p>
-            </div>
-            <div className={styles.cardBottom}>
-              <span>进入旧版 Demo</span>
+              <span>进入安全平台</span>
               <ArrowRightOutlined />
             </div>
           </Link>
-        </div>
+        </nav>
       </section>
-      <footer className={styles.footer}>
-        <span>TSS AI 平台 · 数据标注与模型训练</span>
-        <span>数据 · 标注 · 训练</span>
-      </footer>
     </main>
+  );
+}
+
+function LabelingLogo({ animated = false }: { animated?: boolean }) {
+  return (
+    <div
+      className={styles.sampleGrid}
+      data-logo-motion={animated || undefined}
+      data-logo-still={!animated || undefined}
+    >
+      <SettingFilled className={styles.sample} />
+      <div className={styles.selection}>
+        <i />
+        <i />
+        <i />
+        <i />
+        <span className={styles.selectionCursor} />
+      </div>
+    </div>
+  );
+}
+
+function SecurityLogo({ animated = false }: { animated?: boolean }) {
+  return (
+    <svg
+      width="80"
+      height="88"
+      viewBox="0 0 88 96"
+      fill="none"
+      focusable="false"
+      aria-hidden="true"
+      data-logo-motion={animated || undefined}
+      data-logo-still={!animated || undefined}
+    >
+      {animated && (
+        <>
+          <defs>
+            <clipPath id="shield-interior">
+              <path d="M44 8 75 19v43L44 87 13 62V19Z" />
+            </clipPath>
+            <linearGradient id="shield-scan-light" x2="0" y2="1">
+              <stop stopColor="#83ffe0" stopOpacity="0" />
+              <stop offset="1" stopColor="#83ffe0" stopOpacity=".48" />
+            </linearGradient>
+          </defs>
+          <g clipPath="url(#shield-interior)">
+            <g className={styles.shieldScan}>
+              <rect
+                x="10"
+                width="68"
+                height="20"
+                fill="url(#shield-scan-light)"
+              />
+              <path d="M10 20h68" stroke="#c5ffed" strokeWidth="2" />
+            </g>
+          </g>
+        </>
+      )}
+      <path
+        d="M44 5 78 17v47L44 91 10 64V17Z"
+        stroke="#a7e6d7"
+        strokeWidth="6.5"
+        strokeLinejoin="round"
+      />
+      <path
+        className={styles.shieldCheck}
+        d="m28 47 11 13 22-29"
+        pathLength="1"
+        stroke="#a7e6d7"
+        strokeWidth="6.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }

@@ -44,19 +44,11 @@ jobs:
           npm ci
           npm run build
           test -s dist/index.html
-          tar -C dist -czf labeling-frontend-dist.tar.gz .
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: labeling-frontend-dist
-          path: labeling-frontend-dist.tar.gz
-          if-no-files-found: error
-          retention-days: 7
   deploy:
     needs: build
     if: github.repository == 'tssai-lab/tss-data-labeling' && github.ref == 'refs/heads/frontend'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     environment: labeling-production
     permissions:
       contents: read
@@ -68,14 +60,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: labeling-frontend-dist
-          path: release-input
-      - name: 解包已验证的前端产物
+          node-version: '20'
+          cache: npm
+      # 部署任务从同一提交重新构建，直接发布到服务器，不依赖 Actions 产物存储。
+      - name: 从当前提交构建部署文件
+        shell: bash
         run: |
-          mkdir -p dist
-          tar -xzf release-input/labeling-frontend-dist.tar.gz -C dist
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci
+          npm run build
+          test -s dist/index.html
       - name: 配置 SSH
         env:
           DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
@@ -117,7 +114,7 @@ jobs:
           # 先传资源，再切换入口；保留旧资源供已打开的页面继续加载。
           test -z "$(find dist -type l -print -quit)"
           ssh labeling-target 'test -d /var/www && test -f /var/www/index.html'
-          rsync -rltz --chmod=D755,F644 --delay-updates --exclude='/index.html' dist/ labeling-target:/var/www/
+          rsync -rltpz --chmod=D755,F644 --delay-updates --exclude='/index.html' dist/ labeling-target:/var/www/
           remote_index="/var/tmp/tss-frontend-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.html"
           digest="$(sha256sum dist/index.html | cut -d ' ' -f1)"
           scp dist/index.html "labeling-target:$remote_index"

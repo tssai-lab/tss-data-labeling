@@ -4,6 +4,7 @@ import { describeLabelingError, labelingBlob, labelingJson, operationKey, post }
 import { collectPages, type NativeProject, type NativeSpec } from '@/services/nativeLabeling';
 import { formatDisplayDateTime } from '@/utils/formatDateTime';
 import OutcomeDetails from './OutcomeDetails';
+import { HelpHint } from './SpecSettingsUi';
 import { fileSizeName, sampleName } from './resultDisplay';
 import styles from './outcome.less';
 
@@ -38,6 +39,8 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
   busy: boolean;
 }) {
   const [scope, setScope] = useState('current');
+  const [exportOpen, setExportOpen] = useState(false);
+  const generating = useRef(false);
   const [name, setName] = useState('');
   const [formats, setFormats] = useState<any[]>([]);
   const [format, setFormat] = useState('');
@@ -87,6 +90,8 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
   }, [pending]);
 
   async function generate(): Promise<void> {
+    if (generating.current || !count || (current && !writable) || !formats.some((item) => item.name === format && item.enabled)) return;
+    generating.current = true;
     setError('');
     setNotice('');
     const body = current ? { name: name.trim() || undefined, format, includeOriginals }
@@ -97,11 +102,14 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
       const response = await post<any>(`/projects/${project.projectId}/${current ? 'deliveries' : 'exports'}`, body, attempt.current.key);
       attempt.current = undefined;
       setName('');
+      setExportOpen(false);
       setNotice(`导出任务已创建，包含 ${current ? response.snapshot.sampleCount : count} 个样本，可在交付记录中查看进度并下载。`);
       setReload((value) => value + 1);
       refresh();
     } catch (reason) {
       setError(describeLabelingError(reason));
+    } finally {
+      generating.current = false;
     }
   }
 
@@ -124,45 +132,34 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
         <Button type="text">项目更多操作</Button>
       </Dropdown>
     }>
-      {error && <Alert type="error" showIcon message={error} />}
+      {error && !exportOpen && <Alert type="error" showIcon message={error} />}
       {notice && <Alert type="success" showIcon message={notice} />}
       <div className={styles.scopeRow}>
         <label className={styles.scopeField}><span>导出范围</span>
-          <Select aria-label="导出范围" value={scope} disabled={busy} onChange={(value) => { setScope(value); setNotice(''); }} options={[
+          <Select aria-label="导出范围" value={scope} disabled={busy || exportOpen} onChange={(value) => { setScope(value); setNotice(''); }} options={[
             { value: 'current', label: '当前已确认结果' },
             ...orderedSnapshots.map((snapshot) => ({ value: snapshot.finalSnapshotId, label: displaySnapshotName(snapshot) })),
           ]} />
         </label>
-        <div className={styles.scopeCount}><strong>{count}</strong><span>个已确认样本</span></div>
+        <HelpHint text="仅导出已确认结果。每次导出保留一份可追溯的成果，内容未变化时复用已有版本。尚无确认结果时，请先在核查与重标中确认样本。" label="导出范围说明" />
         {!current && <Button onClick={() => setDetailId(scope)}>查看成果明细</Button>}
+        <span className={styles.exportAction} title={!count ? '暂无已确认结果，请先在核查与重标中确认样本。' : current && !writable ? '当前项目只读，可选择历史成果版本导出。' : undefined}>
+          <Button type="primary" disabled={busy || !count || (current && !writable)} onClick={() => setExportOpen(true)}>导出</Button>
+        </span>
       </div>
-      {current && <details className={styles.sampleDetails}><summary>查看已确认样本</summary>
-        <Table rowKey="sampleId" size="small" dataSource={confirmed} pagination={{ pageSize: 5, hideOnSinglePage: true }} columns={[
+      {current && <Table tableLayout="fixed" rowKey="sampleId" size="small" dataSource={confirmed} scroll={{ x: 600 }}
+        pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false,
+          showTotal: (total) => `共 ${total} 个样本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
+        locale={{ emptyText: '暂无已确认样本' }} columns={[
           { title: '样本', render: (_, row) => sampleName(row) },
-          { title: '来源规范', render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` },
-        ]} />
-      </details>}
-      {!count && <Typography.Paragraph type="secondary">暂无已确认结果，请先在“核查与重标”中确认样本。</Typography.Paragraph>}
-      <div className={styles.exportControls}>
-        <label className={styles.nameField}><span>导出格式</span>
-          <Select aria-label="导出格式" placeholder="请选择导出格式" value={format || undefined} disabled={busy || !formats.length} onChange={setFormat}
-            options={formats.map((item) => ({ value: item.name, label: formatNames[item.name] || item.title, disabled: !item.enabled }))} />
-        </label>
-        {current && <label className={styles.nameField}><span>成果名称（可选）</span>
-          <Input aria-label="成果名称（可选）" placeholder="留空自动命名" value={name} maxLength={120} disabled={busy} onChange={(event) => setName(event.target.value)} />
-        </label>}
-        <Button type="primary" className={styles.generateButton} loading={busy}
-          disabled={busy || !count || (current && !writable) || !formats.some((item) => item.name === format && item.enabled)}
-          onClick={() => void run(generate)}>生成导出包</Button>
-      </div>
-      <Checkbox checked={includeOriginals} disabled={busy} onChange={(event) => setIncludeOriginals(event.target.checked)}>包含原始数据集</Checkbox>
-      {includeOriginals && ['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType) && <p className={styles.fieldHelp}>原始文件按原样附带，可能包含同文件中的其他记录；仅标注结果限定为已确认样本。</p>}
-      <p className={styles.fieldHelp}>仅导出已确认结果。每次导出保留一份可追溯的成果，内容未变化时复用已有版本。</p>
+          { title: '来源规范', width: 150, render: (_, row) => `第 ${project.specVersions.find((spec) => spec.specVersionId === row.specVersionId)?.versionNo || '—'} 版` },
+        ]} />}
+
     </Card>
 
     <Card className={styles.panel} title="交付记录" extra={<Button disabled={busy} onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
-      <Table rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: true }}
-        locale={{ emptyText: '还没有交付记录，选择格式后点击“生成导出包”。' }} columns={[
+      <Table tableLayout="fixed" rowKey="exportId" size="small" dataSource={jobs} scroll={{ x: 850 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 条记录 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }}
+        locale={{ emptyText: '还没有交付记录，点击上方“导出”创建导出任务。' }} columns={[
           { title: '成果名称', render: (_, row) => (row.finalSnapshotIds || []).map((id: string) => {
             const snapshot = snapshots.find((item) => item.finalSnapshotId === id);
             return snapshot ? displaySnapshotName(snapshot) : '成果信息读取中';
@@ -188,14 +185,14 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
           </Space> },
         ]} />
       <details className={styles.historyDetails}><summary>历史成果版本（{orderedSnapshots.length}）</summary>
-        <Typography.Paragraph type="secondary">用于回看或重新导出历史成果；相同内容只保留一个版本。</Typography.Paragraph>
-        <Table rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, hideOnSinglePage: true }} columns={[
+        <HelpHint text="用于回看或重新导出历史成果；相同内容只保留一个版本。" label="历史成果说明" />
+        <Table tableLayout="fixed" rowKey="finalSnapshotId" size="small" dataSource={orderedSnapshots} scroll={{ x: 650 }} pagination={{ pageSize: 5, showSizeChanger: false, hideOnSinglePage: false, showTotal: (total) => `共 ${total} 个版本 · 共 ${Math.max(1, Math.ceil(total / 5))} 页` }} columns={[
           { title: '成果名称', render: (_, row) => displaySnapshotName(row) },
           { title: '样本数', dataIndex: 'sampleCount' },
           { title: '创建时间', dataIndex: 'createdAt', render: formatDisplayDateTime },
           { title: '操作', render: (_, row) => <Space wrap size={6}>
             <Button onClick={() => setDetailId(row.finalSnapshotId)}>查看明细</Button>
-            <Button onClick={() => { setScope(row.finalSnapshotId); setNotice('已选择历史成果，请在上方选择格式并生成导出包。'); }}>重新导出</Button>
+            <Button onClick={() => { setScope(row.finalSnapshotId); setNotice(''); setExportOpen(true); }}>重新导出</Button>
             <Button disabled={!writable || busy} onClick={() => { setRenameId(row.finalSnapshotId); setRenameName(row.name === '确认成果' ? '' : row.name || ''); }}>改名</Button>
             <Button danger disabled={!writable || busy} onClick={() => Modal.confirm({
               title: '删除成果版本？', content: '已有导出记录的成果版本不能删除。', okText: '删除', cancelText: '取消', okButtonProps: { danger: true },
@@ -209,6 +206,27 @@ export default function NativeOutcome({ project, reviews, snapshots, run, refres
         ]} />
       </details>
     </Card>
+    <Modal title="导出成果" open={exportOpen} okText="生成导出包" cancelText="取消"
+      confirmLoading={busy} closable={!busy} maskClosable={!busy} cancelButtonProps={{ disabled: busy }}
+      okButtonProps={{ disabled: busy || !count || (current && !writable) || !formats.some((item) => item.name === format && item.enabled) }}
+      onCancel={() => { if (!busy) setExportOpen(false); }} onOk={() => void run(generate)}>
+      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
+      <div className={styles.exportDialogFields}>
+        <div className={styles.dialogScope}><strong>{current ? '当前已确认结果' : selectedSnapshot ? displaySnapshotName(selectedSnapshot) : '历史成果'}</strong><span>{count} 个样本</span></div>
+        <label className={styles.nameField}><span>导出格式</span>
+          <Select aria-label="导出格式" placeholder="请选择导出格式" value={format || undefined} disabled={busy || !formats.length} onChange={setFormat}
+            options={formats.map((item) => ({ value: item.name, label: formatNames[item.name] || item.title, disabled: !item.enabled }))} />
+        </label>
+        {current && <label className={styles.nameField}><span>成果名称（可选）</span>
+          <Input aria-label="成果名称（可选）" placeholder="留空自动命名" value={name} maxLength={120} disabled={busy} onChange={(event) => setName(event.target.value)} />
+        </label>}
+        <div className={styles.dialogOption}>
+          <Checkbox checked={includeOriginals} disabled={busy} onChange={(event) => setIncludeOriginals(event.target.checked)}>包含原始数据集</Checkbox>
+          <HelpHint text={['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType) ? '原始文件按原样附带，可能包含同文件中的其他记录；仅标注结果限定为已确认样本。' : '导出包中同时附带原始数据集文件。'} label="原始数据集说明" />
+        </div>
+        <div className={styles.dialogOption}><span>成果版本规则</span><HelpHint text="仅导出已确认结果。每次导出保留一份可追溯的成果，内容未变化时复用已有版本。" /></div>
+      </div>
+    </Modal>
     <Modal title="修改成果名称" open={!!renameId} okText="保存名称" cancelText="取消" okButtonProps={{ disabled: !renameName.trim(), loading: busy }} onCancel={() => setRenameId('')}
       onOk={() => void run(async () => {
         await labelingJson(`/final-snapshots/${renameId}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': operationKey() }, body: JSON.stringify({ name: renameName.trim() }) });

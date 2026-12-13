@@ -1,10 +1,12 @@
-import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import AiPromptField, { validateAiPrompt } from './AiPromptField';
+import { LabelDefinitionEditor } from './LabelDefinitionEditor';
+import { CompletionRule, InlineHeading, SpecSaveButton, SpecSection, specificationVersionNote } from './SpecSettingsUi';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
-import AiPromptField, { validateAiPrompt } from './AiPromptField';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
-import { timeSeriesBusinessPresets } from './timeSeriesBusinessPresets';
+import BusinessTemplatePicker from './BusinessTemplatePicker';
 
 type Label = { id: string; name: string };
 
@@ -74,7 +76,12 @@ export default function TimeSeriesWindowSpecSettings({
         schemaVersion: 'time-series-window-v2',
         labels: labels.map((label) => ({ ...label, name: label.name.trim() })),
         instructions,
-        editorConfig: { ...version?.editorConfig, configVersion: 1, aiPrompt: aiPrompt.trim(), completion: { ...version?.editorConfig?.completion, allowEmpty } },
+        editorConfig: {
+          ...version?.editorConfig,
+          configVersion: 1,
+          aiPrompt: aiPrompt.trim(),
+          completion: { ...version?.editorConfig?.completion, allowEmpty },
+        },
       }, operationKey());
       dirty.current = false;
       refresh(saved.specVersionId);
@@ -95,51 +102,36 @@ export default function TimeSeriesWindowSpecSettings({
     <Card title="标注设置">
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
         {locked ? <Alert type="info" showIcon message="当前项目只读" description="标注规范仅供查看，不能修改。" /> : (
-          <div>
-            <Typography.Text strong>配置本项目的标注规范</Typography.Text>
-            <Typography.Paragraph type="secondary">新规范使用平台自有的时序窗口格式和编辑器。旧版 Label Studio XML 规范已停用，不再提供查看或编辑入口。</Typography.Paragraph>
+          <SpecSection>
+            <InlineHeading title="配置标注规范" description={specificationVersionNote} />
             <Space>
               <Typography.Text>正在编辑</Typography.Text>
               <Select aria-label="选择要编辑的规范版本" style={{ minWidth: 180 }} value={version?.specVersionId} placeholder="尚未保存规范" disabled={!specVersions.length} onChange={onVersionChange}
                 options={specVersions.filter((item) => item.schemaVersion !== 'label-studio-v1').map((item) => ({ value: item.specVersionId, label: `第 ${item.versionNo} 版` }))} />
             </Space>
-          </div>
+          </SpecSection>
         )}
 
-        {!locked && <section>
-          <Typography.Title level={5}>业务模板（可选）</Typography.Title>
-          <Typography.Paragraph type="secondary">模板预填标签和说明；标签、说明都可以继续修改。</Typography.Paragraph>
-          <Space wrap align="start">
-            {timeSeriesBusinessPresets.map((preset) => (
-              <Card key={preset.id} size="small" title={preset.name} style={{ width: 330 }}>
-                <Typography.Paragraph type="secondary">适用于站点日能耗数据，查看一天的小时变化并标记异常。</Typography.Paragraph>
-                <Typography.Paragraph>{preset.labels.map((label) => label.name).join('、')}</Typography.Paragraph>
-                <Button type={presetId === preset.id ? 'default' : 'primary'} block disabled={presetId === preset.id} onClick={() => {
-                  updateLabels(preset.labels.map((label) => ({ ...label })));
-                  setInstructions(preset.instructions);
-                  setPresetId(preset.id);
-                }}>{presetId === preset.id ? '已应用' : '使用此模板'}</Button>
-              </Card>
-            ))}
-            <Card size="small" title="自行配置" style={{ width: 330 }}>
-              <Typography.Paragraph type="secondary">从空白标签和说明开始设置。</Typography.Paragraph>
-              <Button onClick={() => { updateLabels([]); setInstructions(''); }}>清空预设</Button>
-            </Card>
-          </Space>
-        </section>}
-
-        {error && <Alert type="error" showIcon message={error} />}
-        <section>
-          <Typography.Title level={5}>窗口标签</Typography.Title>
-          <Space direction="vertical" style={{ width: '100%' }}>
-            {labels.map((label, index) => <Space key={label.id}>
-              <Input aria-label={`窗口标签 ${index + 1}`} value={label.name} disabled={locked || saving}
-                onChange={(event) => updateLabels(labels.map((item) => item.id === label.id ? { ...item, name: event.target.value } : item))} />
-              <Button disabled={locked || saving} onClick={() => updateLabels(labels.filter((item) => item.id !== label.id))}>删除</Button>
-            </Space>)}
-          </Space>
-          <Button style={{ marginTop: 12 }} disabled={locked || saving} onClick={() => updateLabels([...labels, { id: `label-${operationKey()}`, name: '' }])}>添加标签</Button>
-        </section>
+        <BusinessTemplatePicker
+          project={project} samples={samples}
+          templateId={version?.templateId || project.templateId || 'time-series-window'}
+          templateVersion={version?.templateVersion || project.templateVersion || '2.0.0'}
+          selectedId={presetId} disabled={locked || saving}
+          hasUnsavedChanges={() => dirty.current}
+          onApply={(preset) => {
+            setLabels(preset.labels.map((label) => ({ ...label })));
+            setInstructions(preset.instructions); setAllowEmpty(!!preset.completion?.allowEmpty);
+            setPresetId(preset.id); dirty.current = true;
+          }}
+          onClear={() => {
+            setLabels([]); setInstructions(''); setAllowEmpty(false); setPresetId(undefined);
+            dirty.current = true;
+          }}
+        />
+        <SpecSection>
+          <InlineHeading title="保存新规范" description="修改标签和标注说明后，保存为新的规范版本。" hover />
+          <LabelDefinitionEditor title="窗口标签" labels={labels} disabled={locked || saving}
+            createId={() => `label-${operationKey()}`} onChange={updateLabels} />
 
         <section>
           <Typography.Title level={5}>标注说明</Typography.Title>
@@ -147,14 +139,11 @@ export default function TimeSeriesWindowSpecSettings({
             onChange={(event) => { dirty.current = true; setInstructions(event.target.value); setPresetId(undefined); }} />
           <AiPromptField value={aiPrompt} instructions={instructions} disabled={locked || saving}
             error={aiPromptError} onChange={(value) => { dirty.current = true; setAiPrompt(value); }} />
-          <Space direction="vertical" style={{ marginTop: 12 }}>
-            <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
-          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
-          </Space>
+          <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => { dirty.current = true; setAllowEmpty(checked); }} />
         </section>
 
-        {!locked && <Button type="primary" disabled={!valid || !!aiPromptError || saving || unchanged} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
-        {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
+        {!locked && <SpecSaveButton valid={valid && !aiPromptError} validationMessage={aiPromptError} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
+        </SpecSection>
 
         <section>
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
