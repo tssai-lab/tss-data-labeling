@@ -77,10 +77,11 @@ class RecordWorkflowIntegrationTest {
         var entityLabels = List.of(Map.of("id", "person", "name", "人物"));
         var labels = relation ? List.of(Map.of("id", "works_for", "name", "任职于")) : entityLabels;
         String guidelines = relation ? "标注人物任职于组织的关系。" : "只在 description 字段中标注人物。";
+        String aiPrompt = "按模型指令判断 {{sample}}，使用 {{labels}}。";
         String spec = postApi(base + "/spec-versions", Map.of("taskType", taskType,
                 "schemaVersion", relation ? "semi-structured-relation-result-v1" : "structured-entity-result-v1",
                 "labels", labels, "instructions", guidelines,
-                "editorConfig", Map.of("entityLabels", entityLabels, "validation", Map.of())), 201).path("specVersionId").asText();
+                "editorConfig", Map.of("entityLabels", entityLabels, "validation", Map.of(), "aiPrompt", aiPrompt)), 201).path("specVersionId").asText();
         String admin = taskType.toLowerCase(Locale.ROOT) + "-ai-admin";
         mvc.perform(get(API + "/me").header("Authorization", "Bearer " + admin)).andExpect(status().isOk());
         db.update("INSERT INTO actor_role_grant(actor_id,role_code) SELECT id,'LABELING_ADMIN' FROM actor WHERE identity_user_id=? ON CONFLICT DO NOTHING", admin);
@@ -96,12 +97,17 @@ class RecordWorkflowIntegrationTest {
         String execution = postApi(base + "/publication-groups", Map.of("specVersionId", spec, "selectionId", selection,
                 "human", false, "reopenAccepted", false, "connectionIds", List.of(connection)), 201)
                 .at("/executions/0/executionId").asText();
+        postApi(base + "/spec-versions", Map.of("taskType", taskType,
+                "schemaVersion", relation ? "semi-structured-relation-result-v1" : "structured-entity-result-v1",
+                "labels", labels, "instructions", guidelines,
+                "editorConfig", Map.of("entityLabels", entityLabels, "validation", Map.of(), "aiPrompt", "另一版提示词")), 201);
         String workerBase = "/internal/labeling/v1/executions";
         var claim = json.readTree(mvc.perform(post(workerBase + "/claim?onlineModels=true")
                 .header("X-Worker-Key", credential)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
         assertEquals(execution, claim.path("executionId").asText());
         assertEquals(template, claim.path("templateId").asText());
         assertEquals(guidelines, claim.path("specInstructions").asText());
+        assertEquals(aiPrompt, claim.at("/editorConfig/aiPrompt").asText());
         long generation = claim.path("generation").asLong();
         String workerExecution = workerBase + "/" + execution;
         mvc.perform(get(workerExecution + "/samples/" + sample + "/data?generation=" + generation)

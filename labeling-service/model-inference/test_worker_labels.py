@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import prelabel
-from worker import Worker, binding_for
+from worker import Worker, binding_for, prompt_content
 import online_model
 
 
@@ -19,6 +19,62 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
+    def test_copied_prompt_receives_automatic_context_and_legacy_requests_are_preserved(self):
+        defaults = {"task": "返回标签 ID", "guidelines": "标注说明", "labels": ["ok"]}
+        for editor_config in ({}, {"aiPrompt": "  "}):
+            self.assertEqual(json.loads(prompt_content({"editorConfig": editor_config}, defaults,
+                                                        sample="样本", labels=["ok"])), defaults)
+        execution = {"editorConfig": {"aiPrompt": "标注说明"}}
+        self.assertEqual(json.loads(prompt_content(execution, defaults, sample="样本", labels=["ok"])), {
+            "instructions": "标注说明", "sample": "样本", "labels": ["ok"],
+            "output_contract": {"task": "返回标签 ID"},
+        })
+        execution["onlineModel"] = {"protocol": "prediction-v1"}
+        execution["editorConfig"]["aiPrompt"] = "另写指令"
+        self.assertEqual(json.loads(prompt_content(execution, defaults, sample="样本", labels=["ok"])),
+                         {**defaults, "guidelines": "另写指令"})
+
+    def test_custom_ai_prompt_reaches_each_native_model_request(self):
+        record = {"person": "张三", "description": "张三任职于星河科技", "company": "星河科技"}
+        cases = [
+            ("image", "classify_image", {"inputFormat": "image", "url": "/internal/labeling/v1/sample/file?generation=1"},
+             {"labelId": "ok", "confidence": 0.8}, "labelId", "image is attached"),
+            ("timeseries", "annotate_time_series", {"inputFormat": "time-series-window-input-v2",
+             "series": {"time": [0, 1000], "value": [2, 3]}},
+             {"windows": [{"startIndex": 0, "endIndex": 1, "labelId": "ok"}]}, "windows", "series"),
+            ("structured", "extract_structured_entities", {"inputFormat": "structured-record-input-v1", "record": record},
+             {"entities": [{"path": "/person", "text": "张三", "occurrence": 1, "labelId": "ok"}]}, "entities", "/person"),
+            ("semi-structured", "extract_relations", {"inputFormat": "semi-structured-document-input-v1", "record": record},
+             {"entities": [], "relations": [{"from": "/person", "to": "/company", "labelId": "ok"}]}, "relations", "/company"),
+        ]
+        for mode, method, data, answer, expected_result, sample_text in cases:
+            with self.subTest(mode=mode):
+                worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": mode})
+                worker.call = Mock(return_value=data)
+                image = io.BytesIO(b"fixture image")
+                image.headers = Message()
+                image.headers["Content-Type"] = "image/png"
+                worker.request = Mock(return_value=image)
+                execution = {"onlineModel": {"protocol": "openai-chat"}, "labels": [{"id": "ok", "name": "目标"}],
+                             "specInstructions": "人工说明", "instructions": "本轮说明",
+                             "editorConfig": {"aiPrompt": "自定义指令 {{sample}} {{labels}} {{output_contract}}"}}
+                with patch.object(online_model, "predict", return_value=answer) as predict:
+                    result, confidence = getattr(worker, method)("/sample", {"generation": 1}, execution)
+                content = predict.call_args.args[1]["messages"][0]["content"]
+                if isinstance(content, list):
+                    self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+                    content = content[0]["text"]
+                sent = json.loads(content)
+                self.assertEqual(set(sent), {"instructions", "batchNotes"})
+                self.assertIn("自定义指令", sent["instructions"])
+                self.assertIn(sample_text, sent["instructions"])
+                self.assertIn('"id": "ok"', sent["instructions"])
+                self.assertIn(expected_result, sent["instructions"])
+                self.assertNotIn("人工说明", content)
+                self.assertEqual(sent["batchNotes"], "本轮说明")
+                self.assertEqual(confidence, answer.get("confidence"))
+                self.assertTrue(result)
+
     def test_relation_worker_writes_field_and_entity_endpoints(self):
         execution_id, sample_id = uuid4(), uuid4()
         root = f"/executions/{execution_id}"

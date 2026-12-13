@@ -476,8 +476,15 @@ class ImportIntegrationTest {
     @Test void onlineConnectionIsVisibleButOnlyOnlineWorkerClaimsItsFrozenConfiguration() throws Exception {
         JsonNode draft = taskPlan(1);
         String project = draft.path("projectId").asText();
-        String spec = draft.path("specVersionId").asText();
         String base = "/projects/" + project;
+        String aiPrompt = "检查图片并使用 {{labels}} 分类。";
+        var labels = List.of(Map.of("id", "normal", "name", "正常"));
+        taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
+                        "editorConfig", Map.of("aiPrompt", "  ")), 422);
+        String spec = taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
+                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 201).path("specVersionId").asText();
         String credential = UUID.randomUUID().toString();
         String workerId = agent("IMAGE_CLASSIFICATION", credential,
                 Map.of("onlineTemplates", List.of("image-classification@1.0.0")));
@@ -522,6 +529,7 @@ class ImportIntegrationTest {
             assertEquals(execution.path("executionId"), claim.path("executionId"));
             assertEquals("fixture-model", claim.path("onlineModel").path("model").asText());
             assertEquals(spec, claim.path("specVersionId").asText());
+            assertEquals(aiPrompt, claim.at("/editorConfig/aiPrompt").asText());
             String executionId = claim.path("executionId").asText();
             long generation = claim.path("generation").asLong();
             String providerRequestId = UUID.randomUUID().toString();
@@ -545,6 +553,7 @@ class ImportIntegrationTest {
             assertEquals(connectionId, retried.path("connectionId").asText());
             var retryClaim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
             assertEquals(claim.path("onlineModel"), retryClaim.path("onlineModel"));
+            assertEquals(aiPrompt, retryClaim.at("/editorConfig/aiPrompt").asText());
             String retryPath = "/executions/" + retryClaim.path("executionId").asText();
             long retryGeneration = retryClaim.path("generation").asLong();
             for (var item : items) {
@@ -2672,10 +2681,12 @@ class ImportIntegrationTest {
         processQueue();
         String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
                 .path("items").get(0).path("sampleId").asText();
+        String aiPrompt = "根据采样点判断异常波动，使用 {{output_contract}}。";
         String spec = taskPost("/projects/" + project + "/spec-versions", "owner",
                 UUID.randomUUID().toString(), Map.of("taskType", "TIME_SERIES",
                         "schemaVersion", "time-series-window-v2",
-                        "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动"))), 201)
+                        "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动")),
+                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 201)
                 .path("specVersionId").asText();
         String credential = UUID.randomUUID().toString();
         agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("time-series-window@2.0.0")));
@@ -2696,6 +2707,7 @@ class ImportIntegrationTest {
         assertEquals(1, claim.path("sampleProgressVersion").asInt());
         long generation = claim.path("generation").asLong();
         assertEquals("time-series-window-v2", claim.path("resultFormat").asText());
+        assertEquals(aiPrompt, claim.at("/editorConfig/aiPrompt").asText());
         var items = worker("GET", "/executions/" + executionId + "/items?generation=" + generation,
                 credential, null, 200);
         assertEquals("time-series-window-input-v2", items.at("/items/0/inputFormat").asText());
