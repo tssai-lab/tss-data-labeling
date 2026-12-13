@@ -912,13 +912,15 @@ WHERE si.submission_id=? AND si.sample_id=? AND s.project_id=? AND s.spec_versio
     private void checkClaimConflict(UUID project, List<UUID> sampleIds, UUID groupId, UUID exceptRoundId) {
         Set<UUID> wanted = new HashSet<>(sampleIds);
         var claimed = db.queryForList(
-                        """
-SELECT c.sample_id FROM sample_work_claim c JOIN publication_round r ON r.id=c.round_id
+                        "SELECT " + com.tss.labeling.review.ResultScopeService.BUSY_CLAIM_COLUMNS + """
+ FROM sample_work_claim c JOIN publication_round r ON r.id=c.round_id
 WHERE r.status='OPEN' AND c.project_id=?
   AND (?::uuid IS NULL OR r.publication_group_id IS DISTINCT FROM ?::uuid)
   AND (?::uuid IS NULL OR r.id<>?::uuid)
 """, project, groupId, groupId, exceptRoundId, exceptRoundId);
-        for (var row : claimed) if (wanted.contains((UUID) row.get("sample_id"))) throw error(409,"SAMPLE_BUSY","所选样本存在进行中的轮次");
+        var conflicts = claimed.stream().filter(row -> wanted.contains((UUID) row.get("sample_id"))).toList();
+        if (!conflicts.isEmpty()) throw error(409, "SAMPLE_BUSY",
+                com.tss.labeling.review.ResultScopeService.busyMessage(conflicts));
     }
 
     private String computedStatus(UUID id) {

@@ -193,7 +193,7 @@ FROM spec_version WHERE id=?
         try{after=cursor==null?new UUID(0,0):UUID.fromString(cursor);}
         catch(IllegalArgumentException ex){throw error(400,"INVALID_CURSOR","游标无效");}
         var rows=db.queryForList(
-                        "SELECT s.id AS \"submissionId\",s.assignment_id AS \"assignmentId\",s.package_id"
+                        "SELECT s.id AS \"submissionId\",s.spec_version_id AS \"specVersionId\",s.assignment_id AS \"assignmentId\",s.package_id"
                             + " AS \"packageId\",s.submitted_by AS \"submittedBy\",COALESCE(a.display_name,a.identity_user_id)"
                             + " AS \"submittedByName\",s.annotator_provider_id AS \"annotatorProviderId\","
                             + "s.annotator_provider_version AS \"annotatorProviderVersion\",s.annotator_type AS \"annotatorType\","
