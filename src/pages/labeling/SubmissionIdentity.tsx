@@ -1,5 +1,5 @@
 import { Typography } from 'antd';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 
 type Identity = {
   submittedBy?: string;

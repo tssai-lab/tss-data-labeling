@@ -1,3 +1,4 @@
+import { completePagination, specVersionName } from './presentation';
 import {
   ArrowRightOutlined,
   CheckOutlined,
@@ -288,7 +289,7 @@ export default function AiExecutionShowcase({
           </span>
           <span className={ui.modelName}>
             {modelName}
-            <b>规范 v{versionNo || '—'}</b>
+            <b>{specVersionName(versionNo)}</b>
           </span>
         </div>
         <div className={ui.missionBody}>
@@ -630,11 +631,7 @@ export default function AiExecutionShowcase({
           <Table<DemoResult>
             rowKey={(row) => row.sample.sampleId}
             dataSource={results}
-            pagination={
-              results.length > 8
-                ? { pageSize: 8, showSizeChanger: false }
-                : false
-            }
+            pagination={completePagination(8, '个样本')}
             locale={{
               emptyText: running
                 ? 'AI 正在处理样本，候选结果将在这里逐步出现。'

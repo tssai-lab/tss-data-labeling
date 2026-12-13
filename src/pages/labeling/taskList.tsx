@@ -1,3 +1,5 @@
+import { loadedPagination } from './presentation';
+import { DisabledAction, HelpHint } from './SpecSettingsUi';
 import { history, useLocation } from '@umijs/max';
 import {
   Alert,
@@ -17,7 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { describeLabelingError, operationKey } from '@/services/labeling';
 import type { Assignment, Package } from '@/services/labelingTasks';
 import { tasks } from '@/services/labelingTasks';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import MySubmissions from './MySubmissions';
 import StatusBadge from './StatusBadge';
 import useOwnerAction from './useOwnerAction';
@@ -47,6 +49,7 @@ export default function TaskList() {
   const keys = useRef(new Map<string, string>());
   const version = useRef(0);
   const loadVersion = useRef(0);
+  const [pageNumber, setPageNumber] = useState(1);
   const poolPageCount = Math.ceil(rows.length / poolPageSize);
   const visibleRows = mine
     ? filter ? rows.filter((row) => row.status === filter) : rows
@@ -62,6 +65,7 @@ export default function TaskList() {
       if (mine) {
         const page = await tasks.mine(next);
         if (!isCurrent()) return;
+        if (!next) setPageNumber(1);
         setRows((old) => next ? [...old, ...page.items] : page.items);
         setCursor(page.nextCursor);
       } else {
@@ -99,6 +103,8 @@ export default function TaskList() {
     setRows([]);
     setCursor(null);
     setPoolPage(1);
+    setFilter(undefined);
+    setPageNumber(1);
     setCanAnnotate(false);
     setClaiming('');
     void tasks
@@ -208,32 +214,6 @@ export default function TaskList() {
         >
           {mine && (
             <Space className={ui.taskListToolbar} wrap>
-              <Select
-                aria-label="本人任务状态筛选"
-                allowClear
-                value={filter}
-                onChange={setFilter}
-                placeholder="全部任务状态"
-                style={{ width: 180 }}
-                options={[
-                  'CLAIMED',
-                  'IN_PROGRESS',
-                  'SUBMITTED',
-                  'RELEASED',
-                  'REVOKED',
-                ].map((value) => ({
-                  value,
-                  label: (
-                    {
-                      CLAIMED: '已领取',
-                      IN_PROGRESS: '标注中',
-                      SUBMITTED: '已交回',
-                      RELEASED: '已释放',
-                      REVOKED: '已撤销',
-                    } as Record<string, string>
-                  )[value],
-                }))}
-              />
               <Input.Search
                 aria-label="已知提交编号"
                 placeholder="输入提交编号查看结果"
@@ -248,9 +228,7 @@ export default function TaskList() {
                 enterButton="查看提交"
                 style={{ width: 380, maxWidth: '100%' }}
               />
-              <Typography.Text type="secondary">
-                状态筛选只作用于当前已加载的任务
-              </Typography.Text>
+
             </Space>
           )}
           <Table<Row>
@@ -259,7 +237,12 @@ export default function TaskList() {
             }
             dataSource={visibleRows}
             loading={busy}
-            pagination={false}
+            pagination={mine ? { ...loadedPagination(rows.length, !!cursor), current: pageNumber } : false}
+            onChange={(pagination, filters, _sorter, extra) => {
+              if (!mine) return;
+              setFilter(filters.status?.[0] ? String(filters.status[0]) : undefined);
+              setPageNumber(extra.action === 'filter' ? 1 : pagination.current || 1);
+            }}
             locale={{
               emptyText: (
                 <Empty
@@ -318,8 +301,16 @@ export default function TaskList() {
                     { title: '轮次', dataIndex: 'roundId', ellipsis: true },
                     { title: '席位', dataIndex: 'slotNo' },
                     {
-                      title: '状态',
+                      title: <Space size={6}>状态<HelpHint text="状态筛选只作用于当前已加载的任务；可继续加载更多记录。" label="状态筛选说明" /></Space>,
+                      key: 'status',
                       dataIndex: 'status',
+                      filterMultiple: false,
+                      filteredValue: filter ? [filter] : null,
+                      filters: [
+                        { text: '已领取', value: 'CLAIMED' }, { text: '标注中', value: 'IN_PROGRESS' },
+                        { text: '已交回', value: 'SUBMITTED' }, { text: '已释放', value: 'RELEASED' },
+                        { text: '已撤销', value: 'REVOKED' },
+                      ],
                       render: (value: string) => (
                         <StatusBadge status={value}>
                           {(
@@ -327,6 +318,7 @@ export default function TaskList() {
                               CLAIMED: '已领取',
                               IN_PROGRESS: '标注中',
                               SUBMITTED: '已交回 · 待需求方审核',
+                              RELEASED: '已释放', REVOKED: '已撤销',
                             } as Record<string, string>
                           )[value]}
                         </StatusBadge>
@@ -399,19 +391,19 @@ export default function TaskList() {
                     {
                       title: '操作',
                       render: (_, row) => (
+                        <DisabledAction reason={busy ? '正在读取任务。' : !canAnnotate ? '当前账号没有标注资格。' : claiming ? '正在领取任务，请稍候。' : !row.remainingSlots ? '该任务包暂无空余席位。' : undefined}>
                         <Button
                           type="primary"
                           loading={claiming === (row.roundId || row.packageId)}
                           disabled={
-                            !canAnnotate ||
-                              busy ||
+                            busy || !canAnnotate ||
                             Boolean(claiming) ||
                             !row.remainingSlots
                           }
                           onClick={() => void claim(row)}
                         >
                           领取任务包
-                        </Button>
+                        </Button></DisabledAction>
                       ),
                     },
                   ]

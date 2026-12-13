@@ -6,7 +6,7 @@ import type { LiveExecution } from './labelingOwner';
 export type GroupExecution = LiveExecution & { agentConfigId: string };
 export type PublicationReceipt = {
   publicationGroupId: string; selectionId: string; specVersionId: string; sampleCount: number;
-  sampleIds?: string[]; humanStatus?: string;
+  sampleIds?: string[]; humanStatus?: string; createdAt?: string; createdByName?: string; intent?: string;
   humanPlan: { packages: { packageId: string; sampleCount: number }[] } | null;
   executions: GroupExecution[];
 };

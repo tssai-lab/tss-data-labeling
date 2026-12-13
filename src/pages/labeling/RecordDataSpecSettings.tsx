@@ -1,3 +1,5 @@
+import AiPromptField, { validateAiPrompt } from './AiPromptField';
+import { specVersionName } from './presentation';
 import BusinessTemplatePicker from './BusinessTemplatePicker';
 import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -34,6 +36,7 @@ export default function RecordDataSpecSettings({
   // 仅恢复已保存的配置；旧结构化规范可能只在 labels 中保存实体类型。
   const savedEntities = version?.editorConfig?.entityLabels ?? (structured ? version?.labels : undefined) ?? [];
   const [instructions, setInstructions] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [sampleId, setSampleId] = useState('');
   const [presetId, setPresetId] = useState<string>();
@@ -53,6 +56,7 @@ export default function RecordDataSpecSettings({
     setEntities(savedEntities.map(({ id, name }) => ({ id, name })));
     setRelations(structured ? [] : (version?.labels || []).map(({ id, name }) => ({ id, name })));
     setInstructions(version?.instructions || '');
+    setAiPrompt(version?.editorConfig?.aiPrompt || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setError('');
     setPresetId(undefined);
@@ -69,13 +73,15 @@ export default function RecordDataSpecSettings({
     setLabels(next);
   };
   const normalizedLabels = (items: Label[]) => items.map(({ id, name }) => ({ id, name: name.trim() }));
+  const aiPromptError = validateAiPrompt(aiPrompt);
   const unchanged = !!version && instructions === (version.instructions || '') &&
+    aiPrompt.trim() === (version.editorConfig?.aiPrompt || '').trim() &&
     allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
     JSON.stringify(normalizedLabels(labels)) === JSON.stringify(normalizedLabels(version.labels)) &&
     JSON.stringify(normalizedLabels(entities)) ===
       JSON.stringify(normalizedLabels(savedEntities));
   const save = async () => {
-    if (locked || saving || !valid || unchanged) return;
+    if (locked || saving || !valid || !!aiPromptError || unchanged) return;
     setSaving(true);
     setError('');
     try {
@@ -87,10 +93,12 @@ export default function RecordDataSpecSettings({
         labels: labels.map((label) => ({ ...label, name: label.name.trim() })),
         instructions,
         editorConfig: {
+          ...version?.editorConfig,
+          aiPrompt: aiPrompt.trim(),
           configVersion: 1,
           entityLabels: entities.map((label) => ({ ...label, name: label.name.trim() })),
-          validation: { schema: {}, fieldMapping: {}, blockOnErrors: false },
-          completion: { allowEmpty },
+          validation: version?.editorConfig?.validation ?? { schema: {}, fieldMapping: {}, blockOnErrors: false },
+          completion: { ...version?.editorConfig?.completion, allowEmpty },
         },
       }, operationKey());
       dirty.current = false;
@@ -112,7 +120,7 @@ export default function RecordDataSpecSettings({
             <Space>
               <Typography.Text>正在编辑</Typography.Text>
               <Select aria-label="选择要编辑的规范版本" style={{ minWidth: 180 }} value={version?.specVersionId} placeholder="尚未保存规范" disabled={!specVersions.length} onChange={onVersionChange}
-                options={specVersions.filter((item) => item.schemaVersion === resultFormat).map((item) => ({ value: item.specVersionId, label: `第 ${item.versionNo} 版` }))} />
+                options={specVersions.filter((item) => item.schemaVersion === resultFormat).map((item) => ({ value: item.specVersionId, label: specVersionName(item.versionNo) }))} />
             </Space>
           </SpecSection>
         )}
@@ -148,9 +156,11 @@ export default function RecordDataSpecSettings({
           </Card>}
         <Card size="small" title="标注说明">
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
+          <AiPromptField value={aiPrompt} instructions={instructions} disabled={locked || saving}
+            error={aiPromptError} onChange={(value) => { dirty.current = true; setAiPrompt(value); }} />
           <CompletionRule checked={allowEmpty} disabled={locked || saving} onChange={(checked) => { dirty.current = true; setAllowEmpty(checked); }} />
         </Card>
-        {!locked && <SpecSaveButton valid={valid} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
+        {!locked && <SpecSaveButton valid={valid && !aiPromptError} validationMessage={aiPromptError} unchanged={unchanged} saving={saving} onSave={() => void save()} />}
         </SpecSection>
 
         <Card title={structured ? '实体抽取界面预览' : '关系标注界面预览'}>

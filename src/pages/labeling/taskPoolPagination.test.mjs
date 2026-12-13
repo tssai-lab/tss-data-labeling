@@ -31,6 +31,7 @@ async function setup(pool, options = {}) {
     } },
     '@/utils/formatDateTime': { formatDisplayDateTime: (value) => value },
     './MySubmissions': { default: 'MySubmissions' }, './StatusBadge': { default: 'StatusBadge' },
+    './SpecSettingsUi': { DisabledAction: 'DisabledAction', HelpHint: 'HelpHint' },
     './useOwnerAction': { default: () => ({ run: async (_name, _body, action) => action('release-key') }) },
     './WorkspaceLayout': { default: 'WorkspaceLayout' }, './SectionPageHeader': { default: 'SectionPageHeader' },
     './workspaceUi.less': { default: {} },
@@ -49,6 +50,7 @@ test('读齐列表后立即显示全部页码，可直接跳到尚未访问的�
   const { r, calls } = await setup((cursor, size) => response(rows, cursor, size));
   try {
     assert.equal(currentPage(r), 1);
+    assert.equal(table(r).pagination, false);
     assert.equal(table(r).dataSource.length, 20);
     assert.equal(control(r, '任务广场页码').props.options.length, 8);
     assert.ok(r.nodes('Text').some((node) => text(node) === '共 145 个任务包 · 共 8 页'));
@@ -167,7 +169,8 @@ test('第二页领取任务使用该行轮次，领取期间不能翻页，成�
   try {
     await click(r, '任务广场下一页');
     const row = table(r).dataSource[0];
-    const claim = table(r).columns.find((column) => column.title === '操作').render(undefined, row);
+    const action = table(r).columns.find((column) => column.title === '操作').render(undefined, row);
+    const claim = action.props.children[0];
     assert.equal(claim.props.disabled, false);
     claim.props.onClick(); r.render();
     assert.deepEqual(claims, [{ id: 'round-20', key: 'claim-key' }]);
@@ -187,9 +190,36 @@ test('切到我的任务不受迟到的任务广场响应影响，并保留原�
     location.pathname = '/labeling/assignments'; r.render(); await flushHooks(); r.render();
     resolvePool({ items: entries(20), nextCursor: 'offset:20' }); await flushHooks(); r.render();
     assert.equal(table(r).dataSource[0].assignmentId, 'mine-1');
+    assert.equal(table(r).pagination.current, 1);
     assert.equal(control(r, '任务广场页码'), undefined);
     r.nodes('Button').find((node) => text(node) === '加载更多').props.onClick(); await flushHooks(); r.render();
     assert.deepEqual(Array.from(table(r).dataSource, (row) => row.assignmentId), ['mine-1', 'mine-2']);
+  } finally { r.dispose(); }
+});
+
+test('我的任务保留分页及表头状态筛选，刷新回到第一页', async () => {
+  const rows = Array.from({ length: 15 }, (_, index) => ({
+    assignmentId: `mine-${index}`, status: index < 12 ? 'CLAIMED' : 'SUBMITTED',
+  }));
+  const { r, location } = await setup(() => ({ items: [], nextCursor: null }), {
+    mine: async () => ({ items: rows, nextCursor: null }),
+  });
+  try {
+    location.pathname = '/labeling/assignments'; r.render(); await flushHooks(); r.render();
+    table(r).onChange({ current: 2 }, {}, undefined, { action: 'paginate' }); r.render();
+    assert.equal(table(r).pagination.current, 2);
+    table(r).onChange({ current: 2 }, { status: ['SUBMITTED'] }, undefined, { action: 'filter' }); r.render();
+    assert.equal(table(r).pagination.current, 1);
+    assert.equal(table(r).dataSource.length, 3);
+    assert.ok(table(r).dataSource.every((row) => row.status === 'SUBMITTED'));
+    assert.deepEqual(Array.from(table(r).columns.find((column) => column.key === 'status').filteredValue), ['SUBMITTED']);
+    table(r).onChange({ current: 1 }, { status: null }, undefined, { action: 'filter' }); r.render();
+    assert.equal(table(r).dataSource.length, 15);
+    table(r).onChange({ current: 2 }, {}, undefined, { action: 'paginate' }); r.render();
+    r.nodes('Card')[0].props.extra.props.onClick(); await flushHooks(); r.render();
+    assert.equal(table(r).pagination.current, 1);
+    assert.equal(table(r).dataSource.length, 15);
+    assert.equal(control(r, '任务广场页码'), undefined);
   } finally { r.dispose(); }
 });
 

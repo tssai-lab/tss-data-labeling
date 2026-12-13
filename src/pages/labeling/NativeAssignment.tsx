@@ -24,7 +24,7 @@ import {
   operationKey,
   post,
 } from '@/services/labeling';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import styles from './annotationWorkspace.less';
 import HistoryAnnotation from './HistoryAnnotation';
 import AssignmentToolbar from './AssignmentToolbar';

@@ -27,7 +27,9 @@
 .projectColumns { grid-template-columns: minmax(0,1fr); width: 100%; }
 .sectionStack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .publishFlow { display: flex; flex-direction: column; gap: 16px; }
-.publishHeading { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(0, 720px) minmax(160px, 1fr); align-items: center; gap: 24px; h2 { margin: 0; color: var(--label-navy); font-size: 26px; font-weight: 600; } span { color: var(--label-muted); } > :global(.ant-steps) { width: 100%; } }
+.publishHeading { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 20px;
+  h2 { margin: 0; color: var(--label-navy); font-size: 26px; font-weight: 600; } > :global(.ant-steps) { width: 100%; }
+}
 .publishConfig { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: stretch; }
 .publishConfig:has(.publishPreview) { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
 .publishActions { display: flex; justify-content: flex-end; gap: 8px; }
@@ -50,15 +52,15 @@
 .energyFields { min-width: 0; padding-left: 18px; border-left: 1px solid var(--label-edge); }
 .emptyNote { color: var(--label-muted); padding: 12px; background: var(--label-base); border-radius: 8px; margin: 0; line-height: 1.6; }
 .instructionsPanel { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--label-edge); border-radius: 8px; background: var(--label-surface); > :global(.ant-typography) { display: block; } > :global(.ant-typography-paragraph) { margin: 4px 0 0; } }
-.nativeReview { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.nativeReview { display: flex; flex-direction: column; gap: 10px; min-width: 0; width: 100%; container-type: inline-size; }
 .reviewSubmission { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 14px; border: 1px solid var(--label-edge); border-radius: 8px; background: var(--label-surface);
   > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
   strong { color: var(--label-navy); font-size: 14px; }
   span { color: var(--label-muted); font-size: 12px; }
   :global(.ant-select) { width: min(560px, 62%); }
 }
-.nativeReviewGrid { display: grid; grid-template-columns: minmax(230px,.9fr) minmax(320px,1.35fr) minmax(250px,.9fr); gap: 10px; align-items: stretch; min-width: 0; }
-.reviewPanel { min-width: 0; height: 100%;
+.nativeReviewGrid { display: grid; grid-template-columns: minmax(180px,.85fr) minmax(0,1.5fr) minmax(220px,1fr); gap: 10px; align-items: start; min-width: 0; }
+.reviewPanel { min-width: 0; height: auto;
   :global(.ant-card-head) { min-height: 42px; padding: 0 12px; }
   :global(.ant-card-head-title) { padding: 10px 0; color: var(--label-navy); font-size: 14px; }
   :global(.ant-card-extra) { padding: 6px 0; }
@@ -154,7 +156,7 @@
 .aiTechnicalDetails { padding-top: 10px; border-top: 1px solid var(--label-edge); color: var(--label-muted); font-size: 12px; summary { cursor: pointer; } :global(.ant-typography) { margin: 8px 0 0; overflow-wrap: anywhere; } }
 @media (max-width: 1100px) { .projectColumns, .twoColumns { grid-template-columns: minmax(0,1fr); } .energyLayout { grid-template-columns: minmax(0,1fr); } .energyFields { border-left: 0; border-top: 1px solid var(--label-edge); padding: 16px 0 0; } }
 @media (max-width: 730px) { .pageHeader { align-items: flex-start; flex-wrap: wrap; gap: 10px; } .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .scopeColumns { grid-template-columns: minmax(0,1fr); } .metric { min-height: 74px; } .selectionBar { align-items: flex-start; } }
-@media (max-width: 950px) { .nativeReviewGrid { grid-template-columns: minmax(0,1fr); } .reviewSampleList { max-height: 280px; } }
+@container (max-width: 900px) { .nativeReviewGrid { grid-template-columns: minmax(0, 1fr); } .reviewSampleList { max-height: 280px; } }
 @media (max-width: 600px) { .reviewSubmission { align-items: stretch; flex-direction: column; } .reviewSubmission :global(.ant-select) { width: 100%; } }
 @media (max-width: 800px) { .aiHero { grid-template-columns: minmax(0,1fr); padding: 18px; } .aiHeroSide { grid-template-columns: 1fr auto; } .aiHero:after { right: -120px; } }
 @media (max-width: 730px) { .aiMetrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .aiFlow { flex-wrap: wrap; row-gap: 8px; } .aiFlow i { width: 13px; } .aiDemoPill { margin-left: 0; } }
@@ -231,16 +233,16 @@
 @media (max-width: 600px) { .specSectionFrame { padding: 12px; } }
 
 .reviewSubmission > .reviewSubmissionHeading { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
-.reviewToolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 2px 0; }
+.reviewToolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 2px 0; :global(.ant-tag) { margin-inline-end: 0; } }
 .reviewFilterControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .reviewFilterLabel { display: flex; align-items: center; gap: 8px; > span { white-space: nowrap; } > :global(.ant-select) { min-width: 130px; } }
-.nativeReviewGrid.reviewGridCollapsed { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); }
+.nativeReviewGrid.reviewGridCollapsed { grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr); }
 .reviewListPanel > :global(.ant-card-body) { padding: 0; }
 .reviewListPanel .reviewSampleList { margin: 0; max-height: min(68vh, 660px); }
 .reviewDataPanel > :global(.ant-card-body) { padding: 8px; }
 .reviewDataPanel > :global(.ant-card-head) :global(.ant-card-extra) { min-width: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compactRecordEditor { :global(.ant-card-body) { padding: 8px 10px; } :global(.ant-card-head) { min-height: 34px; padding: 0 10px; } :global(.ant-card-head-title) { padding: 6px 0; font-size: 13px; } :global(textarea.ant-input) { font-size: 14px; } }
-@media (max-width: 950px) { .nativeReviewGrid.reviewGridCollapsed { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 760px) { .nativeReviewGrid.reviewGridCollapsed { grid-template-columns: minmax(0, 1fr); } }
 
 .publicationAllocationTable { width: 100%; min-width: 0; margin-top: 16px; }
 .packageDistributionTable { width: min(380px, calc(100vw - 64px)); min-width: 0; :global(.ant-pagination) { margin-bottom: 0; } }
@@ -257,11 +259,13 @@
 @media (max-width: 760px) { .taskConfigurationPanel > :global(.ant-card-body) { min-height: 0; } .taskConfigurationSection { min-height: 0; } }
 
 .reviewSourceBar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 2px; }
-.reviewAiSource { min-width: 220px; max-width: 100%; }
-.humanReviewPanel { min-width: 0; > :global(.ant-card-body) { display: flex; flex-direction: column; gap: 12px; padding: 14px; } }
-.reviewBatchRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.reviewAiSource { width: clamp(180px, 22vw, 340px); min-width: 0; max-width: 100%; }
+.humanReviewPanel { min-width: 0; > :global(.ant-card-body) { display: flex; flex-direction: column; gap: 8px; padding: 14px; } }
+.reviewBatchRow { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 8px 12px; }
 .reviewBatchRow > .reviewSubmissionHeading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; > strong { color: var(--label-navy); } > span { color: var(--label-muted); font-size: 12px; } }
-.reviewBatchControls { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 560px; > :global(.ant-select) { flex: 1; min-width: 0 !important; } }
+.reviewBatchControls { display: flex; align-items: center; flex: 1 1 580px; flex-wrap: wrap; gap: 8px; min-width: 0;
+  > :global(.ant-select) { flex: 1 1 390px; min-width: 0 !important; max-width: 640px; }
+}
 .reviewReworkActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .reviewSampleTable :global(.ant-table-cell) { padding: 8px !important; }
 .reviewTableSample { min-width: 0; display: flex; flex-direction: column; gap: 4px; > :global(.ant-typography) { font-size: 11px; } }
@@ -300,3 +304,27 @@
 .taskPoolPagination { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 18px; }
 .taskPoolPagingControls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; > :global(.ant-select) { min-width: 110px; } }
 @media (max-width: 600px) { .recordFieldDetail { padding: 12px; } .structuredEntityEditor { gap: 16px; } }
+.publicationRecordMeta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; margin: 0 0 12px;
+  > div { min-width: 0; } dt { color: var(--label-muted); font-size: 12px; } dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+}
+.aiReviewControls { max-width: 100%; }
+.aiDemoResultsCard > :global(.ant-card-head) > :global(.ant-card-head-wrapper) { flex-wrap: wrap; gap: 8px 16px; }
+.aiDemoResultsCard > :global(.ant-card-head) :global(.ant-card-extra) { max-width: 100%; padding: 10px 0; }
+
+
+.reviewVersionLabel { color: var(--label-muted); white-space: nowrap; }
+
+
+.reviewBatchControls :global(.ant-tag) { margin-inline-end: 0; }
+@media (max-width: 850px) { .publicationRecordMeta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .publicationRecordMeta { grid-template-columns: minmax(0, 1fr); }
+  .reviewBatchControls > :global(.ant-select) { flex-basis: 100%; }
+  .aiReviewControls .reviewAiSource { width: 100%; min-width: 160px; }
+}
+
+.listToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.disabledAction { display: inline-flex; max-width: 100%; vertical-align: middle; :global(.ant-btn:disabled) { pointer-events: none; } &:focus-visible { outline: 2px solid var(--label-blue); outline-offset: 2px; border-radius: 6px; } }
+.aiReviewControls { min-width: 0; }
+.aiDemoResultsCard > :global(.ant-card-head) :global(.ant-card-head-title) { white-space: normal; overflow: visible; }
+@media (max-width: 600px) { .listToolbar { align-items: flex-start; } }

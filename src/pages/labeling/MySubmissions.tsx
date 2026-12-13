@@ -1,6 +1,8 @@
+import { loadedPagination } from './presentation';
 import { Link } from '@umijs/max';
 import { Alert, Button, Table } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { describeLabelingError } from '@/services/labeling';
 import { type SubmissionSummary, tasks } from '@/services/labelingTasks';
 
@@ -9,25 +11,29 @@ export default function MySubmissions() {
     [cursor, setCursor] = useState<string | null>(null),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false);
+  const [pageNumber, setPageNumber] = useState(1);
+  const requestVersion = useRef(0);
   async function load(next?: string | null, signal?: AbortSignal) {
+    const request = ++requestVersion.current;
     setLoading(true);
     try {
       const page = await tasks.mySubmissions(next, signal);
-      if (!signal?.aborted) {
+      if (!signal?.aborted && request === requestVersion.current) {
         setRows((old) => (next ? [...old, ...page.items] : page.items));
         setCursor(page.nextCursor);
+        if (!next) setPageNumber(1);
         setError('');
       }
     } catch (e) {
-      if (!signal?.aborted) setError(describeLabelingError(e));
+      if (!signal?.aborted && request === requestVersion.current) setError(describeLabelingError(e));
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (!signal?.aborted && request === requestVersion.current) setLoading(false);
     }
   }
   useEffect(() => {
     const abort = new AbortController();
     void load(null, abort.signal);
-    return () => abort.abort();
+    return () => { abort.abort(); requestVersion.current += 1; };
   }, []);
   return (
     <>
@@ -48,10 +54,11 @@ export default function MySubmissions() {
       <Table<SubmissionSummary>
         rowKey="submissionId"
         loading={loading}
+        scroll={{ x: 560 }}
         dataSource={rows}
-        pagination={false}
+        pagination={{ ...loadedPagination(rows.length, !!cursor), current: pageNumber, onChange: setPageNumber }}
         columns={[
-          { title: '提交时间', dataIndex: 'submittedAt' },
+          { title: '提交时间', dataIndex: 'submittedAt', render: formatDisplayDateTime },
           { title: '提交编号', dataIndex: 'submissionId', ellipsis: true },
           {
             title: '操作',
@@ -67,7 +74,7 @@ export default function MySubmissions() {
       />
       {cursor && (
         <Button disabled={loading} onClick={() => void load(cursor)}>
-          更多提交
+          加载更多提交
         </Button>
       )}
     </>
