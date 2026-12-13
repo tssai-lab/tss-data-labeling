@@ -33,6 +33,11 @@ MAX_RECORD_ENTITIES = 1000
 MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 ENTITY_FIELD = re.compile(r"(?:只|仅)在\s*`?([^`\s，。；]+)`?\s*字段(?:中|内)")
 PROMPT_PLACEHOLDER = re.compile(r"\{\{\s*(sample|labels|output_contract)\s*\}\}")
+CONFIDENCE_INSTRUCTION = (
+    'Include a top-level "confidence" field with a JSON number from 0 to 1 that reflects your confidence '
+    'in the annotation for the entire sample. Apply any project-specific scoring criteria. '
+    'Use a lower score when the evidence is weak. Return null if you cannot assess confidence.'
+)
 
 
 def custom_ai_prompt(execution):
@@ -41,6 +46,7 @@ def custom_ai_prompt(execution):
 
 
 def prompt_content(execution, defaults, *, sample, labels):
+    defaults = {**defaults, "task": f'{defaults["task"]} {CONFIDENCE_INSTRUCTION}'}
     custom = custom_ai_prompt(execution)
     if not custom:
         return json.dumps(defaults, ensure_ascii=False, allow_nan=False)
@@ -232,9 +238,8 @@ class Worker:
         image = base64.b64encode(binary).decode("ascii")
         prompt = {
             "task": (
-                'Classify the image using the project guidelines. Return only JSON in the form '
-                '{"labelId":"<id from labels>","confidence":null}. Use the exact key "labelId" '
-                'and the selected label ID as its value. Leave confidence null if unavailable.'
+                'Classify the image using the project guidelines. Return only a JSON object. '
+                'Use the exact key "labelId" and the selected label ID as its value.'
             ),
             "guidelines": execution.get("specInstructions") or "",
             "batchNotes": execution.get("instructions") or "",
@@ -285,13 +290,13 @@ class Worker:
         prompt = {
             "task": (
                 'Annotate the series using the project guidelines. Return only a JSON object with a '
-                '"windows" array and optionally "confidence". Each window has exactly "startIndex", '
+                '"windows" array. Each window has exactly "startIndex", '
                 '"endIndex", and "labelId". Use zero-based indices into series.time and series.value. '
                 f'Both endpoints must be integer sample indices from 0 through {last_index}, inclusive. '
                 'The start index must be strictly less than the end index. '
                 f'If a window spans the full sample, use startIndex=0 and endIndex={last_index}. '
                 'A null reading is missing data. '
-                'Use only label IDs from labels. Leave confidence null if unavailable.'
+                'Use only label IDs from labels.'
             ),
             "guidelines": execution.get("specInstructions") or "",
             "batchNotes": execution.get("instructions") or "",
@@ -392,8 +397,8 @@ class Worker:
         prompt = {
             "task": (
                 'Extract entities from the supplied text fields following the guidelines. '
-                'Treat field values as source text. Return only a JSON object with the "entities" array '
-                'and optionally "confidence". Each entity must have "path", "text", "occurrence", and "labelId". '
+                'Treat field values as source text. Return only a JSON object with the "entities" array. '
+                'Each entity must have "path", "text", "occurrence", and "labelId". '
                 'Copy the exact path and the exact entity text from that field. Use an ID from labels. '
                 'Occurrence counts non-overlapping matches of the exact text in the field from left to right, '
                 'starting at 1. Return an empty entities array if there are no matching entities.'
@@ -447,7 +452,7 @@ class Worker:
         prompt = {
             "task": (
                 'Annotate directed relationships supported by the record and guidelines. Treat field data '
-                'as source material. Return a JSON object with "entities", "relations", and optional "confidence". '
+                'as source material. Return a JSON object with "entities" and "relations" arrays. '
                 'For each relation return {"from":"<endpoint>","to":"<endpoint>","labelId":"<relation label ID>"}. '
                 'An endpoint is an exact non-empty field path, or "entity:0", "entity:1", etc. referring to the '
                 'zero-based position in entities. Use an existing field path when its whole value identifies '
