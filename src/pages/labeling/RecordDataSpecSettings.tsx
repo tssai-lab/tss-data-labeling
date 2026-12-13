@@ -2,6 +2,7 @@ import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 
 import { useEffect, useRef, useState } from 'react';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import AiPromptField, { validateAiPrompt } from './AiPromptField';
 import RecordDataEditor from './RecordDataEditor';
 
 type Label = { id: string; name: string };
@@ -42,6 +43,7 @@ export default function RecordDataSpecSettings({
   const [entities, setEntities] = useState<Label[]>(entityPresets);
   const [relations, setRelations] = useState<Label[]>(relationPresets);
   const [instructions, setInstructions] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [sampleId, setSampleId] = useState('');
   const [saving, setSaving] = useState(false);
@@ -61,6 +63,7 @@ export default function RecordDataSpecSettings({
       ? version.labels.map(({ id, name }) => ({ id, name }))
       : relationPresets.map((label) => ({ ...label })));
     setInstructions(version?.instructions || '');
+    setAiPrompt(version?.editorConfig?.aiPrompt || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setError('');
     dirty.current = false;
@@ -76,13 +79,15 @@ export default function RecordDataSpecSettings({
     setLabels(next);
   };
   const normalizedLabels = (items: Label[]) => items.map(({ id, name }) => ({ id, name: name.trim() }));
+  const aiPromptError = validateAiPrompt(aiPrompt);
   const unchanged = !!version && instructions === (version.instructions || '') &&
+    aiPrompt.trim() === (version.editorConfig?.aiPrompt || '').trim() &&
     allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
     JSON.stringify(normalizedLabels(labels)) === JSON.stringify(normalizedLabels(version.labels)) &&
     JSON.stringify(normalizedLabels(entities)) ===
       JSON.stringify(normalizedLabels(version.editorConfig?.entityLabels || entityPresets));
   const save = async () => {
-    if (locked || saving || !valid || unchanged) return;
+    if (locked || saving || !valid || aiPromptError || unchanged) return;
     setSaving(true);
     setError('');
     try {
@@ -94,10 +99,12 @@ export default function RecordDataSpecSettings({
         labels: labels.map((label) => ({ ...label, name: label.name.trim() })),
         instructions,
         editorConfig: {
+          ...version?.editorConfig,
           configVersion: 1,
+          aiPrompt: aiPrompt.trim(),
           entityLabels: entities.map((label) => ({ ...label, name: label.name.trim() })),
-          validation: { schema: {}, fieldMapping: {}, blockOnErrors: false },
-          completion: { allowEmpty },
+          validation: version?.editorConfig?.validation ?? { schema: {}, fieldMapping: {}, blockOnErrors: false },
+          completion: { ...version?.editorConfig?.completion, allowEmpty },
         },
       }, operationKey());
       dirty.current = false;
@@ -154,10 +161,12 @@ export default function RecordDataSpecSettings({
         </Card>}
         <Card size="small" title="标注说明">
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4} onChange={(event) => { dirty.current = true; setInstructions(event.target.value); }} />
+          <AiPromptField value={aiPrompt} instructions={instructions} disabled={locked || saving}
+            error={aiPromptError} onChange={(value) => { dirty.current = true; setAiPrompt(value); }} />
           <Checkbox style={{ marginTop: 12 }} checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
           <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
         </Card>
-        {!locked && <Button type="primary" disabled={!valid || saving || unchanged || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {!locked && <Button type="primary" disabled={!valid || !!aiPromptError || saving || unchanged || (!structured && (!entities.length || entities.some((item) => !item.name.trim())))} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
         {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
         <Card title={structured ? '实体抽取界面预览' : '关系标注界面预览'}>
           <Space style={{ width: '100%', justifyContent: 'space-between', marginBottom: 12 }}>

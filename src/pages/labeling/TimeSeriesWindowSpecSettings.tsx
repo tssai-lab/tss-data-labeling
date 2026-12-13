@@ -2,6 +2,7 @@ import { Alert, Button, Card, Checkbox, Input, Select, Space, Typography } from 
 import { useEffect, useRef, useState } from 'react';
 import { operationKey, post } from '@/services/labeling';
 import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import AiPromptField, { validateAiPrompt } from './AiPromptField';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import { timeSeriesBusinessPresets } from './timeSeriesBusinessPresets';
 
@@ -26,6 +27,7 @@ export default function TimeSeriesWindowSpecSettings({
 }) {
   const [labels, setLabels] = useState<Label[]>([]);
   const [instructions, setInstructions] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [sampleId, setSampleId] = useState('');
   const [presetId, setPresetId] = useState<string>();
@@ -37,6 +39,7 @@ export default function TimeSeriesWindowSpecSettings({
   useEffect(() => {
     setLabels((version?.labels || []).map(({ id, name }) => ({ id, name })));
     setInstructions(version?.instructions || '');
+    setAiPrompt(version?.editorConfig?.aiPrompt || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setPresetId(undefined);
     setError('');
@@ -53,12 +56,14 @@ export default function TimeSeriesWindowSpecSettings({
     new Set(labels.map((label) => label.id)).size === labels.length &&
     new Set(labels.map((label) => label.name.trim())).size === labels.length;
 
+  const aiPromptError = validateAiPrompt(aiPrompt);
   const unchanged = !!version && instructions === (version.instructions || '') &&
+    aiPrompt.trim() === (version.editorConfig?.aiPrompt || '').trim() &&
     allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
     JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
       JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
   const save = async () => {
-    if (locked || saving || !valid || unchanged) return;
+    if (locked || saving || !valid || !!aiPromptError || unchanged) return;
     setSaving(true);
     setError('');
     try {
@@ -69,7 +74,7 @@ export default function TimeSeriesWindowSpecSettings({
         schemaVersion: 'time-series-window-v2',
         labels: labels.map((label) => ({ ...label, name: label.name.trim() })),
         instructions,
-        editorConfig: { configVersion: 1, completion: { allowEmpty } },
+        editorConfig: { ...version?.editorConfig, configVersion: 1, aiPrompt: aiPrompt.trim(), completion: { ...version?.editorConfig?.completion, allowEmpty } },
       }, operationKey());
       dirty.current = false;
       refresh(saved.specVersionId);
@@ -140,13 +145,15 @@ export default function TimeSeriesWindowSpecSettings({
           <Typography.Title level={5}>标注说明</Typography.Title>
           <Input.TextArea aria-label="标注说明" value={instructions} disabled={locked || saving} rows={4}
             onChange={(event) => { dirty.current = true; setInstructions(event.target.value); setPresetId(undefined); }} />
+          <AiPromptField value={aiPrompt} instructions={instructions} disabled={locked || saving}
+            error={aiPromptError} onChange={(value) => { dirty.current = true; setAiPrompt(value); }} />
           <Space direction="vertical" style={{ marginTop: 12 }}>
             <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => { dirty.current = true; setAllowEmpty(event.target.checked); }}>允许提交无标注结果</Checkbox>
           <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>默认关闭；开启后，可不添加标注而明确标记完成。保存草稿不计为完成，已发布任务继续使用发布时的规则。</Typography.Paragraph>
           </Space>
         </section>
 
-        {!locked && <Button type="primary" disabled={!valid || saving || unchanged} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
+        {!locked && <Button type="primary" disabled={!valid || !!aiPromptError || saving || unchanged} loading={saving} onClick={() => void save()}>保存为新规范版本</Button>}
         {unchanged && <Typography.Text type="secondary">配置内容未变化，无需保存新版本。</Typography.Text>}
 
         <section>

@@ -46,6 +46,7 @@ export type NativeSpec = SpecVersion & {
   taskType: string;
   schemaVersion: string;
   editorConfig: {
+    aiPrompt?: string;
     labelConfig?: string;
     templateId?: string;
     templateVersion?: string;

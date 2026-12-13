@@ -21,6 +21,7 @@ test('business presets prefill editable specs without changing the selected imag
         antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Input, Select: 'Select', Space: 'Space', Typography },
         '@/services/labeling': { operationKey: () => 'key', post: async (path, body) => { calls.push({ path, body }); return { specVersionId: 'spec' }; } },
         './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
+        './AiPromptField': { default: 'AiPromptField', validateAiPrompt: (value) => value.trim() ? '' : '必填' },
         './annotationWorkspace.less': { default: {} },
       },
       { window: { addEventListener() {}, removeEventListener() {} } },
@@ -33,11 +34,15 @@ test('business presets prefill editable specs without changing the selected imag
     assert.deepEqual(Array.from(runtime.nodes(Input), (node) => node.props.value), expectedNames);
     assert.match(runtime.nodes('TextArea')[0].props.value, /检查|判断/);
     assert.equal(calls.length, 0);
+    const prompt = runtime.nodes('AiPromptField')[0];
+    prompt.props.onChange(prompt.props.instructions);
+    runtime.render();
     runtime.nodes('Button').find((node) => node.props.children.includes('保存为新规范版本')).props.onClick();
     await flushHooks();
     assert.equal(calls[0].body.taskType, taskType);
     assert.deepEqual(Array.from(calls[0].body.labels, (label) => label.name), expectedNames);
     assert.ok(calls[0].body.instructions);
+    assert.equal(calls[0].body.editorConfig.aiPrompt, calls[0].body.instructions);
     runtime.dispose();
   }
 });

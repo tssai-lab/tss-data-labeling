@@ -7,6 +7,7 @@ import type {
   NativeSpec,
 } from '@/services/nativeLabeling';
 import { legacyProjectSpecRequest } from '@/services/projectCompatibility.mjs';
+import AiPromptField, { validateAiPrompt } from './AiPromptField';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import { imageBusinessPresets } from './imageBusinessPresets';
 import styles from './annotationWorkspace.less';
@@ -30,6 +31,7 @@ export default function LegacyProjectSettings({
 }) {
   const [labels, setLabels] = useState<Label[]>([]);
   const [instructions, setInstructions] = useState('');
+  const [aiPrompt, setAiPrompt] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [presetId, setPresetId] = useState<string>();
   const [sampleId, setSampleId] = useState('');
@@ -44,6 +46,7 @@ export default function LegacyProjectSettings({
   useEffect(() => {
     setLabels((version?.labels || []).map((label) => ({ ...label })));
     setInstructions(version?.instructions || '');
+    setAiPrompt(version?.editorConfig?.aiPrompt || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setPresetId(undefined);
     setError('');
@@ -72,13 +75,16 @@ export default function LegacyProjectSettings({
     labels.length > 0 &&
     labels.every((label) => label.name.trim()) &&
     new Set(labels.map((label) => label.name.trim())).size === labels.length;
+  const usesAiPrompt = project.taskType === 'IMAGE_CLASSIFICATION';
+  const aiPromptError = usesAiPrompt ? validateAiPrompt(aiPrompt) : '';
   const unchanged = !!version &&
     allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
     instructions === (version.instructions || '') &&
+    aiPrompt.trim() === (version.editorConfig?.aiPrompt || '').trim() &&
     JSON.stringify(labels.map(({ id, name }) => ({ id, name: name.trim() }))) ===
       JSON.stringify(version.labels.map(({ id, name }) => ({ id, name: name.trim() })));
   async function save(): Promise<void> {
-    if (locked || !valid || unchanged || savingLock.current) return;
+    if (locked || !valid || !!aiPromptError || unchanged || savingLock.current) return;
     savingLock.current = true;
     setSaving(true);
     setError('');
@@ -87,7 +93,11 @@ export default function LegacyProjectSettings({
         `/projects/${project.projectId}/spec-versions`,
         {
           ...legacyProjectSpecRequest(version, project.taskType, labels, instructions),
-          editorConfig: { ...version?.editorConfig, completion: { ...version?.editorConfig?.completion, allowEmpty } },
+          editorConfig: {
+            ...version?.editorConfig,
+            ...(usesAiPrompt ? { aiPrompt: aiPrompt.trim() } : {}),
+            completion: { ...version?.editorConfig?.completion, allowEmpty },
+          },
         },
         operationKey(),
       );
@@ -290,6 +300,8 @@ export default function LegacyProjectSettings({
               setInstructions(event.target.value);
             }}
           />
+          {usesAiPrompt && <AiPromptField value={aiPrompt} instructions={instructions} disabled={locked || saving}
+            error={aiPromptError} onChange={(value) => { dirty.current = true; setAiPrompt(value); }} />}
           <Checkbox checked={allowEmpty} disabled={locked || saving} onChange={(event) => {
             dirty.current = true;
             setAllowEmpty(event.target.checked);
@@ -298,7 +310,7 @@ export default function LegacyProjectSettings({
         </div>
         <Button
           type="primary"
-          disabled={locked || !valid || unchanged}
+          disabled={locked || !valid || !!aiPromptError || unchanged}
           loading={saving}
           onClick={() => void save()}
         >
