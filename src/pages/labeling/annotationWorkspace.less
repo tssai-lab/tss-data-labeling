@@ -29,6 +29,52 @@
 .imageCanvasViewport img { height:auto; max-width:none; user-select:none; }
 .classificationLabels { display:flex; flex-direction:column; align-items:flex-start; gap:16px; padding:16px; }
 @media (max-width:760px) { .classificationLayout { grid-template-columns:1fr; } .imageCanvasViewport { height:45vh; } }
+.classificationWithAssistant {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.assistantPanel {
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  padding: 12px;
+  border: 1px solid #dce5f0;
+  border-radius: 8px;
+  background: #fff;
+}
+.assistantHeader, .assistantAuto {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.assistantHeader {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.assistantControls, .assistantQuestion {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.assistantSuggestions {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e3e8ef;
+}
+.assistantMessage:not(:empty) { margin-top: 8px; }
+.assistantAnswer {
+  flex: 1;
+  min-height: 48px;
+  max-height: min(40vh, 320px);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 991px) {
+  .classificationWithAssistant { grid-template-columns: minmax(0, 1fr); }
+}
 .specSettings { min-width: 0; }
 .specLead { display:flex; flex-direction:column; gap:4px; padding:12px 14px; border:1px solid #d9e5f4; border-radius:8px; background:#f5f8fc; }
 .specMetaGrid { display:grid; grid-template-columns:minmax(0,1fr) minmax(260px,.38fr); gap:16px; align-items:stretch; }
