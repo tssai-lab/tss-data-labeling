@@ -765,6 +765,10 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
 
     // ---------- 内部辅助 ----------
 
+    UUID workerId(String workerKey) {
+        return (UUID) agent(workerKey).get("id");
+    }
+
     private Map<String,Object> agent(String workerKey) {
         if (workerKey == null || workerKey.isBlank()) throw error(401,"UNAUTHENTICATED","缺少工作端凭据");
         var rows = db.queryForList("SELECT * FROM ai_agent_config WHERE worker_key_hash=? AND enabled=TRUE", hash(workerKey));
