@@ -109,6 +109,7 @@ public class PublicationGroupService {
         Map<String,Object> receipt = new LinkedHashMap<>();
         receipt.put("intent",input.intent()); receipt.put("publicationGroupId", group); receipt.put("selectionId", input.selectionId());
         receipt.put("specVersionId", input.specVersionId()); receipt.put("sampleCount", ids.size());
+        receipt.putAll(store.db.queryForMap("SELECT g.created_at::text AS \"createdAt\", a.display_name AS \"createdByName\" FROM publication_group g LEFT JOIN actor a ON a.id=g.created_by WHERE g.id=?", group));
         receipt.put("humanPlan", plan); receipt.put("humanStatus", plan == null ? null : "待领取"); receipt.put("executions", executions);
         return store.remember(actor, op, key, input, group, receipt);
     }
@@ -116,12 +117,14 @@ public class PublicationGroupService {
     @Transactional
     public JsonNode get(ActorContext actor, UUID project, UUID group) {
         store.owner(actor, project, false);
-        var row = store.one("SELECT * FROM publication_group WHERE id=? AND project_id=?", group, project);
+        var row = store.one("SELECT g.*, a.display_name AS creator_name FROM publication_group g LEFT JOIN actor a ON a.id=g.created_by WHERE g.id=? AND g.project_id=?", group, project);
         var plans = store.db.queryForList("SELECT DISTINCT tp.plan_id FROM publication_round r JOIN task_package tp ON tp.id=r.package_id WHERE r.publication_group_id=?", UUID.class, group);
         var executions = store.db.queryForList("SELECT e.id, ge.agent_id FROM ai_execution e JOIN publication_group_execution ge ON ge.execution_id=e.id WHERE ge.publication_group_id=? ORDER BY e.created_at,e.id", group);
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("intent",row.get("intent")); result.put("publicationGroupId", group); result.put("selectionId", row.get("selection_id"));
         result.put("specVersionId", row.get("spec_version_id"));
+        result.put("createdAt", Objects.toString(row.get("created_at"), null));
+        result.put("createdByName", row.get("creator_name"));
         var sampleIds = store.db.queryForList("SELECT sample_id FROM result_selection_item WHERE selection_id=? ORDER BY ordinal", UUID.class, row.get("selection_id"));
         result.put("sampleIds", sampleIds); result.put("sampleCount", sampleIds.size());
         result.put("humanPlan", plans.isEmpty() ? null : tasks.getPlan(actor, plans.get(0)));

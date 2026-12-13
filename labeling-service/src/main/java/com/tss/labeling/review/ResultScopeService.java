@@ -58,6 +58,7 @@ public class ResultScopeService {
         if (items == null || items.isEmpty() || items.size() > 10000)
             throw error(422, "INVALID_REQUEST", "范围必须包含 1 至 10000 个样本");
         Set<UUID> seen = new HashSet<>();
+        var busyClaims = new ArrayList<Map<String, Object>>();
         for (var item : items) {
             if (item == null
                     || item.sampleId() == null
@@ -81,15 +82,36 @@ public class ResultScopeService {
             if (requireResult && item.resultId() == null)
                 throw error(422, "RESULT_SELECTION_REQUIRED", "请明确选择标注结果");
             if (item.resultId() != null) candidate(project, spec, item.sampleId(), item.resultId());
-            if (idle
-                    && Boolean.TRUE.equals(
-                            s.db.queryForObject(
-                                    "SELECT EXISTS(SELECT 1 FROM sample_work_claim WHERE"
-                                        + " project_id=? AND sample_id=?)",
-                                    Boolean.class,
-                                    project,
-                                    item.sampleId()))) throw error(409, "SAMPLE_BUSY", "所选样本仍在处理中");
+            if (idle) busyClaims.addAll(s.db.queryForList(
+                    "SELECT " + BUSY_CLAIM_COLUMNS + " FROM sample_work_claim c"
+                            + " JOIN publication_round r ON r.id=c.round_id"
+                            + " WHERE c.project_id=? AND c.sample_id=?", project, item.sampleId()));
         }
+        if (!busyClaims.isEmpty()) throw error(409, "SAMPLE_BUSY", busyMessage(busyClaims));
+    }
+
+    /** Match the outstanding work that keeps a round open, rather than its original mode. */
+    public static final String BUSY_CLAIM_COLUMNS = """
+            c.sample_id,
+            (EXISTS(SELECT 1 FROM assignment a WHERE a.round_id=r.id
+                    AND a.status IN ('CLAIMED','IN_PROGRESS'))
+             OR EXISTS(SELECT 1 FROM package_slot ps WHERE ps.round_id=r.id
+                    AND NOT EXISTS(SELECT 1 FROM assignment a WHERE a.slot_id=ps.id
+                                   AND a.status='SUBMITTED'))) AS human_busy,
+            EXISTS(SELECT 1 FROM ai_execution e WHERE e.round_id=r.id
+                   AND e.status NOT IN ('SUCCEEDED','PARTIAL','FAILED','CANCELLED')) AS ai_busy
+            """;
+
+    /** Describe actual blocking work without changing claim or retry behavior. */
+    public static String busyMessage(Collection<Map<String, Object>> claims) {
+        boolean human = claims.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("human_busy")));
+        boolean ai = claims.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("ai_busy")));
+        String source = human && ai ? "人工标注和 AI 标注仍在处理中"
+                : human ? "人工标注尚未完成（含待领取或待提交的任务）"
+                : ai ? "AI 标注仍在处理中"
+                : "样本占用尚未释放，处理来源未获取";
+        long count = claims.stream().map(row -> row.get("sample_id")).distinct().count();
+        return "所选样本中" + count + " 个样本暂不可发布：" + source + "，请先完成或取消对应任务后再发布";
     }
 
     public void checkReopen(UUID project, UUID spec, Collection<UUID> samples, Boolean reopen) {
