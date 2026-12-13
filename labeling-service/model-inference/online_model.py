@@ -56,7 +56,7 @@ def provider_error_details(error, secret):
     return detail
 
 
-def predict(connection, completion):
+def request_model(connection, completion, *, schema=None, request_timeout=90):
     endpoint = connection["endpoint"]
     parsed = urlsplit(endpoint)
     hosts = {host.strip().lower() for host in os.getenv("LABELING_ONLINE_MODEL_HOSTS", "").split(",")}
@@ -83,17 +83,17 @@ def predict(connection, completion):
             raise OnlineModelError("MODEL_CREDENTIAL_MISSING")
         headers["Authorization"] = f"Bearer {secret}"
 
-    schema = completion["response_format"]["schema"]
     protocol = connection["protocol"]
     if protocol == "openai-chat":
         model = connection.get("model")
         if not model:
             raise OnlineModelError("MODEL_CONFIGURATION_INVALID")
-        body = {**completion, "model": model, "stream": False,
-                "response_format": {"type": "json_object"}}
+        body = {**completion, "model": model, "stream": False}
+        if schema is not None:
+            body["response_format"] = {"type": "json_object"}
         if connection.get("enableThinking") is not None:
             body["enable_thinking"] = connection["enableThinking"]
-    elif protocol == "prediction-v1":
+    elif protocol == "prediction-v1" and schema is not None:
         content = completion["messages"][0]["content"]
         text = content if isinstance(content, str) else content[0]["text"]
         body = {"model": connection.get("model"), "input": json.loads(text), "outputSchema": schema}
@@ -104,7 +104,7 @@ def predict(connection, completion):
 
     request = Request(endpoint, json.dumps(body, ensure_ascii=False, allow_nan=False).encode(), headers)
     try:
-        with build_opener(NoRedirect()).open(request, timeout=90) as response:
+        with build_opener(NoRedirect()).open(request, timeout=request_timeout) as response:
             encoded = response.read(1024 * 1024 + 1)
             if len(encoded) > 1024 * 1024:
                 raise OnlineModelError("MODEL_OUTPUT_TOO_LARGE")
@@ -129,20 +129,38 @@ def predict(connection, completion):
     except (ValueError, UnicodeError):
         raise OnlineModelError("MODEL_RESPONSE_INVALID_JSON") from None
 
-    if protocol == "openai-chat":
+    return payload
+
+
+def chat_content(payload):
+    try:
+        choice = payload["choices"][0]
+        finish_reason = choice.get("finish_reason")
+    except (AttributeError, KeyError, TypeError, IndexError):
+        raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER") from None
+    if finish_reason == "length":
+        raise OnlineModelError("MODEL_OUTPUT_TRUNCATED")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER")
+    return content
+
+
+def answer(connection, messages, *, request_timeout):
+    if connection["protocol"] != "openai-chat":
+        raise OnlineModelError("MODEL_PROTOCOL_UNSUPPORTED")
+    payload = request_model(connection, {"messages": messages, "max_tokens": 1024},
+                            request_timeout=request_timeout)
+    return chat_content(payload).strip()
+
+
+def predict(connection, completion, *, request_timeout=90):
+    schema = completion["response_format"]["schema"]
+    payload = request_model(connection, completion, schema=schema, request_timeout=request_timeout)
+    if connection["protocol"] == "openai-chat":
         try:
-            choice = payload["choices"][0]
-            finish_reason = choice.get("finish_reason")
-        except (AttributeError, KeyError, TypeError, IndexError):
-            raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER") from None
-        if finish_reason == "length":
-            raise OnlineModelError("MODEL_OUTPUT_TRUNCATED")
-        message = choice.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str) or not content.strip():
-            raise OnlineModelError("MODEL_RESPONSE_NO_ANSWER")
-        try:
-            payload = json.loads(content)
+            payload = json.loads(chat_content(payload))
         except ValueError:
             raise OnlineModelError("MODEL_OUTPUT_INVALID_JSON") from None
 
