@@ -5,10 +5,13 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** 四类插件的交付公共字段；插件结果版本与交付契约版本分别维护。 */
 public final class ExportContract {
     public static final String VERSION = "1.0.0";
+    private static final Pattern CSV_FORMULA_PREFIX = Pattern.compile("^\\s*[=+@-]");
+    private static final Pattern CSV_NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
 
     private ExportContract() {}
 
@@ -56,7 +59,8 @@ public final class ExportContract {
 
     public static String csvCell(Object value) {
         String text = value == null ? "" : value.toString();
-        if (text.matches("(?s)^[\\s]*[=+@-].*")) text = "'" + text;
+        // 完整的十进制数（含科学计数法）保留原文，其余公式前缀仍需防护。
+        if (CSV_FORMULA_PREFIX.matcher(text).find() && !CSV_NUMBER.matcher(text.strip()).matches()) text = "'" + text;
         return "\"" + text.replace("\"", "\"\"") + "\"";
     }
 }
