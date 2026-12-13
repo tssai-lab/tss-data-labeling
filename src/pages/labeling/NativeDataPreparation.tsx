@@ -56,6 +56,35 @@ type RawInputPreview = {
   source?: { sourceTaskId?: string };
 };
 
+const recordSourceCollator = new Intl.Collator('zh-CN', { numeric: true });
+
+function compareRecordSourceOrder(left: InputResource, right: InputResource): number {
+  const sourceOrder = recordSourceCollator.compare(
+    left.metadata.sourcePath || left.sourcePath,
+    right.metadata.sourcePath || right.sourcePath,
+  );
+  if (sourceOrder) return sourceOrder;
+  // 同一文件的解析记录在前，原始文件在最后，仅作来源追溯。
+  const originalOrder = Number(left.metadata.inputFormat === 'original-record-file-v1')
+    - Number(right.metadata.inputFormat === 'original-record-file-v1');
+  if (originalOrder) return originalOrder;
+  const sheetOrder = recordSourceCollator.compare(left.metadata.sheet || '', right.metadata.sheet || '');
+  if (sheetOrder) return sheetOrder;
+  const rowNumber = (resource: InputResource): number => {
+    const value = resource.metadata.sourceRow;
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? value : Number.POSITIVE_INFINITY;
+  };
+  const leftRow = rowNumber(left);
+  const rightRow = rowNumber(right);
+  if (leftRow < rightRow) return -1;
+  if (leftRow > rightRow) return 1;
+  // 缺少行号或同名文件重复导入时，仍使用固定的次序，避免刷新后跳动。
+  return recordSourceCollator.compare(left.batchId, right.batchId)
+    || recordSourceCollator.compare(left.sourcePath, right.sourcePath)
+    || recordSourceCollator.compare(left.resourceId, right.resourceId);
+}
+
 function formatPreviewTime(value?: number): string {
   const date = new Date(value ?? NaN);
   return Number.isNaN(date.getTime())
@@ -211,12 +240,10 @@ export default function NativeDataPreparation({
   onGuard,
   version,
   reviews = [],
-  onPublish,
   generalTimeSeriesImport = false,
 }: {
   version?: NativeSpec;
   reviews?: { sampleId: string; specVersionId: string; status: string }[];
-  onPublish?: (ids: string[]) => void;
   generalTimeSeriesImport?: boolean;
   project: NativeProject;
   samples: NativeSample[];
@@ -243,8 +270,7 @@ export default function NativeDataPreparation({
     [query, setQuery] = useState(''),
     [previewId, setPreviewId] = useState('');
   const [previewExpanded, setPreviewExpanded] = useState(true);
-  const [selectedSamples, setSelectedSamples] = useState<React.Key[]>([]),
-    [status, setStatus] = useState('ALL');
+  const [status, setStatus] = useState('ALL');
   const activeVersion = version || project.specVersions[0];
   const reviewsBySample = useMemo(() => {
     const grouped = new Map<
@@ -338,7 +364,6 @@ export default function NativeDataPreparation({
   const previewIndex = visibleSamples.findIndex(
     (row) => row.sampleId === previewId,
   );
-  useEffect(() => setSelectedSamples([]), [project.projectId]);
   const previousCount = useRef(samples.length);
   useEffect(() => {
     if (previousCount.current === 0 && samples.length > 0) setImportOpen(false);
@@ -414,7 +439,11 @@ export default function NativeDataPreparation({
     (row) => row.metadata.inputFormat === 'time-series-window-input-v2'
       && (!energyOnlyTimeSeries || (row.metadata.datasetVersion && row.metadata.sourceTaskId)),
   );
-  const visibleResources = energyOnlyTimeSeries ? timeSeriesResources : resources;
+  const orderedRecordResources = useMemo(
+    () => isRecordPlugin ? [...resources].sort(compareRecordSourceOrder) : resources,
+    [isRecordPlugin, resources],
+  );
+  const visibleResources = energyOnlyTimeSeries ? timeSeriesResources : orderedRecordResources;
   const csvMappingFor = (resource: InputResource): CsvTimeSeriesMappingState | undefined => {
     const saved = csvMappings[resource.resourceId] || resource.metadata.csvMapping;
     return saved && resource.contentSha256 && saved.sourceSha256 !== resource.contentSha256 ? undefined : saved;
@@ -574,46 +603,11 @@ export default function NativeDataPreparation({
               { value: 'NEEDS_REVISION', label: '需重标' },
             ]}
           />
-          <Typography.Text type="secondary">
-            已选择 {selectedSamples.length} 个样本
-          </Typography.Text>
-          {!activeVersion && !!samples.length && (
-            <Typography.Text type="secondary">
-              可先勾选样本；发布前需保存标注设置。
-            </Typography.Text>
-          )}
-          {!!selectedSamples.length && (
-            <Button type="link" onClick={() => setSelectedSamples([])}>
-              清空选择
-            </Button>
-          )}
-          {onPublish && (
-            <Button
-              disabled={
-                locked ||
-                busy ||
-                !selectedSamples.length ||
-                selectedSamples.length > 10000
-              }
-              onClick={() => onPublish(selectedSamples.map(String))}
-            >
-              {activeVersion ? '下一步：配置任务发布' : '下一步：配置标注规范'}
-            </Button>
-          )}
         </Space>
         <Table
           rowKey="sampleId"
           size="small"
           dataSource={visibleSamples}
-          rowSelection={{
-            selectedRowKeys: selectedSamples,
-            onChange: setSelectedSamples,
-            preserveSelectedRowKeys: true,
-            getCheckboxProps: (row) => ({
-              disabled:
-                locked || busy || reviewState(row.sampleId) === 'ACCEPTED',
-            }),
-          }}
           pagination={{
             defaultPageSize: 20,
             showSizeChanger: true,

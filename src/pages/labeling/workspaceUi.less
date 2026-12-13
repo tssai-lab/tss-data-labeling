@@ -278,3 +278,18 @@
 .publishFlow > :global(.ant-card) > :global(.ant-card-body) { padding: 0; }
 .publishFlow > .taskConfigurationPanel > :global(.ant-card-body) { padding-top: 16px; }
 @media (max-width: 900px) { .publishConfig.taskConfigurationMixed { grid-template-columns: minmax(0, 1fr); } }
+
+.recordEditor { min-width: 0; max-width: 100%; > :global(.ant-space-item) { min-width: 0; width: 100%; } }
+.structuredEntityEditor { display: flex; flex-direction: column; gap: 20px; min-width: 0; color: var(--label-ink); }
+.recordSectionHeading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 10px; > :global(.ant-typography:first-child) { color: var(--label-navy); } > :global(.ant-typography-secondary) { font-size: 12px; } }
+.recordTableScroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--label-edge); border-radius: 8px; &:focus-visible { outline: 2px solid var(--label-blue); outline-offset: 2px; } }
+.recordFieldTable, .recordEntityTable { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; font-variant-numeric: tabular-nums; th { padding: 10px 12px; background: var(--label-pale); color: var(--label-navy); font-weight: 600; white-space: nowrap; } td { border-top: 1px solid var(--label-edge); vertical-align: top; } }
+.recordFieldTable { table-layout: fixed; width: max-content; min-width: 100%; th, td { width: 180px; border-right: 1px solid var(--label-edge); &:last-child { border-right: 0; } } th.recordActiveColumn { box-shadow: inset 0 3px 0 var(--label-blue); } .recordActiveColumn { background: var(--label-pale); } }
+.recordFieldCell { display: flex; flex-direction: column; gap: 8px; width: 100%; min-height: 84px; padding: 12px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer; > span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; white-space: pre-wrap; } > small { color: var(--label-blue); font-size: 12px; } &:hover { background: var(--label-pale); } &:focus-visible { outline: 2px solid var(--label-blue); outline-offset: -3px; } }
+.recordFieldDetail { padding: 16px; border: 1px solid var(--label-edge); border-left: 3px solid var(--label-blue); border-radius: 8px; background: var(--label-surface); :global(textarea.ant-input) { line-height: 1.9; } }
+.recordEntityToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; > :global(.ant-select) { width: 180px; max-width: 100%; } > :global(.ant-typography) { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; } }
+.recordNonTextValue { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.recordEntityTable { min-width: 400px; td { padding: 10px 12px; overflow-wrap: anywhere; } th:first-child { width: 25%; } th:last-child { width: 80px; } :global(.ant-tag) { margin: 0; } :global(.ant-btn) { height: auto; padding: 0; } }
+.recordFieldLink { padding: 0; border: 0; background: transparent; color: var(--label-blue); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; &:hover { text-decoration: underline; } &:focus-visible { outline: 2px solid var(--label-blue); outline-offset: 2px; } }
+.recordEntityEmpty { padding: 18px 12px; border: 1px dashed var(--label-edge); border-radius: 8px; color: var(--label-muted); text-align: center; font-size: 13px; }
+@media (max-width: 600px) { .recordFieldDetail { padding: 12px; } .structuredEntityEditor { gap: 16px; } }

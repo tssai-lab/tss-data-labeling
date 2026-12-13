@@ -156,7 +156,6 @@ export default function ServerWorkspace() {
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
-  const [publishSelection, setPublishSelection] = useState<string[]>([]);
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -187,7 +186,6 @@ export default function ServerWorkspace() {
     setGroupExecutions([]);
     setSpecId('');
     setRework(undefined);
-    setPublishSelection([]);
   }, [projectId]);
   useEffect(() => {
     const abort = new AbortController();
@@ -484,7 +482,6 @@ export default function ServerWorkspace() {
           <SectionPageHeader
             section="我的项目"
             title="数据标注工作空间"
-            description="创建图像或时序项目，再配置标注模板和数据；发布任务后核查并导出成果。"
             actions={
             <Button
               type="primary"
@@ -842,7 +839,6 @@ export default function ServerWorkspace() {
                 // Ant Design does not call onChange when the active tab is clicked.
                 if (key === 'publish' && rework && guard.current()) {
                   setRework(undefined);
-                  setPublishSelection([]);
                   setSpecId('');
                   navigate(`/labeling/projects/${projectId}?panel=publish`);
                 }
@@ -850,7 +846,6 @@ export default function ServerWorkspace() {
               onChange={(key) => {
                 if (!guard.current()) return;
                 setRework(undefined);
-                if (key === 'publish') setPublishSelection([]);
                 navigate(`/labeling/projects/${projectId}?panel=${key}`);
               }}
               items={[
@@ -911,17 +906,6 @@ export default function ServerWorkspace() {
               <NativeDataPreparation
                 version={version}
                 reviews={reviews}
-                onPublish={(ids) => {
-                  setPublishSelection(ids);
-                  setRework(undefined);
-                  const hasSavedSpec = (current?.specVersions.length || 0) > 0;
-                  if (hasSavedSpec && !version && current?.specVersions[0]) {
-                    setSpecId(current.specVersions[0].specVersionId);
-                  }
-                  navigate(
-                    `/labeling/projects/${projectId}?panel=${hasSavedSpec ? 'publish' : 'settings'}`,
-                  );
-                }}
                 onGuard={(fn) => {
                   guard.current = fn;
                 }}
@@ -1013,7 +997,6 @@ export default function ServerWorkspace() {
                   onReturnToReview={() => {
                     if (!guard.current()) return;
                     setRework(undefined);
-                    setPublishSelection([]);
                     setSpecId('');
                     navigate(`/labeling/projects/${projectId}?panel=review`);
                   }}
@@ -1022,7 +1005,7 @@ export default function ServerWorkspace() {
                   version={version}
                   specVersions={current.specVersions}
                   reviews={reviews}
-                  initialSelection={rework?.ids || publishSelection}
+                  initialSelection={rework?.ids}
                   onVersionChange={setSpecId}
                   refresh={refresh}
                   onExecutions={setGroupExecutions}
@@ -1144,7 +1127,6 @@ export default function ServerWorkspace() {
                   guard.current = fn;
                 }}
                 rework={(scope) => {
-                  setPublishSelection([]);
                   setRework(scope);
                   setSpecId(scope.specVersionId);
                   navigate(`/labeling/projects/${projectId}?panel=publish`);

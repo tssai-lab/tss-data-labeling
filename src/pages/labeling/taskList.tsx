@@ -139,7 +139,7 @@ export default function TaskList() {
       <SectionPageHeader
         section={mine ? '我的任务' : '任务广场'}
         title={mine ? '我的标注任务' : '任务广场'}
-        description={mine ? '继续已领取任务，保存逐样本草稿后完整提交任务包。' : '查看开放任务包，核对项目与工作量后领取。'}
+        description={mine ? undefined : '查看开放任务包，核对项目与工作量后领取。'}
       />
       {mine && (
         <Tabs

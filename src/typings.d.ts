@@ -1,5 +1,16 @@
 declare module '*.css';
 
+// 构建工具将静态图片和视频导入为资源地址字符串。
+declare module '*.png' {
+  const url: string;
+  export default url;
+}
+
+declare module '*.mp4' {
+  const url: string;
+  export default url;
+}
+
 declare namespace API {
   // 模型相关
   type ModelItem = {

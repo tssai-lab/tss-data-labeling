@@ -5,7 +5,7 @@ import ui from './workspaceUi.less';
 export default function SectionPageHeader({ section, title, description, actions }: {
   section: string;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
@@ -14,7 +14,7 @@ export default function SectionPageHeader({ section, title, description, actions
       <div className={ui.sectionHeadingRow}>
         <div className={ui.sectionHeadingCopy}>
           <h1>{title}</h1>
-          <p>{description}</p>
+          {description != null && <p>{description}</p>}
         </div>
         {actions && <div className={ui.sectionHeadingActions}>{actions}</div>}
       </div>
