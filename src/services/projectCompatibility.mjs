@@ -26,13 +26,18 @@ export function isLegacyProjectSpec(version, taskType) {
 }
 
 export function hasProjectAnswer(result) {
+  const value = result?.result && typeof result.result === 'object' && !Array.isArray(result.result)
+    ? result.result : result;
   return Boolean(
-    result &&
-      (result.labelId ||
-        result.labelIds?.length ||
-        result.annotations?.length ||
-        result.result?.length ||
-        result.emptyReason),
+    value &&
+      (value.labelId ||
+        value.labelIds?.length ||
+        value.annotations?.length ||
+        value.result?.length ||
+        value.entities?.length ||
+        value.relations?.length ||
+        value.windows?.length ||
+        value.emptyReason),
   );
 }
 

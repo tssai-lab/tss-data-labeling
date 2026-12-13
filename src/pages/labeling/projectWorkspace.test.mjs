@@ -29,7 +29,7 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
     '@/services/labeling': { labelingJson: async (path) => { requested.push(path); return path === '/task-templates' ? catalogue : path === '/task-categories' ? taskCategoryPlugins.map((category) => ({ ...category, enabled: true })) : path.startsWith('/ai-executions/') ? execution : project; }, describeLabelingError: (error) => error.message, operationKey: () => 'fixture-key', post: async (path, body) => { requested.push({ path, body }); return path.endsWith('/prelabel-runs') ? execution : project; } },
     '@/services/nativeLabeling': { collectPages: async (path) => { requested.push(path); return path.endsWith('/input-samples') ? [sample] : []; } },
   };
-  for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs']) dependencies[`./${name}`] = { default: name };
+  for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs', 'SectionPageHeader', 'SearchHighlight', 'ProjectHeader']) dependencies[`./${name}`] = { default: name };
   const runtime = renderHooks(new URL('./ServerWorkspace.tsx', import.meta.url), {}, dependencies, { setTimeout, clearTimeout });
   return { runtime, requested, project, spec, sample, location, stageProgress };
 }
@@ -79,16 +79,41 @@ test('AI execution tab stays available and displays a demonstration before any r
   r.dispose();
 });
 
-test('publishing selected samples opens publication setup when a specification already exists', async () => {
+test('数据管理不提供快捷发布，标注设置与发布任务从顶部独立进入', async () => {
   const { runtime: r, location } = workspace();
   location.search = '?panel=data';
-  r.render(); await flushHooks(); r.render();
-  r.nodes('NativeDataPreparation')[0].props.onPublish(['sample-1']);
-  r.render(); r.render();
-  assert.equal(location.search, '?panel=publish');
-  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'publish');
-  assert.deepEqual(Array.from(r.nodes('ParallelPublish')[0].props.initialSelection), ['sample-1']);
-  r.dispose();
+  try {
+    r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('NativeDataPreparation')[0].props.onPublish, undefined);
+    r.nodes('ProjectFlowNavigation')[0].props.onChange('settings');
+    r.render(); r.render();
+    assert.equal(location.search, '?panel=settings');
+    assert.equal(r.nodes('NativeSpecSettings').length, 1);
+    r.nodes('ProjectFlowNavigation')[0].props.onChange('publish');
+    r.render(); r.render();
+    assert.equal(location.search, '?panel=publish');
+    assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'publish');
+    assert.equal(r.nodes('ParallelPublish')[0].props.initialSelection, undefined);
+  } finally { r.dispose(); }
+});
+
+test('核查发起重标仍将限定样本带到发布任务，普通发布入口可退出重标范围', async () => {
+  const { runtime: r, location, spec } = workspace();
+  location.search = '?panel=review';
+  const scope = { ids: ['sample-1'], references: { 'sample-1': 'old-submission' },
+    referenceKind: 'HUMAN_SUBMISSION', specVersionId: spec.specVersionId };
+  try {
+    r.render(); await flushHooks(); r.render();
+    r.nodes('NativeReview')[0].props.rework(scope);
+    r.render(); r.render();
+    assert.equal(location.search, '?panel=publish');
+    assert.deepEqual(r.nodes('ParallelPublish')[0].props.rework, scope);
+    assert.deepEqual(Array.from(r.nodes('ParallelPublish')[0].props.initialSelection), ['sample-1']);
+    r.nodes('ProjectFlowNavigation')[0].props.onTabClick('publish');
+    r.render(); r.render();
+    assert.equal(r.nodes('ParallelPublish')[0].props.rework, undefined);
+    assert.equal(r.nodes('ParallelPublish')[0].props.initialSelection, undefined);
+  } finally { r.dispose(); }
 });
 
 
@@ -138,7 +163,7 @@ test('project creation opens and explains missing backend capabilities without s
   const plugin = { templateId: 'image-classification', templateVersion: '1.0.0', name: '整图单标签分类', taskType: 'IMAGE_CLASSIFICATION', editorKey: 'image-classification-editor', enabled: true };
   const { runtime: r, requested } = workspace('IMAGE_CLASSIFICATION', { root: true, catalogue: [plugin] });
   r.render(); await flushHooks(); r.render();
-  const button = r.nodes('Button').find((node) => node.props.children?.includes('创建项目'));
+  const button = r.nodes('SectionPageHeader')[0].props.actions;
   assert.equal(button.props.disabled, false);
   button.props.onClick(); r.render();
   assert.equal(r.nodes('Modal')[0].props.open, true);

@@ -8,19 +8,6 @@ import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeL
 import RecordDataEditor from './RecordDataEditor';
 
 type Label = { id: string; name: string };
-const entityPresets: Label[] = [
-  { id: 'person', name: '人物' },
-  { id: 'organization', name: '组织' },
-  { id: 'location', name: '地点' },
-  { id: 'product', name: '产品' },
-];
-const relationPresets: Label[] = [
-  { id: 'works_for', name: '任职于' },
-  { id: 'located_in', name: '位于' },
-  { id: 'produces', name: '生产' },
-  { id: 'related_to', name: '相关' },
-];
-
 export default function RecordDataSpecSettings({
   project,
   samples,
@@ -42,8 +29,10 @@ export default function RecordDataSpecSettings({
   const templateId = structured ? 'structured-entity-extraction' : 'semi-structured-relation-annotation';
   const resultFormat = structured ? 'structured-entity-result-v1' : 'semi-structured-relation-result-v1';
   const resultSchemaId = structured ? 'structured-entity-result@1.0.0' : 'semi-structured-relation-result@1.0.0';
-  const [entities, setEntities] = useState<Label[]>(entityPresets);
-  const [relations, setRelations] = useState<Label[]>(relationPresets);
+  const [entities, setEntities] = useState<Label[]>([]);
+  const [relations, setRelations] = useState<Label[]>([]);
+  // 仅恢复已保存的配置；旧结构化规范可能只在 labels 中保存实体类型。
+  const savedEntities = version?.editorConfig?.entityLabels ?? (structured ? version?.labels : undefined) ?? [];
   const [instructions, setInstructions] = useState('');
   const [allowEmpty, setAllowEmpty] = useState(false);
   const [sampleId, setSampleId] = useState('');
@@ -61,11 +50,8 @@ export default function RecordDataSpecSettings({
   const valid = validLabels(labels) && (structured || validLabels(entities));
 
   useEffect(() => {
-    const savedEntities = version?.editorConfig?.entityLabels || [];
-    setEntities(savedEntities.length ? savedEntities.map(({ id, name }) => ({ id, name })) : entityPresets.map((label) => ({ ...label })));
-    setRelations(Array.isArray(version?.labels)
-      ? version.labels.map(({ id, name }) => ({ id, name }))
-      : relationPresets.map((label) => ({ ...label })));
+    setEntities(savedEntities.map(({ id, name }) => ({ id, name })));
+    setRelations(structured ? [] : (version?.labels || []).map(({ id, name }) => ({ id, name })));
     setInstructions(version?.instructions || '');
     setAllowEmpty(!!version?.editorConfig?.completion?.allowEmpty);
     setError('');
@@ -87,7 +73,7 @@ export default function RecordDataSpecSettings({
     allowEmpty === !!version.editorConfig?.completion?.allowEmpty &&
     JSON.stringify(normalizedLabels(labels)) === JSON.stringify(normalizedLabels(version.labels)) &&
     JSON.stringify(normalizedLabels(entities)) ===
-      JSON.stringify(normalizedLabels(version.editorConfig?.entityLabels || entityPresets));
+      JSON.stringify(normalizedLabels(savedEntities));
   const save = async () => {
     if (locked || saving || !valid || unchanged) return;
     setSaving(true);

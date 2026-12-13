@@ -93,6 +93,29 @@ test('classification, energy and native results remain visible to review filters
     assert.equal(hasProjectAnswer(value), false);
 });
 
+test('原生实体、关系和时序窗口及其结果外层正确判断有答案，备注不算标注答案', () => {
+  for (const value of [
+    { schemaVersion: 'record-v1', entities: [{ id: 'person', path: '/description', start: 0, end: 2, labelId: 'person' }] },
+    { schemaVersion: 'record-v1', relations: [{ from: '/name', to: '/organization', labelId: 'works' }] },
+    { schemaVersion: '2.0.0', windows: [{ startTime: 1, endTime: 2, labelId: 'normal' }] },
+    { labelId: 'normal' },
+    { labelIds: ['normal'] },
+    { emptyReason: '无目标' },
+  ]) {
+    const before = JSON.stringify(value);
+    assert.equal(hasProjectAnswer(value), true);
+    assert.equal(hasProjectAnswer({ result: value }), true);
+    assert.equal(JSON.stringify(value), before);
+  }
+  for (const value of [
+    {}, { schemaVersion: 'record-v1', entities: [], relations: [], notes: '只有备注' },
+    { schemaVersion: '2.0.0', windows: [] }, { labelIds: [] },
+  ]) {
+    assert.equal(hasProjectAnswer(value), false);
+    assert.equal(hasProjectAnswer({ result: value }), false);
+  }
+});
+
 test('editing legacy rules creates a compatible version and preserves old snapshots', () => {
   const old = {
     schemaVersion: 'image-classification-v1',
