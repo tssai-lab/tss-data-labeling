@@ -1,5 +1,7 @@
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import { HelpHint } from './SpecSettingsUi';
+import { completePagination, pageSummary, specVersionName } from './presentation';
+import { DisabledAction, HelpHint } from './SpecSettingsUi';
 import { usePublicationWizard } from './usePublicationWizard';
 import { publicationApi, type GroupExecution, type PublicationReceipt as Receipt } from '@/services/publication';
 import { publicationReference, type ReworkScope } from './publicationFlow';
@@ -19,7 +21,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   describeLabelingError,
   labelingJson,
@@ -41,6 +43,9 @@ import ui from './workspaceUi.less';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
 type Props = {
+  active?: boolean;
+  recordId?: string;
+  onRecordChange?: (record?: { groupId: string; versionNo: number }) => void;
   rework?: ReworkScope;
   onReturnToReview?: () => void;
   project: NativeProject;
@@ -74,7 +79,7 @@ function PackageDistributionTable({ counts, people }: { counts: number[]; people
     className={ui.packageDistributionTable}
     dataSource={counts.map((count, index) => ({ sequence: index + 1, count, people }))}
     pagination={{ pageSize: 3, showSizeChanger: false, hideOnSinglePage: true,
-      showTotal: (total) => `共 ${total} 个任务包` }}
+      showTotal: (total, range) => pageSummary(total, 3, range, '个任务包') }}
     columns={[
       { title: '任务包', dataIndex: 'sequence', render: (value) => `第 ${value} 包` },
       { title: '样本数', dataIndex: 'count' },
@@ -92,6 +97,9 @@ export default function ParallelPublish({
   initialSelection,
   rework,
   onReturnToReview,
+  recordId,
+  active = true,
+  onRecordChange,
   onVersionChange,
   refresh,
   onExecutions,
@@ -103,6 +111,23 @@ export default function ParallelPublish({
     step, setStep, snapshot, setSnapshot, frozen, setFrozen, frozenAcceptedCount, setFrozenAcceptedCount,
     receipt, setReceipt, busy, error, setError, execute, attemptKey, returnTo,
   } = usePublicationWizard<Receipt>({ projectId: project.projectId, specVersionId: version?.specVersionId, initialSelection, rework });
+  const [record, setRecord] = useState<Receipt>();
+  const historyRequest = useRef(0);
+  useEffect(() => () => { historyRequest.current += 1; }, [active]);
+  const viewIdentity = JSON.stringify([project.projectId, active, recordId || null]);
+  const currentView = useRef({ identity: viewIdentity, generation: 0 });
+  if (currentView.current.identity !== viewIdentity) {
+    currentView.current = { identity: viewIdentity, generation: currentView.current.generation + 1 };
+  }
+  const viewGeneration = currentView.current.generation;
+  const isViewCurrent = () => active && currentView.current.generation === viewGeneration;
+  async function readForView<T>(action: () => Promise<T>): Promise<T | undefined> {
+    try { return await action(); }
+    catch (reason) { if (isViewCurrent()) throw reason; return undefined; }
+  }
+  const shownReceipt = recordId ? (record?.publicationGroupId === recordId ? record : undefined) : receipt;
+  const shownVersion = shownReceipt ? specVersions.find((item) => item.specVersionId === shownReceipt.specVersionId) : version;
+  const shownSamples = recordId ? samples.filter((item) => record?.sampleIds?.includes(item.sampleId)) : samples.filter((item) => selected.includes(item.sampleId));
   const needsAiReference = !!rework && aiUseReference;
   const [query, setQuery] = useState(''), [status, setStatus] = useState('ALL'),
     [pageSize, setPageSize] = useState(5),
@@ -170,6 +195,9 @@ export default function ParallelPublish({
     : human && !validSize ? '每包样本数必须为 1～1000 的整数'
     : human && !validPeople ? '每包标注人数必须为 1～10 的整数'
     : ai && !chosenAgents.length ? '请至少选择一个 AI 模型' : '';
+  const selectionDisabledReason = busy ? '正在处理操作，请稍候。' : locked ? '当前项目只读，无法发布任务。'
+    : !version ? '请先保存标注规范。' : !selected.length ? '请先选择样本。'
+    : selected.length > 10000 ? '一次最多发布 10000 个样本。' : !human && !ai ? '请至少选择人工标注或 AI 标注。' : undefined;
   const packageCounts = validSize ? Array.from(
     { length: Math.ceil(selected.length / size!) },
     (_, index) => Math.min(size!, selected.length - index * size!),
@@ -303,7 +331,7 @@ export default function ParallelPublish({
         {
           publicationGroupId: result.publicationGroupId,
           specVersionId: result.specVersionId,
-          createdAt: new Date().toISOString(),
+          createdAt: result.createdAt || new Date().toISOString(),
         },
         ...values,
       ]);
@@ -324,15 +352,17 @@ export default function ParallelPublish({
     }, '联合发布');
   const reload = () =>
     void execute(async (isCurrent) => {
-      if (!receipt || !version) return;
-      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
-      if (!isCurrent()) return;
-      setReceipt({ ...receipt, ...value });
+      if (!shownReceipt) return;
+      const value = await readForView(() => publicationApi.get(project.projectId, shownReceipt.publicationGroupId));
+      if (!value || !isCurrent() || !isViewCurrent()) return;
+      if (recordId) setRecord({ ...shownReceipt, ...value });
+      else setReceipt({ ...shownReceipt, ...value });
+      if (!shownVersion) return;
       onExecutions(
         value.executions.map((execution) => ({
           execution,
-          samples: selectedSamples,
-          version,
+          samples: shownSamples,
+          version: shownVersion,
           model:
             execution.agentDisplayName ||
             agents.find((agent) => agent.agentId === execution.agentConfigId)
@@ -343,21 +373,24 @@ export default function ParallelPublish({
     });
   const retry = (execution: GroupExecution) =>
     void execute(async (isCurrent) => {
-      if (!receipt || !version) return;
+      if (!shownReceipt || !shownVersion) return;
       const fingerprint = `${execution.executionId}:${execution.revision}`;
-      await post(
+      await readForView(() => post(
         `/ai-executions/${encodeURIComponent(execution.executionId)}/retries`,
         { baseRevision: execution.revision },
         attemptKey('retry', fingerprint),
-      );
-      const value = await publicationApi.get(project.projectId, receipt.publicationGroupId);
-      if (!isCurrent()) return;
-      setReceipt({ ...receipt, ...value });
+      ));
+      if (!isCurrent() || !isViewCurrent()) return;
+      const value = await readForView(() => publicationApi.get(project.projectId, shownReceipt.publicationGroupId));
+      if (!value || !isCurrent() || !isViewCurrent()) return;
+      if (recordId) setRecord({ ...shownReceipt, ...value });
+      else setReceipt({ ...shownReceipt, ...value });
+      if (!shownVersion) return;
       onExecutions(
         value.executions.map((item) => ({
           execution: item,
-          samples: selectedSamples,
-          version,
+          samples: shownSamples,
+          version: shownVersion,
           model:
             item.agentDisplayName ||
             agents.find((agent) => agent.agentId === item.agentConfigId)
@@ -368,20 +401,18 @@ export default function ParallelPublish({
     });
   const openHistory = (groupId: string) =>
     void execute(async (isCurrent) => {
-      if (!version) return;
-      const value = await publicationApi.get(project.projectId, groupId);
-      if (!isCurrent()) return;
+      if (!version || !active) return;
+      const request = ++historyRequest.current;
+      const value = await readForView(() => publicationApi.get(project.projectId, groupId));
+      if (!value || !isCurrent() || !isViewCurrent() || request !== historyRequest.current) return;
       if (value.specVersionId !== version.specVersionId)
         throw new Error('请先选择该发布记录对应的规范版本');
-      const modelList = await ownerApi.agents(undefined, project.taskType);
-      if (!isCurrent()) return;
+      const modelList = agents;
       const fixedSamples = (value.sampleIds || [])
         .map((id) => samples.find((sample) => sample.sampleId === id))
         .filter((sample): sample is NativeSample => !!sample);
-      setAgents(modelList);
-      setSelected(value.sampleIds || []);
-      setReceipt(value);
-      setStep(3);
+      setRecord(value);
+      onRecordChange?.({ groupId, versionNo: version.versionNo });
       onExecutions(
         value.executions.map((execution) => ({
           execution,
@@ -400,12 +431,12 @@ export default function ParallelPublish({
   );
   return (
     <div className={ui.publishFlow}>
-      <div className={ui.publishHeading}>
+      {!recordId && <div className={ui.publishHeading}>
         <div className={ui.publicationTitle}>
           {rework && <Tooltip title="返回核查页面">
             <Button icon={<ArrowLeftOutlined />} aria-label="返回核查页面" disabled={busy || !onReturnToReview} onClick={onReturnToReview} />
           </Tooltip>}
-          <h2>{rework ? '重标任务' : '发布任务'}</h2>
+          <h2>{rework ? '重标任务' : '发布任务与执行'}</h2>
           {rework && <HelpHint text="沿用来源规范，只能选择本次待修正样本。人工任务保留旧结果供参考，AI 默认重新推理。" label="重标任务说明" />}
         </div>
         <Steps
@@ -421,9 +452,9 @@ export default function ParallelPublish({
             { title: '确认发布', disabled: busy || step < 2 || step === 3 },
           ]}
         />
-      </div>
+      </div>}
       {error && <Alert type="error" showIcon message={error} />}
-      {step === 0 && (
+      {!recordId && step === 0 && (
         <Card>
           <Space direction="vertical" size="middle" style={{ width: '100%' }}>
             {!version && <Alert type="warning" message="请先保存标注设置" />}
@@ -436,7 +467,7 @@ export default function ParallelPublish({
                 onChange={onVersionChange}
                 options={specVersions.map((item) => ({
                   value: item.specVersionId,
-                  label: `第 ${item.versionNo} 版`,
+                  label: specVersionName(item.versionNo),
                 }))}
               />
               <Checkbox
@@ -463,14 +494,14 @@ export default function ParallelPublish({
             </Space>
             <div className={ui.publicationSearchRow}>
               <Select
+                disabled={busy || !!rework || !version || !history.some((item) => item.specVersionId === version.specVersionId)}
                 className={ui.publicationHistorySelect}
-                aria-label="查看本规范发布记录"
-                placeholder="查看本规范发布记录"
-                disabled={!!rework || !history.some((item) => item.specVersionId === version?.specVersionId)}
+                aria-label={`查看${specVersionName(version?.versionNo)}规范记录`}
+                placeholder={`查看${specVersionName(version?.versionNo)}规范记录`}
                 value={undefined}
                 onChange={openHistory}
                 options={history.filter((item) => item.specVersionId === version?.specVersionId)
-                  .map((item) => ({ value: item.publicationGroupId, label: item.createdAt }))}
+                  .map((item) => ({ value: item.publicationGroupId, label: `${specVersionName(version?.versionNo)} · ${formatDisplayDateTime(item.createdAt)}` }))}
               />
               <label className={ui.publicationSearchField}>
                 <span>搜索：</span>
@@ -507,8 +538,8 @@ export default function ParallelPublish({
                 showSizeChanger: true,
                 pageSizeOptions: [5, 10, 20, 50],
                 onShowSizeChange: (_, value) => { setPageSize(value); setSelectionPage(1); },
-                showTotal: (total) =>
-                  `已选 ${selected.length} 个 · 共 ${total} 个样本 · 共 ${Math.ceil(total / pageSize)} 页`,
+                hideOnSinglePage: false,
+                showTotal: (total, range) => `已选 ${selected.length} 个 · ${pageSummary(total, pageSize, range, '个样本')}`,
               }}
               rowSelection={{
                 hideSelectAll: true,
@@ -572,24 +603,18 @@ export default function ParallelPublish({
               ]}
             />
             <div className={ui.publishActions}>
-              <Button
+              <DisabledAction reason={selectionDisabledReason}><Button
                 type="primary"
-                disabled={
-                  locked ||
-                  !version ||
-                  !selected.length ||
-                  selected.length > 10000 ||
-                  (!human && !ai)
-                }
+                disabled={!!selectionDisabledReason}
                 onClick={() => returnTo(1)}
               >
                 下一步：配置任务
-              </Button>
+              </Button></DisabledAction>
             </div>
           </Space>
         </Card>
       )}
-      {step === 1 && (
+      {!recordId && step === 1 && (
         <>
           <Card className={ui.taskConfigurationPanel} title="任务配置" extra={<Tag color="blue">总样本数：{selected.length}</Tag>}>
           <div className={`${ui.publishConfig} ${human && ai ? ui.taskConfigurationMixed : ui.taskConfigurationSingle}`}>
@@ -634,7 +659,7 @@ export default function ParallelPublish({
                     pageSize: 3,
                     showSizeChanger: false,
                     hideOnSinglePage: false,
-                    showTotal: (total) => `共 ${total} 包 · ${selected.length} 个样本 · 共 ${Math.max(1, Math.ceil(total / 3))} 页`,
+                    showTotal: (total, range) => `${pageSummary(total, 3, range, '包')} · ${selected.length} 个样本`,
                   }}
                   dataSource={packageCounts.map((count, index) => ({ number: index + 1, count }))}
                   columns={[
@@ -666,7 +691,7 @@ export default function ParallelPublish({
                   columns={[
                     { title: '模型', dataIndex: 'displayName' },
                     {
-                      title: '版本',
+                      title: '模型版本',
                       render: (_, row) =>
                         row.connectionId ? null : row.modelVersion,
                     },
@@ -691,25 +716,25 @@ export default function ParallelPublish({
           <div className={ui.publishActions} style={{ marginTop: 16 }}>
             {configurationError && <Typography.Text type="danger" role="alert">{configurationError}</Typography.Text>}
             <Button onClick={() => returnTo(0)}>返回选样</Button>
-            <Button
+            <DisabledAction reason={busy ? '正在处理操作，请稍候。' : locked ? '当前项目只读，无法发布任务。' : configurationError || undefined}><Button
               type="primary"
               loading={busy}
               disabled={busy || locked || !!configurationError}
               onClick={freeze}
             >
               下一步：确认发布
-            </Button>
+            </Button></DisabledAction>
           </div>
           </Card>
         </>
       )}
-      {step === 2 && snapshot && (
-        <Card title="发布预览" extra={<Tag color="blue">规范 v{version?.versionNo || '—'}</Tag>}>
+      {!recordId && step === 2 && snapshot && (
+        <Card title="发布预览" extra={<Tag color="blue">{specVersionName(version?.versionNo)}</Tag>}>
           <Table
             size="small"
             rowKey="key"
             scroll={{ x: 600 }}
-            pagination={{ pageSize: 3, showSizeChanger: false, hideOnSinglePage: true }}
+            pagination={completePagination(3, '项任务来源')}
             dataSource={[
               ...(human ? [{ key: 'human', source: '人工标注', sampleCount: frozen.length, content: `${packageCounts.length} 个任务包` }] : []),
               ...(ai ? chosenAgents.map((id) => ({ key: id, source: names.get(id) || id, sampleCount: frozen.length, content: '1 个 AI 批次' })) : []),
@@ -732,16 +757,16 @@ export default function ParallelPublish({
           />}
           <div className={ui.publishActions} style={{ marginTop: 16 }}>
             <Button disabled={busy} onClick={() => returnTo(1)}>返回修改</Button>
-            <Button type="primary" loading={busy} disabled={busy || locked || !!configurationError} onClick={publish}>确认发布</Button>
+            <DisabledAction reason={busy ? '正在发布任务，请稍候。' : locked ? '当前项目只读，无法发布任务。' : configurationError || undefined}><Button type="primary" loading={busy} disabled={busy || locked || !!configurationError} onClick={publish}>确认发布</Button></DisabledAction>
           </div>
         </Card>
       )}
-      {step === 3 && receipt && (
+      {(recordId || step === 3) && shownReceipt && (
         <>
           <Card
             title={<Space wrap>
-              <span>本轮任务</span>
-              <Tooltip title={`${receipt.sampleCount} 个样本 · 规范 v${version?.versionNo || '—'} · ${receipt.humanPlan ? '人工标注' : ''}${receipt.humanPlan && receipt.executions.length ? '、' : ''}${receipt.executions.length ? 'AI 预标注' : ''}`}>
+              <span>{recordId ? '规范记录' : '本轮任务'}</span>
+              <Tooltip title={`${shownReceipt.sampleCount} 个样本 · ${specVersionName(shownVersion?.versionNo)} · ${shownReceipt.humanPlan ? '人工标注' : ''}${shownReceipt.humanPlan && shownReceipt.executions.length ? '、' : ''}${shownReceipt.executions.length ? 'AI 预标注' : ''}`}>
                 <Tag tabIndex={0} color="blue" className={ui.publicationStatus}>任务已发布</Tag>
               </Tooltip>
             </Space>}
@@ -750,7 +775,7 @@ export default function ParallelPublish({
                 <Button onClick={reload} loading={busy}>
                   刷新状态
                 </Button>
-                <Button
+                {!recordId && <Button
                   onClick={() => {
                     setReceipt(undefined);
                     setSnapshot(undefined);
@@ -759,24 +784,32 @@ export default function ParallelPublish({
                   }}
                 >
                   发布新任务
-                </Button>
+                </Button>}
               </Space>
             }
           >
             <Space direction="vertical" style={{ width: '100%' }}>
-              {receipt.humanPlan && (
+              {recordId && <dl className={ui.publicationRecordMeta}>
+                <div><dt>规范版本</dt><dd>{specVersionName(shownVersion?.versionNo)}</dd></div>
+                <div><dt>提交时间</dt><dd>{formatDisplayDateTime(shownReceipt.createdAt || history.find((item) => item.publicationGroupId === recordId)?.createdAt)}</dd></div>
+                <div><dt>发布人</dt><dd>{shownReceipt.createdByName || '发布人未获取'}</dd></div>
+                <div><dt>样本数</dt><dd>{shownReceipt.sampleCount}</dd></div>
+                <div><dt>发布类型</dt><dd>{shownReceipt.intent === 'REWORK' ? '重标任务' : '发布任务'}</dd></div>
+                <div><dt>发布编号</dt><dd>{shownReceipt.publicationGroupId}</dd></div>
+              </dl>}
+              {shownReceipt.humanPlan && (
                 <div className={ui.publicationPackages}>
                   <div className={ui.publicationPackageSummary}>
                     <Typography.Text strong>人工标注</Typography.Text>
-                    <span>{receipt.humanPlan.packages.length} 个任务包</span>
-                    <Tag>{receipt.humanStatus || '已发布'}</Tag>
+                    <span>{shownReceipt.humanPlan.packages.length} 个任务包</span>
+                    <Tag>{shownReceipt.humanStatus || '已发布'}</Tag>
                   </div>
                   <Table
                       rowKey="packageId"
                       size="small"
-                      pagination={false}
+                      pagination={completePagination(10, '个任务包')}
                       scroll={{ x: 600 }}
-                      dataSource={receipt.humanPlan.packages.map((item, index) => ({ ...item, sequence: index + 1 }))}
+                      dataSource={shownReceipt.humanPlan.packages.map((item, index) => ({ ...item, sequence: index + 1 }))}
                       columns={[
                         { title: '任务包', dataIndex: 'sequence', width: 120, render: (value) => `第 ${value} 包` },
                         { title: '样本数', dataIndex: 'sampleCount', width: 100 },
@@ -785,12 +818,12 @@ export default function ParallelPublish({
                   />
                 </div>
               )}
-              {!!receipt.executions.length && <Table<GroupExecution>
+              {!!shownReceipt.executions.length && <Table<GroupExecution>
                 rowKey="executionId"
                 size="small"
-                pagination={false}
+                pagination={completePagination(10, '个模型')}
                 scroll={{ x: 680 }}
-                dataSource={receipt.executions}
+                dataSource={shownReceipt.executions}
                 columns={[
                   { title: 'AI 模型', render: (_, execution) => execution.agentDisplayName || names.get(execution.agentConfigId) || execution.modelVersion },
                   { title: '执行状态', width: 130, render: (_, execution) => (
@@ -799,8 +832,10 @@ export default function ParallelPublish({
                     </Tooltip>
                   ) },
                   { title: '操作', width: 340, render: (_, execution) => <Space wrap>
-                    <Button onClick={() => version && onOpenExecution(execution, selectedSamples, version, execution.agentDisplayName || names.get(execution.agentConfigId) || execution.modelVersion)}>查看进度与结果</Button>
-                    {['PARTIAL', 'FAILED', 'CANCELLED'].includes(execution.status) && <Button disabled={busy} onClick={() => retry(execution)}>重试失败样本</Button>}
+                    <DisabledAction reason={!shownVersion ? '规范版本未获取，暂时无法打开该执行。' : undefined}>
+                      <Button disabled={!shownVersion || busy} onClick={() => shownVersion && onOpenExecution(execution, shownSamples, shownVersion, execution.agentDisplayName || names.get(execution.agentConfigId) || execution.modelVersion)}>查看进度与结果</Button>
+                    </DisabledAction>
+                    {['PARTIAL', 'FAILED', 'CANCELLED'].includes(execution.status) && <DisabledAction reason={!shownVersion ? '规范版本未获取，暂时无法重试。' : busy ? '正在处理操作，请稍候。' : undefined}><Button disabled={busy || !shownVersion} onClick={() => retry(execution)}>重试失败样本</Button></DisabledAction>}
                   </Space> },
                 ]}
               />}

@@ -1,3 +1,4 @@
+import { completePagination } from './presentation';
 import { Link, useParams } from '@umijs/max';
 import {
   Alert,
@@ -11,7 +12,7 @@ import {
 } from 'antd';
 import { useEffect, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { sampleName } from './resultDisplay';
 import SubmissionIdentity from './SubmissionIdentity';
 import LegacySubmission from './submission';
@@ -133,6 +134,7 @@ export default function NativeSubmission() {
                   rowKey="sampleId"
                   size="small"
                   dataSource={submission.items}
+                  pagination={completePagination(10, '个样本')}
                   columns={[
                     {
                       title: '样本',

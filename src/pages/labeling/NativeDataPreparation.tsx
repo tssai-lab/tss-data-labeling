@@ -1,3 +1,4 @@
+import { pageSummary } from './presentation';
 import {
   Alert,
   Button,
@@ -37,7 +38,7 @@ import ArchiveImportPanel from './ArchiveImportPanel';
 import styles from './index.less';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
 
 type RawInputPreview = {
@@ -370,6 +371,8 @@ export default function NativeDataPreparation({
     previousCount.current = samples.length;
   }, [samples.length]);
   const [selectedResources, setSelectedResources] = useState<React.Key[]>([]);
+  const [samplePageSize, setSamplePageSize] = useState(20);
+  const [resourcePageSize, setResourcePageSize] = useState(20);
   const [sampleGeneration, setSampleGeneration] = useState<{
     created: number;
     skipped: number;
@@ -609,9 +612,11 @@ export default function NativeDataPreparation({
           size="small"
           dataSource={visibleSamples}
           pagination={{
-            defaultPageSize: 20,
+            pageSize: samplePageSize,
             showSizeChanger: true,
-            showTotal: (total) => `共 ${total} 个样本`,
+            hideOnSinglePage: false,
+            onShowSizeChange: (_page, size) => setSamplePageSize(size),
+            showTotal: (total, range) => `已选 ${selectedSamples.length} 个 · ${pageSummary(total, samplePageSize, range, '个样本')}`,
           }}
           columns={[
             {
@@ -825,7 +830,9 @@ export default function NativeDataPreparation({
                 size="small"
                 dataSource={visibleResources}
                 scroll={{ x: 700 }}
-                pagination={isRecordPlugin || energyOnlyTimeSeries ? { defaultPageSize: 20, showSizeChanger: true } : false}
+                pagination={{ pageSize: resourcePageSize, showSizeChanger: true, hideOnSinglePage: false,
+                  onShowSizeChange: (_page, size) => setResourcePageSize(size),
+                  showTotal: (total, range) => pageSummary(total, resourcePageSize, range, '个文件') }}
                 locale={{
                   emptyText: (
                     <div className={styles.importEmpty}>

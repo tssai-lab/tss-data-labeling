@@ -45,7 +45,7 @@ import {
   normalizeWorkspaceProject,
   projectPanel,
 } from '@/services/projectCompatibility.mjs';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import styles from './index.less';
 import NativeAi, { type DemoResult } from './NativeAi';
 import NativeDataPreparation from './NativeDataPreparation';
@@ -156,6 +156,10 @@ export default function ServerWorkspace() {
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
+  const [publishSelection, setPublishSelection] = useState<string[]>([]);
+  const [publicationRecord, setPublicationRecord] = useState<{ groupId: string; versionNo: number }>();
+  const [reviewSource, setReviewSource] = useState<'AI' | 'HUMAN'>();
+  useEffect(() => { setPublicationRecord(undefined); setReviewSource(undefined); }, [projectId]);
   const guard = useRef<() => boolean>(() => true),
     saving = useRef(false),
     internalNavigation = useRef(false);
@@ -170,7 +174,7 @@ export default function ServerWorkspace() {
     const nextPanel = projectPanel(location.pathname, query);
     setTab(nextPanel);
     // Rework is an explicit review action, never a persistent publish-tab mode.
-    if (nextPanel !== 'publish') setRework(undefined);
+    if (nextPanel !== 'publish') { setRework(undefined); setPublicationRecord(undefined); }
   }, [location.pathname, location.search]);
   useEffect(() => {
     const unblock = history.block((transition) => {
@@ -501,6 +505,9 @@ export default function ServerWorkspace() {
           />
         ) : (
           <ProjectHeader
+            context={publicationRecord && tab === 'publish' ? <><span>/</span><strong>规范记录</strong><Tag>第 {publicationRecord.versionNo} 版</Tag></> : undefined}
+            onBack={publicationRecord && tab === 'publish' ? () => setPublicationRecord(undefined) : undefined}
+            backLabel={publicationRecord && tab === 'publish' ? '返回发布页面' : '返回我的项目'}
             name={current?.name}
             description={current?.description}
             status={current?.status}
@@ -834,19 +841,20 @@ export default function ServerWorkspace() {
           <section className={tab === 'publish' ? styles.projectWorkflowFrame : undefined}>
             <ProjectFlowNavigation
               className={`${styles.projectFlowTabs} ${tab === 'review' ? styles.projectReviewTabs : ''}`}
-              activeKey={tab}
-              onTabClick={(key) => {
-                // Ant Design does not call onChange when the active tab is clicked.
-                if (key === 'publish' && rework && guard.current()) {
-                  setRework(undefined);
-                  setSpecId('');
-                  navigate(`/labeling/projects/${projectId}?panel=publish`);
+              activeKey={tab === 'ai' ? 'publish' : tab}
+              onSelect={(key) => {
+                const panel = key === 'review-ai' || key === 'review-human' ? 'review' : key;
+                const nextSource = key === 'review-ai' ? 'AI' : key === 'review-human' ? 'HUMAN' : undefined;
+                if (panel === tab && !publicationRecord && !rework && (!nextSource || nextSource === reviewSource)) return;
+                if (saving.current || !guard.current()) return;
+                if (key === 'review-ai' || key === 'review-human') setReviewSource(key === 'review-ai' ? 'AI' : 'HUMAN');
+                // Closing a record must not reset the underlying publication wizard.
+                if (panel === 'publish' && publicationRecord) setPublicationRecord(undefined);
+                if (rework) {
+                  setRework(undefined); setPublishSelection([]); setSpecId('');
                 }
-              }}
-              onChange={(key) => {
-                if (!guard.current()) return;
-                setRework(undefined);
-                navigate(`/labeling/projects/${projectId}?panel=${key}`);
+                if (panel !== 'publish') setPublicationRecord(undefined);
+                if (panel !== tab) navigate(`/labeling/projects/${projectId}?panel=${panel}`);
               }}
               items={[
                 {
@@ -872,18 +880,17 @@ export default function ServerWorkspace() {
                 },
                 {
                   key: 'publish',
+                  menu: [{ key: 'publish', label: '发布任务' }, { key: 'ai', label: 'AI 执行' }],
                   label: (
                     <span className={styles.projectStepLabel}>
                       <span data-step-number className={styles.projectStepNumber}>03</span>
-                      <span>发布任务</span>
+                      <span>{publicationRecord && tab === 'publish' ? '规范记录' : '发布任务与执行'}</span>
                     </span>
                   ),
                 },
-                ...(tab === 'ai' || aiSession
-                  ? [{ key: 'ai', label: 'AI 执行' }]
-                  : []),
                 {
                   key: 'review',
+                  menu: [{ key: 'review-ai', label: 'AI 候选结果' }, { key: 'review-human', label: '人工提交结果' }],
                   label: (
                     <span className={styles.projectStepLabel}>
                       <span data-step-number className={styles.projectStepNumber}>04</span>
@@ -973,9 +980,11 @@ export default function ServerWorkspace() {
                   confidenceDescription={
                     aiSession.execution.confidenceDescription
                   }
-                  onReview={() =>
-                    navigate(`/labeling/projects/${projectId}?panel=review`)
-                  }
+                  onReview={() => {
+                    if (saving.current || !guard.current()) return;
+                    setReviewSource('AI');
+                    navigate(`/labeling/projects/${projectId}?panel=review`);
+                  }}
                 />
               </div>
             )}
@@ -993,6 +1002,9 @@ export default function ServerWorkspace() {
               <div className={styles.publishHost} hidden={tab !== 'publish'}>
                 <ParallelPublish
                   key={JSON.stringify([projectId, rework || null])}
+                  active={tab === 'publish'}
+                  recordId={publicationRecord?.groupId}
+                  onRecordChange={setPublicationRecord}
                   rework={rework}
                   onReturnToReview={() => {
                     if (!guard.current()) return;
@@ -1046,6 +1058,8 @@ export default function ServerWorkspace() {
 
             {tab === 'review' && (
               <NativeReview
+                key={current.projectId}
+                source={reviewSource}
                 samples={samples}
                 confidenceDescription={
                   aiSession?.projectId === projectId

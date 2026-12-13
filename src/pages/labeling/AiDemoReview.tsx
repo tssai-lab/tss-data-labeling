@@ -10,7 +10,10 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useId, useState } from 'react';
+import type { ReactNode } from 'react';
+import { pageSummary } from './presentation';
+import { DisabledAction, HelpHint } from './SpecSettingsUi';
+import { useEffect, useId, useRef, useState } from 'react';
 import { describeLabelingError } from '@/services/labeling';
 import { formatAiRelationMentions } from '@/services/aiCandidateLabel.mjs';
 import type { NativeSample, NativeSpec } from '@/services/nativeLabeling';
@@ -60,6 +63,9 @@ export default function AiDemoReview({
   results,
   onChange,
   readOnly = false,
+  modelSelector,
+  description,
+  onSavingChange,
 }: {
   projectId: string;
   showImages: boolean;
@@ -67,10 +73,18 @@ export default function AiDemoReview({
   results: DemoResult[];
   onChange: (results: DemoResult[]) => Promise<void>;
   readOnly?: boolean;
+  modelSelector?: ReactNode;
+  description?: string;
+  onSavingChange?: (saving: boolean) => void;
 }) {
   const { message } = App.useApp();
   const thresholdId = useId();
   const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const mounted = useRef(true);
+  const savingListener = useRef(onSavingChange);
+  savingListener.current = onSavingChange;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewSampleId, setPreviewSampleId] = useState<string>();
   const preview = results.find(
@@ -79,6 +93,7 @@ export default function AiDemoReview({
   const isRelation = specification?.taskType === 'SEMI_STRUCTURED' ||
     results.some((row) => row.entityResult?.schemaVersion === 'semi-structured-relation-result@1.0.0');
   const [reason, setReason] = useState('');
+  const [reworkOpen, setReworkOpen] = useState(false);
   const [lower, setLower] = useState('0.5');
   const [upper, setUpper] = useState('0.8');
   const acceptedCount = results.filter((row) => row.status === '已确认').length;
@@ -88,9 +103,20 @@ export default function AiDemoReview({
       row.status === '待核查' &&
       row.reviewable,
   );
+  useEffect(() => {
+    const eligible = new Set(results.filter((row) => row.reviewable && row.status === '待核查').map((row) => row.sample.sampleId));
+    setSelectedIds((ids) => {
+      const next = ids.filter((id) => eligible.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+  }, [results]);
+  const disabledReason = readOnly ? '当前项目只读或正在处理其他操作。' : saving ? '正在保存核查结果，请稍候。'
+    : !selectedResults.length ? '请先勾选可核查的候选结果。' : undefined;
   async function markSelected(status: '已确认' | '需重标') {
-    if (readOnly || saving || (status === '需重标' && !reason.trim())) return;
+    if (readOnly || saveLock.current || !selectedResults.length || (status === '需重标' && !reason.trim())) return;
     const ids = new Set(selectedResults.map((row) => row.sample.sampleId));
+    saveLock.current = true;
+    savingListener.current?.(true);
     setSaving(true);
     try {
       await onChange(
@@ -104,12 +130,16 @@ export default function AiDemoReview({
             : row,
         ),
       );
+      if (!mounted.current) return;
       setSelectedIds([]);
       setReason('');
+      setReworkOpen(false);
     } catch (error) {
-      message.error(describeLabelingError(error));
+      if (mounted.current) message.error(describeLabelingError(error));
     } finally {
-      setSaving(false);
+      saveLock.current = false;
+      if (mounted.current) setSaving(false);
+      savingListener.current?.(false);
     }
   }
   function bandOf(confidence: number | null): string {
@@ -121,44 +151,22 @@ export default function AiDemoReview({
   return (
     <Card
       className={`${ui.aiExecutionCard} ${ui.aiDemoResultsCard}`}
-      title="候选结果核查"
-      extra={`模型结果 · ${acceptedCount} 个已确认`}
+      title={<Space>候选结果核查{description && <HelpHint text={description} label="AI 核查说明" />}</Space>}
+      extra={<Space wrap className={ui.aiReviewControls}>
+        <span>模型结果</span>
+        {modelSelector}
+        <DisabledAction reason={disabledReason}><Button type="primary" disabled={!!disabledReason}
+          loading={saving && !reworkOpen} onClick={() => void markSelected('已确认')}>确认</Button></DisabledAction>
+        <DisabledAction reason={disabledReason}><Button disabled={!!disabledReason}
+          onClick={() => { setReason(''); setReworkOpen(true); }}>重标</Button></DisabledAction>
+      </Space>}
     >
-      <Typography.Paragraph type="secondary">
-        已读取 {results.length} 条候选，{selectedResults.length}{' '}
-        条待处理结果已勾选。
-        {readOnly && '当前项目只读，不能修改核查结果。'}
-      </Typography.Paragraph>
-      <Space wrap>
-        <Input
-          aria-label="标记需重标的原因"
-          placeholder="标记需重标时填写原因"
-          value={reason}
-          maxLength={300}
-          onChange={(event) => setReason(event.target.value)}
-          disabled={readOnly || saving || !selectedResults.length}
-        />
-        <Button
-          type="primary"
-          disabled={readOnly || saving || !selectedResults.length}
-          onClick={() => void markSelected('已确认')}
-        >
-          确认选中结果
-        </Button>
-        <Button
-          disabled={
-            readOnly || saving || !selectedResults.length || !reason.trim()
-          }
-          onClick={() => void markSelected('需重标')}
-        >
-          标记需重标
-        </Button>
-      </Space>
       <Table<DemoResult>
         rowKey={(row) => row.sample.sampleId}
         size="small"
         dataSource={results}
-        pagination={{ pageSize: 8, showSizeChanger: false }}
+        pagination={{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: false,
+          showTotal: (total, range) => `已选 ${selectedResults.length} 个 · ${acceptedCount} 个已确认 · ${pageSummary(total, 8, range, '个样本')}` }}
         scroll={{ x: 700 }}
         rowSelection={{
           selectedRowKeys: selectedIds,
@@ -256,6 +264,16 @@ export default function AiDemoReview({
           },
         ]}
       />
+      <Modal open={reworkOpen} title="重标原因" okText="确认重标" cancelText="取消"
+        confirmLoading={saving} closable={!saving} maskClosable={!saving}
+        okButtonProps={{ disabled: readOnly || !reason.trim() || !selectedResults.length }}
+        cancelButtonProps={{ disabled: saving }}
+        onCancel={() => { if (!saving) setReworkOpen(false); }}
+        onOk={() => void markSelected('需重标')}>
+        <Input.TextArea aria-label="重标原因" placeholder="请填写本次重标原因" autoSize={{ minRows: 3, maxRows: 6 }}
+          maxLength={300} showCount value={reason} disabled={saving}
+          onChange={(event) => setReason(event.target.value)} />
+      </Modal>
       {preview?.entityResult && (
         <Modal
           open

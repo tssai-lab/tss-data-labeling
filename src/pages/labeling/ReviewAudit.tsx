@@ -1,7 +1,8 @@
+import { loadedPagination } from './presentation';
 import { Alert, Button, Table } from 'antd';
 import { useEffect, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { sampleName } from './resultDisplay';
 
 type Label = { id: string; name: string };
@@ -41,6 +42,7 @@ export default function ReviewAudit({
   revision: number;
   labels?: Label[];
 }) {
+  const [pageNumber, setPageNumber] = useState(1);
   const [open, setOpen] = useState(false),
     [rows, setRows] = useState<any[]>([]);
   const [cursor, setCursor] = useState<string | null>(null),
@@ -51,6 +53,7 @@ export default function ReviewAudit({
   useEffect(() => {
     setRows([]);
     setCursor(null);
+    setPageNumber(1);
     setPage(undefined);
     setError('');
   }, [submissionId, revision]);
@@ -110,7 +113,7 @@ export default function ReviewAudit({
           (Date.parse(a.createdAt) - Date.parse(b.createdAt))
           || String(a.createdAt).localeCompare(String(b.createdAt))
           || String(a.auditId).localeCompare(String(b.auditId)))}
-        pagination={false}
+        pagination={{ ...loadedPagination(rows.length, !!cursor), current: pageNumber, onChange: setPageNumber }}
         scroll={{ x: 680 }}
         columns={[
           {
