@@ -24,12 +24,12 @@ export function CompletionRule({ checked, disabled, onChange }: { checked: boole
   </div>;
 }
 
-export function SpecSaveButton({ locked, valid, unchanged, saving, onSave }: {
-  locked?: boolean; valid: boolean; unchanged: boolean; saving: boolean; onSave: () => void;
+export function SpecSaveButton({ locked, valid, unchanged, saving, onSave, validationMessage }: {
+  locked?: boolean; valid: boolean; unchanged: boolean; saving: boolean; onSave: () => void; validationMessage?: string;
 }) {
   const disabled = !!locked || !valid || unchanged || saving;
   const reason = locked ? '当前项目只读，不能修改标注规范。' : saving ? '正在保存标注规范。'
-    : !valid ? '请补全标签，并确保标签名称有效且不重复。'
+    : !valid ? (validationMessage || '请补全标签，并确保标签名称有效且不重复。')
     : unchanged ? '配置内容未变化，无需保存新版本。' : specificationVersionNote;
   return <Tooltip title={reason}>
     <span className={ui.specSaveControl} tabIndex={disabled ? 0 : undefined} aria-label={disabled ? reason : undefined}>

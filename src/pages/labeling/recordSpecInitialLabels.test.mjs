@@ -15,6 +15,7 @@ function setup(taskType, version) {
     './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
     './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelEditor' },
     './RecordDataEditor': { default: 'RecordEditor' },
+    './AiPromptField': { default: 'AiPromptField', validateAiPrompt: (value) => value.trim() ? '' : '必填' },
     './SpecSettingsUi': { CompletionRule: 'CompletionRule', InlineHeading: 'InlineHeading',
       SpecSaveButton: 'SaveButton', SpecSection: 'SpecSection', specificationVersionNote: '' },
   }, { window: { confirm: () => true } });
@@ -74,6 +75,8 @@ for (const taskType of ['STRUCTURED', 'SEMI_STRUCTURED']) {
         assert.equal(r.nodes('SaveButton')[0].props.valid, false);
         types(r, '关系').props.onChange([{ id: 'user-relation', name: ' 任职于 ' }]); r.render();
       }
+      assert.equal(r.nodes('SaveButton')[0].props.valid, false);
+      r.nodes('AiPromptField')[0].props.onChange('提取用户配置的实体或关系'); r.render();
       assert.equal(r.nodes('SaveButton')[0].props.valid, true);
       r.nodes('SaveButton')[0].props.onSave(); await flushHooks(); r.render();
       assert.equal(sent.length, 1);
