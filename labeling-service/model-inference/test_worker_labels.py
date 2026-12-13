@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import prelabel
-from worker import Worker, binding_for, prompt_content
+from worker import CONFIDENCE_INSTRUCTION, Worker, binding_for, prompt_content
 import online_model
 
 
@@ -19,20 +19,21 @@ IMAGE_CONFIG = """<View><Image name="image" value="$image"/>
 
 
 class WorkerLabelsTest(unittest.TestCase):
-    def test_copied_prompt_receives_automatic_context_and_legacy_requests_are_preserved(self):
+    def test_confidence_instruction_accompanies_default_and_custom_prompts(self):
         defaults = {"task": "返回标签 ID", "guidelines": "标注说明", "labels": ["ok"]}
+        task = f'返回标签 ID {CONFIDENCE_INSTRUCTION}'
         for editor_config in ({}, {"aiPrompt": "  "}):
             self.assertEqual(json.loads(prompt_content({"editorConfig": editor_config}, defaults,
-                                                        sample="样本", labels=["ok"])), defaults)
+                                                        sample="样本", labels=["ok"])), {**defaults, "task": task})
         execution = {"editorConfig": {"aiPrompt": "标注说明"}}
         self.assertEqual(json.loads(prompt_content(execution, defaults, sample="样本", labels=["ok"])), {
             "instructions": "标注说明", "sample": "样本", "labels": ["ok"],
-            "output_contract": {"task": "返回标签 ID"},
+            "output_contract": {"task": task},
         })
         execution["onlineModel"] = {"protocol": "prediction-v1"}
         execution["editorConfig"]["aiPrompt"] = "另写指令"
         self.assertEqual(json.loads(prompt_content(execution, defaults, sample="样本", labels=["ok"])),
-                         {**defaults, "guidelines": "另写指令"})
+                         {**defaults, "task": task, "guidelines": "另写指令"})
 
     def test_custom_ai_prompt_reaches_each_native_model_request(self):
         record = {"person": "张三", "description": "张三任职于星河科技", "company": "星河科技"}
@@ -43,9 +44,11 @@ class WorkerLabelsTest(unittest.TestCase):
              "series": {"time": [0, 1000], "value": [2, 3]}},
              {"windows": [{"startIndex": 0, "endIndex": 1, "labelId": "ok"}]}, "windows", "series"),
             ("structured", "extract_structured_entities", {"inputFormat": "structured-record-input-v1", "record": record},
-             {"entities": [{"path": "/person", "text": "张三", "occurrence": 1, "labelId": "ok"}]}, "entities", "/person"),
+             {"entities": [{"path": "/person", "text": "张三", "occurrence": 1, "labelId": "ok"}],
+              "confidence": 0}, "entities", "/person"),
             ("semi-structured", "extract_relations", {"inputFormat": "semi-structured-document-input-v1", "record": record},
-             {"entities": [], "relations": [{"from": "/person", "to": "/company", "labelId": "ok"}]}, "relations", "/company"),
+             {"entities": [], "relations": [{"from": "/person", "to": "/company", "labelId": "ok"}],
+              "confidence": None}, "relations", "/company"),
         ]
         for mode, method, data, answer, expected_result, sample_text in cases:
             with self.subTest(mode=mode):
@@ -70,6 +73,7 @@ class WorkerLabelsTest(unittest.TestCase):
                 self.assertIn(sample_text, sent["instructions"])
                 self.assertIn('"id": "ok"', sent["instructions"])
                 self.assertIn(expected_result, sent["instructions"])
+                self.assertIn(json.dumps(CONFIDENCE_INSTRUCTION)[1:-1], sent["instructions"])
                 self.assertNotIn("人工说明", content)
                 self.assertEqual(sent["batchNotes"], "本轮说明")
                 self.assertEqual(confidence, answer.get("confidence"))
