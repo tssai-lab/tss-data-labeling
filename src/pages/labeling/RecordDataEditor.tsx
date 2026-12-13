@@ -5,6 +5,7 @@ import { Alert, Button, Card, Input, Select, Space, Spin, Tag, Typography } from
 import type { ReactNode } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
+import type { AssistantEditor } from './AnnotationAssistant';
 
 type Label = { id: string; name: string };
 type Entity = { id: string; path: string; start: number; end: number; labelId: string };
@@ -86,6 +87,7 @@ export default function RecordDataEditor({
   allowEmpty = false,
   navigation,
   footerActions,
+  renderAssistant,
   onSave,
   onGuard,
   compact = false,
@@ -102,6 +104,7 @@ export default function RecordDataEditor({
   allowEmpty?: boolean;
   navigation?: ReactNode;
   footerActions?: ReactNode;
+  renderAssistant?: (content: ReactNode, editor: AssistantEditor) => ReactNode;
   onSave?: (result: RecordResult, done: boolean) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
 }) {
@@ -110,7 +113,7 @@ export default function RecordDataEditor({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const saveNotification = useSaveNotification();
-  const [dirty, setDirty] = useState(false);
+  const editState = useRef({ dirty: false, saving: false, version: 0 });
   const [selection, setSelection] = useState<{ path: string; start: number; end: number }>();
   const [entityLabelId, setEntityLabelId] = useState('');
   const [activeFieldPath, setActiveFieldPath] = useState('');
@@ -183,20 +186,65 @@ export default function RecordDataEditor({
       relations: result?.relations || [],
       notes: result?.notes || '',
     });
-    setDirty(false);
+    editState.current.dirty = false;
   }, [path, result, resultSchemaId]);
 
   useEffect(() => {
-    onGuard?.(() => !saving && (!dirty || window.confirm('当前标注尚未保存，确认离开？')));
+    onGuard?.(() => !editState.current.saving &&
+      (!editState.current.dirty || window.confirm('当前标注尚未保存，确认离开？')));
     return () => onGuard?.(() => true);
-  }, [dirty, saving, onGuard]);
+  }, [onGuard]);
 
   const update = (next: RecordResult) => {
+    editState.current.version += 1;
+    editState.current.dirty = true;
     setValue(next);
-    setDirty(true);
+  };
+
+  const prepareSuggestion: AssistantEditor['prepareSuggestion'] = (result) => {
+    if (result.schemaVersion !== resultSchemaId || !Array.isArray(result.entities) ||
+        !Array.isArray(result.relations) || (mode === 'entity' && result.relations.length)) {
+      throw new Error('建议与当前记录标注格式不符');
+    }
+    const entities = result.entities as Entity[];
+    const relations = result.relations as Relation[];
+    const entityTypes = new Set(entityLabels.map(({ id }) => id));
+    const relationTypes = new Set(relationLabels.map(({ id }) => id));
+    const values = new Map(fields.map((field) => [field.path, field.value]));
+    const ids = new Set<string>();
+    for (const entity of entities) {
+      const text = entity && values.get(entity.path);
+      if (!entity || typeof entity.id !== 'string' || !entity.id.trim() || ids.has(entity.id) ||
+          typeof text !== 'string' || !Number.isSafeInteger(entity.start) || !Number.isSafeInteger(entity.end) ||
+          entity.start < 0 || entity.start >= entity.end || entity.end > text.length ||
+          !entityTypes.has(entity.labelId)) {
+        throw new Error('建议包含无效的实体位置或类型');
+      }
+      ids.add(entity.id);
+    }
+    const endpointExists = (id: string) => ids.has(id) || values.has(id);
+    for (const relation of relations) {
+      if (!relation || relation.from === relation.to || !endpointExists(relation.from) ||
+          !endpointExists(relation.to) || !relationTypes.has(relation.labelId)) {
+        throw new Error('建议包含无效的关系端点或类型');
+      }
+    }
+    if (!entities.length && !relations.length) return null;
+    return {
+      description: mode === 'entity' ? entities.length + ' 个实体'
+        : entities.length + ' 个实体、' + relations.length + ' 条关系',
+      apply: () => {
+        update({ ...value, entities, relations });
+        setSelection(undefined);
+        setFrom('');
+        setTo('');
+        setRelationAttempted(false);
+        setError('');
+      },
+    };
   };
   const save = async (done: boolean) => {
-    if (!onSave || readOnly || saving) return;
+    if (!onSave || readOnly || editState.current.saving) return;
     if (done && !allowEmpty && mode === 'entity' && value.entities.length === 0) {
       setError('至少标注一个实体后才能完成');
       return;
@@ -205,17 +253,20 @@ export default function RecordDataEditor({
       setError('至少标注一个关系后才能完成');
       return;
     }
+    editState.current.version += 1;
+    editState.current.saving = true;
     setSaving(true);
     setError('');
     try {
       const saved = { ...value, schemaVersion: resultSchemaId };
       await onSave(saved, done);
       setValue(saved);
-      setDirty(false);
+      editState.current.dirty = false;
       saveNotification.saved(done);
     } catch (reason) {
       setError(describeLabelingError(reason));
     } finally {
+      editState.current.saving = false;
       setSaving(false);
     }
   };
@@ -276,7 +327,7 @@ export default function RecordDataEditor({
   if (error && !input) return <Alert showIcon type="error" message={error} action={<Button onClick={() => { setInput(undefined); setRetryVersion((value) => value + 1); }}>重试</Button>} />;
   if (!input) return <Spin tip="正在读取记录样本"><div style={{ height: 150 }} /></Spin>;
 
-  return (
+  const content = (
     <Space className={`${ui.recordEditor} ${compact ? ui.compactRecordEditor : ''}`} direction="vertical" size={compact ? 'small' : 'middle'} style={{ width: '100%' }}>
       {navigation}
       {instructions?.trim() && <Alert showIcon type="info" message="标注说明" description={instructions} />}
@@ -321,12 +372,13 @@ export default function RecordDataEditor({
                   autoSize={{ minRows: compact ? 2 : 3, maxRows: compact ? 5 : 8 }}
                   onSelect={(event) => {
                     const target = event.currentTarget;
+                    if (!readOnly && target.selectionStart < target.selectionEnd) editState.current.version += 1;
                     setSelection({ path: activeField.path, start: target.selectionStart, end: target.selectionEnd });
                   }}
                 />
                 {!readOnly && <div className={ui.recordEntityToolbar}>
                   <Select aria-label="实体类型" placeholder="选择实体类型" value={entityLabels.some((label) => label.id === entityLabelId) ? entityLabelId : undefined}
-                    disabled={saving || !entityLabels.length} onChange={setEntityLabelId}
+                    disabled={saving || !entityLabels.length} onChange={(label) => { editState.current.version += 1; setEntityLabelId(label); }}
                     options={entityLabels.map((label) => ({ value: label.id, label: label.name }))} />
                   <Button type="primary" disabled={saving || !entityLabels.some((label) => label.id === entityLabelId) || selection?.path !== activeField.path || !selection || selection.start >= selection.end}
                     onMouseDown={(event) => event.preventDefault()} onClick={() => addEntity(activeField)}>标记所选实体</Button>
@@ -360,17 +412,17 @@ export default function RecordDataEditor({
       {mode === 'relation' && (
         <Card title="关系标注">
           {!readOnly && <div className={ui.recordRelationToolbar}>
-            <Select aria-label="关系起点" placeholder="选择起点字段或实体" value={from || undefined} onChange={setFrom}
+            <Select aria-label="关系起点" placeholder="选择起点字段或实体" value={from || undefined} onChange={(endpoint) => { editState.current.version += 1; setFrom(endpoint); }}
               status={relationWarning?.fields.includes('from') ? 'warning' : undefined}
               aria-invalid={relationWarning?.fields.includes('from') || undefined} aria-describedby={relationWarning?.fields.includes('from') ? relationWarningId : undefined} options={[
               ...selectableFields.map((field) => ({ value: endpointValue('field', field.path), label: `字段：${field.path}` })),
               ...value.entities.map((entity) => ({ value: endpointValue('entity', entity.id), label: `${endpointLabel(endpointValue('entity', entity.id), value.entities, fields, entityLabels)} · ${entity.path}` })),
             ]} />
-            <Select aria-label="关系类型" placeholder="关系类型" value={relationLabelId || undefined} onChange={setRelationLabelId}
+            <Select aria-label="关系类型" placeholder="关系类型" value={relationLabelId || undefined} onChange={(label) => { editState.current.version += 1; setRelationLabelId(label); }}
               status={relationWarning?.fields.includes('type') ? 'warning' : undefined}
               aria-invalid={relationWarning?.fields.includes('type') || undefined} aria-describedby={relationWarning?.fields.includes('type') ? relationWarningId : undefined}
               options={relationLabels.map((label) => ({ value: label.id, label: label.name }))} />
-            <Select aria-label="关系终点" placeholder="选择终点字段或实体" value={to || undefined} onChange={setTo}
+            <Select aria-label="关系终点" placeholder="选择终点字段或实体" value={to || undefined} onChange={(endpoint) => { editState.current.version += 1; setTo(endpoint); }}
               status={relationWarning?.fields.includes('to') ? 'warning' : undefined}
               aria-invalid={relationWarning?.fields.includes('to') || undefined} aria-describedby={relationWarning?.fields.includes('to') ? relationWarningId : undefined} options={[
               ...selectableFields.map((field) => ({ value: endpointValue('field', field.path), label: `字段：${field.path}` })),
@@ -407,4 +459,15 @@ export default function RecordDataEditor({
       {footerActions}
     </Space>
   );
+  if (!renderAssistant) return content;
+  const disabled = readOnly || !input || saving;
+  return renderAssistant(content, {
+    disabled,
+    readEditor: () => ({
+      blocked: disabled || editState.current.saving,
+      editVersion: editState.current.version,
+      hasWork: editState.current.dirty || Boolean(value.entities.length || value.relations.length || value.notes),
+    }),
+    prepareSuggestion,
+  });
 }

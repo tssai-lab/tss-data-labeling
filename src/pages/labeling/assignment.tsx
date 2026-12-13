@@ -1,4 +1,5 @@
-import ClassificationAssistant from './ClassificationAssistant';
+import AnnotationAssistant from './AnnotationAssistant';
+import { useAutoSuggestion } from './useAutoSuggestion';
 import HistoryAnnotation from './HistoryAnnotation';
 import AssignmentToolbar from './AssignmentToolbar';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
@@ -16,7 +17,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   LabelingError,
   labelingBlob,
@@ -124,14 +125,6 @@ function WorkImage({
   );
 }
 
-function readAssistantPreference(key: string) {
-  try {
-    return sessionStorage.getItem(key) === 'true';
-  } catch {
-    return false;
-  }
-}
-
 function ClassificationAssignment() {
   const { assignmentId = '' } = useParams<{ assignmentId: string }>();
   const { message, modal } = App.useApp();
@@ -141,13 +134,6 @@ function ClassificationAssignment() {
   const [sampleSearch, setSampleSearch] = useState('');
   const [work, setWork] = useState<WorkPage>();
   const [identity, setIdentity] = useState<LabelingIdentity>();
-  const [assistantPreference, setAssistantPreference] = useState<{ key: string; enabled: boolean }>();
-  const assistantPreferenceKey = identity ? 'labeling:assistant:auto-suggest:' + identity.actorId : '';
-  const autoSuggest = Boolean(assistantPreferenceKey) &&
-    (assistantPreference?.key === assistantPreferenceKey
-      ? assistantPreference.enabled
-      : readAssistantPreference(assistantPreferenceKey));
-  const assistantEntry = useRef({ key: '', available: false });
   const [selectedId, setSelectedId] = useState('');
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState('');
@@ -170,33 +156,7 @@ function ClassificationAssignment() {
   const requestVersion = useRef(0);
   const savingLock = useRef(false);
   const submittingLock = useRef(false);
-  useLayoutEffect(() => {
-    if (!assistantPreferenceKey || !selectedId) {
-      assistantEntry.current = { key: '', available: false };
-      return;
-    }
-    const key = [assistantPreferenceKey, assignmentId, selectedId].join(':');
-    if (assistantEntry.current.key !== key) {
-      assistantEntry.current = { key, available: autoSuggest };
-    }
-  }, [assistantPreferenceKey, assignmentId, selectedId, autoSuggest]);
-
-  function changeAutoSuggest(enabled: boolean) {
-    if (!assistantPreferenceKey) return;
-    if (!enabled) assistantEntry.current.available = false;
-    setAssistantPreference({ key: assistantPreferenceKey, enabled });
-    try {
-      sessionStorage.setItem(assistantPreferenceKey, String(enabled));
-    } catch {
-      // The preference still works inside the current workspace.
-    }
-  }
-
-  function consumeAutoSuggestion() {
-    const { available } = assistantEntry.current;
-    assistantEntry.current.available = false;
-    return available;
-  }
+  const autoSuggestion = useAutoSuggestion(identity?.actorId, assignmentId, selectedId);
 
   const selected = work?.items.find((item) => item.sampleId === selectedId);
   const multilabel = work?.specification.taskType === 'IMAGE_MULTILABEL';
@@ -713,19 +673,14 @@ function ClassificationAssignment() {
                 footerActions={!pending ? submissionAction : undefined}
                 onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
               /> : <ClassificationTaskEditor
-                renderAssistant={readOnly ? undefined : ({ disabled, readEditor, applyLabel }) => (
-                  <ClassificationAssistant
+                renderAssistant={readOnly ? undefined : (editor) => (
+                  <AnnotationAssistant
                     sample={{ assignmentId, sampleId: selected.sampleId, specVersionId: work.specification.specVersionId }}
-                    labels={work.specification.labels}
-                    disabled={disabled || releasing}
-                    autoSuggest={autoSuggest}
-                    onAutoSuggestChange={changeAutoSuggest}
-                    consumeAutoSuggestion={consumeAutoSuggestion}
-                    readEditor={() => {
-                      const state = readEditor();
-                      return { ...state, blocked: state.blocked || releasing };
-                    }}
-                    applyLabel={applyLabel}
+                    draftRevision={draft.revision}
+                    explicitDone={draft.explicitDone}
+                    disabled={releasing}
+                    editor={editor}
+                    {...autoSuggestion}
                   />
                 )}
                 binding={work.specification}

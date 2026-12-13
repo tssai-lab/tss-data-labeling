@@ -7,20 +7,28 @@ import {
 import {
   type AssistantSample,
   askLabelingAssistant,
-  requestClassificationSuggestion,
+  requestAnnotationSuggestion,
 } from '@/services/labelingAssistant';
 import styles from './annotationWorkspace.less';
-import type { ClassificationAssistantEditor } from './ClassificationEditorAdapter';
+
+export type AssistantEditor = {
+  disabled: boolean;
+  readEditor: () => { editVersion: number; blocked: boolean; hasWork: boolean };
+  prepareSuggestion: (result: Record<string, unknown>) => {
+    description: string;
+    apply: () => void;
+  } | null;
+};
 
 type Props = {
   sample: AssistantSample;
-  labels: ReadonlyArray<{ id: string; name: string }>;
-  disabled: boolean;
+  draftRevision: number;
+  explicitDone: boolean;
+  disabled?: boolean;
   autoSuggest: boolean;
   onAutoSuggestChange: (enabled: boolean) => void;
   consumeAutoSuggestion: () => boolean;
-  readEditor: () => ClassificationAssistantEditor;
-  applyLabel: (labelId: string) => void;
+  editor: AssistantEditor;
 };
 
 const questionLimit = 500;
@@ -35,7 +43,8 @@ function errorMessage(error: unknown) {
   return describeLabelingError(error);
 }
 
-export default function ClassificationAssistant(props: Props) {
+export default function AnnotationAssistant(props: Props) {
+  const disabled = Boolean(props.disabled || props.editor.disabled);
   const { lg: desktop } = Grid.useBreakpoint();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -60,37 +69,37 @@ export default function ClassificationAssistant(props: Props) {
   }, []);
 
   const suggest = useCallback(async (automatic: boolean) => {
-    const { sample } = current.current;
-    const before = current.current.readEditor();
-    if (runningSuggestion.current || before.blocked ||
-        (automatic && (before.hasWork || before.editVersion > 0))) return;
+    const { sample, draftRevision, explicitDone, editor } = current.current;
+    const before = editor.readEditor();
+    const hasWork = before.hasWork || draftRevision > 0 || explicitDone;
+    if (runningSuggestion.current || current.current.disabled || before.blocked ||
+        (automatic && (hasWork || before.editVersion > 0))) return;
 
     const controller = new AbortController();
     runningSuggestion.current = { controller, automatic };
     setSuggesting(true);
     setSuggestionMessage('');
     try {
-      const labelId = await requestClassificationSuggestion(sample, controller.signal);
+      const result = await requestAnnotationSuggestion(sample, controller.signal);
       if (controller.signal.aborted) return;
-      if (labelId === null) {
-        setSuggestionMessage('模型未给出分类建议。');
+      const latest = current.current;
+      const after = latest.editor.readEditor();
+      if (latest.disabled || after.blocked || latest.draftRevision !== draftRevision ||
+          latest.explicitDone !== explicitDone || after.editVersion !== before.editVersion) {
+        setSuggestionMessage('编辑状态已变化，已保留当前标注。');
         return;
       }
-      const label = current.current.labels.find((item) => item.id === labelId);
-      if (!label) throw new Error('模型建议的标签不属于当前标注规范');
-
-      const after = current.current.readEditor();
-      if (after.blocked || after.revision !== before.revision ||
-          after.editVersion !== before.editVersion) {
-        setSuggestionMessage('建议：' + label.name + '。编辑状态已变化，保留当前标注。');
+      const suggestion = result && latest.editor.prepareSuggestion(result);
+      if (!suggestion) {
+        setSuggestionMessage('模型未给出可填入的标注建议。');
         return;
       }
-      if (before.hasWork && !window.confirm('用 AI 建议「' + label.name + '」替换当前分类？')) {
-        setSuggestionMessage('建议：' + label.name + '。已保留当前标注。');
+      if (hasWork && !window.confirm('用 AI 建议「' + suggestion.description + '」替换当前标注？')) {
+        setSuggestionMessage('建议：' + suggestion.description + '。已保留当前标注。');
         return;
       }
-      current.current.applyLabel(labelId);
-      setSuggestionMessage('建议：' + label.name + '。已填入分类选项。');
+      suggestion.apply();
+      setSuggestionMessage('已填入建议：' + suggestion.description + '。');
     } catch (error) {
       if (!controller.signal.aborted) setSuggestionMessage(errorMessage(error));
     } finally {
@@ -102,16 +111,12 @@ export default function ClassificationAssistant(props: Props) {
   }, []);
 
   useEffect(() => {
-    if (!props.autoSuggest || props.disabled) return;
+    if (!props.autoSuggest || disabled) return;
     const timer = window.setTimeout(() => {
-      const editor = current.current.readEditor();
-      if (current.current.autoSuggest && current.current.consumeAutoSuggestion() &&
-          !editor.blocked && !editor.hasWork && editor.editVersion === 0) {
-        void suggest(true);
-      }
+      if (current.current.autoSuggest && current.current.consumeAutoSuggestion()) void suggest(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [props.autoSuggest, props.disabled, suggest]);
+  }, [props.autoSuggest, disabled, suggest]);
 
   function changeAutoSuggest(enabled: boolean) {
     if (!enabled && runningSuggestion.current?.automatic) {
@@ -124,7 +129,7 @@ export default function ClassificationAssistant(props: Props) {
 
   async function ask() {
     const text = question.trim();
-    if (!text || props.disabled || runningQuestion.current) return;
+    if (!text || disabled || runningQuestion.current) return;
     const controller = new AbortController();
     runningQuestion.current = controller;
     setQuestion('');
@@ -152,7 +157,7 @@ export default function ClassificationAssistant(props: Props) {
     <div className={styles.assistantControls}>
       <div className={styles.assistantSuggestions}>
         <Space wrap>
-          <Button type="primary" loading={suggesting} disabled={props.disabled} onClick={() => void suggest(false)}>
+          <Button type="primary" loading={suggesting} disabled={disabled} onClick={() => void suggest(false)}>
             标注建议
           </Button>
           <label className={styles.assistantAuto}>
@@ -175,10 +180,10 @@ export default function ClassificationAssistant(props: Props) {
               placeholder="输入一个问题"
               value={question}
               maxLength={questionLimit}
-              disabled={props.disabled || answering}
+              disabled={disabled || answering}
               onChange={(event) => setQuestion(event.target.value)}
             />
-            <Button htmlType="submit" disabled={props.disabled || !question.trim()} loading={answering}>发送</Button>
+            <Button htmlType="submit" disabled={disabled || !question.trim()} loading={answering}>发送</Button>
           </Space.Compact>
         </form>
       </div>

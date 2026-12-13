@@ -32,6 +32,10 @@ import LegacyAssignment from './assignment';
 import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
+import AnnotationAssistant, { type AssistantEditor } from './AnnotationAssistant';
+import { useAutoSuggestion } from './useAutoSuggestion';
+import type { LabelingIdentity } from '@/services/labelingTasks';
+import type { ReactNode } from 'react';
 
 export default function NativeAssignment() {
   const { assignmentId = '' } = useParams<{ assignmentId: string }>();
@@ -62,6 +66,23 @@ export default function NativeAssignment() {
   const entityLabels = work?.specification?.editorConfig?.entityLabels || [];
   const relationLabels = recordMode === 'relation' ? work?.specification?.labels || [] : [];
   const resultSchemaId = work?.specification?.resultSchemaId || '';
+  const specVersionId: string | undefined = work?.specification?.specVersionId;
+  const [assistantActor, setAssistantActor] = useState<string>();
+  const autoSuggestion = useAutoSuggestion(assistantActor, assignmentId, sampleId);
+
+  useEffect(() => {
+    if (!native || !specVersionId) return;
+    const abort = new AbortController();
+    void labelingJson<LabelingIdentity>('/me', { signal: abort.signal })
+      .then((identity) => {
+        if (!abort.signal.aborted) setAssistantActor(identity.canAnnotate ? identity.actorId : undefined);
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setAssistantActor(undefined);
+      });
+    return () => abort.abort();
+  }, [native, assignmentId, specVersionId]);
+
   useEffect(() => {
     const abort = new AbortController();
     setWork(undefined);
@@ -128,6 +149,21 @@ export default function NativeAssignment() {
   const row = work?.items[index];
   const readOnly = work?.readOnly || ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status);
   const envelope = row?.result;
+  const renderAssistant = !readOnly && row && specVersionId && assistantActor
+    ? (content: ReactNode, editor: AssistantEditor) => (
+      <div className={styles.editorWithAssistant}>
+        <div>{content}</div>
+        <AnnotationAssistant
+          sample={{ assignmentId, sampleId, specVersionId }}
+          draftRevision={row.draftRevision || 0}
+          explicitDone={Boolean(row.explicitDone)}
+          disabled={busy}
+          editor={editor}
+          {...autoSuggestion}
+        />
+      </div>
+    )
+    : undefined;
   const completed =
     work?.items.filter((item: any) => item.explicitDone).length || 0;
   const displayName = (item: any) =>
@@ -328,7 +364,8 @@ export default function NativeAssignment() {
             {row &&
               (editorKey === 'time-series-window-editor' ? (
                 <TimeSeriesWindowEditor
-                  key={`${sampleId}:${reload}:${editorReset}`}
+                  key={`${assignmentId}:${sampleId}:${specVersionId}:${reload}:${editorReset}`}
+                  renderAssistant={renderAssistant}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   result={nativeEditorResult(envelope)}
                   labels={work.specification.labels || []}
@@ -377,7 +414,8 @@ export default function NativeAssignment() {
                 />
               ) : editorKey === 'structured-entity-extraction-editor' || editorKey === 'semi-structured-relation-annotation-editor' ? (
                 <RecordDataEditor
-                  key={`${sampleId}:${reload}:${editorReset}`}
+                  key={`${assignmentId}:${sampleId}:${specVersionId}:${reload}:${editorReset}`}
+                  renderAssistant={renderAssistant}
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   mode={recordMode}
                   result={nativeEditorResult(envelope)}

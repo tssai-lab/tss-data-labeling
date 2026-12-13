@@ -11,9 +11,10 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode, SetStateAction } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
+import type { AssistantEditor } from './AnnotationAssistant';
 
 type SeriesTask = {
   id?: string;
@@ -46,6 +47,7 @@ export default function TimeSeriesWindowEditor({
   instructions,
   navigation,
   footerActions,
+  renderAssistant,
   onSave,
   onGuard,
 }: {
@@ -59,6 +61,7 @@ export default function TimeSeriesWindowEditor({
   instructions?: string;
   navigation?: ReactNode;
   footerActions?: ReactNode;
+  renderAssistant?: (content: ReactNode, editor: AssistantEditor) => ReactNode;
   onSave?: (value: WindowResult, done: boolean) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
 }) {
@@ -71,7 +74,7 @@ export default function TimeSeriesWindowEditor({
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
   const saveNotification = useSaveNotification();
-  const editState = useRef({ dirty: false, saving: false });
+  const editState = useRef({ dirty: false, saving: false, version: 0 });
   const [hoverIndex, setHoverIndex] = useState<number>();
   const [dragging, setDragging] = useState(false);
   const drag = useRef<
@@ -246,6 +249,41 @@ export default function TimeSeriesWindowEditor({
   };
   const hoverPoint = hoverIndex === undefined ? undefined : points[hoverIndex];
   const hoverX = hoverPoint ? x(hoverPoint.time) : 0;
+  const updateWindows = (next: SetStateAction<TimeWindow[]>) => {
+    editState.current.version += 1;
+    editState.current.dirty = true;
+    setWindows(next);
+  };
+
+  const prepareSuggestion: AssistantEditor['prepareSuggestion'] = (result) => {
+    if (result.schemaVersion !== schemaVersion || !Array.isArray(result.windows) ||
+        result.windows.length > 10_000) {
+      throw new Error('时序建议与当前标注格式不符');
+    }
+    const suggested = result.windows as TimeWindow[];
+    const allowedTimes = new Set(times);
+    const allowedLabels = new Set(labels.map(({ id }) => id));
+    const ids = new Set<string>();
+    for (const window of suggested) {
+      if (!window || typeof window.id !== 'string' || !window.id.trim() || ids.has(window.id) ||
+          !Number.isSafeInteger(window.startTime) || !Number.isSafeInteger(window.endTime) ||
+          window.startTime >= window.endTime || !allowedTimes.has(window.startTime) ||
+          !allowedTimes.has(window.endTime) || !allowedLabels.has(window.labelId)) {
+        throw new Error('建议包含无效的窗口时间或标签');
+      }
+      ids.add(window.id);
+    }
+    if (!suggested.length) return null;
+    return {
+      description: suggested.length + ' 个时序窗口',
+      apply: () => {
+        updateWindows(suggested);
+        setSelection(undefined);
+        setError('');
+      },
+    };
+  };
+
   const addWindow = () => {
     if (!editable || editState.current.saving || dragging || !selection) return;
     // 在清空选区前保存范围，生成标识时的异常由当前操作捕获。
@@ -269,8 +307,7 @@ export default function TimeSeriesWindowEditor({
         endTime,
         labelId: selectedLabel,
       };
-      editState.current.dirty = true;
-      setWindows((current) => [...current, nextWindow]);
+      updateWindows((current) => [...current, nextWindow]);
       setSelection(undefined);
       setError('');
     } catch (reason) {
@@ -284,6 +321,7 @@ export default function TimeSeriesWindowEditor({
       setError('至少添加一个时间窗口后才能完成标注');
       return;
     }
+    editState.current.version += 1;
     editState.current.saving = true;
     setSaving(true);
     setError('');
@@ -299,7 +337,7 @@ export default function TimeSeriesWindowEditor({
     }
   };
 
-  return (
+  const content = (
     <>
       {navigation}
       <Card
@@ -374,6 +412,7 @@ export default function TimeSeriesWindowEditor({
                           )
                             return;
                           const index = indexAt(event);
+                          editState.current.version += 1;
                           drag.current = {
                             pointerId: event.pointerId,
                             start: times[index],
@@ -627,7 +666,7 @@ export default function TimeSeriesWindowEditor({
                   style={{ minWidth: 220 }}
                   value={selectedLabel || undefined}
                   placeholder="选择窗口标签"
-                  onChange={setSelectedLabel}
+                  onChange={(label) => { editState.current.version += 1; setSelectedLabel(label); }}
                   options={labels.map((label) => ({
                     value: label.id,
                     label: label.name,
@@ -674,10 +713,9 @@ export default function TimeSeriesWindowEditor({
                           danger
                           size="small"
                           onClick={() => {
-                            setWindows((current) =>
+                            updateWindows((current) =>
                               current.filter((item) => item.id !== window.id),
                             );
-                            editState.current.dirty = true;
                           }}
                         >
                           删除
@@ -719,4 +757,15 @@ export default function TimeSeriesWindowEditor({
       </Card>
     </>
   );
+  if (!renderAssistant) return content;
+  const disabled = !editable || !task || saving || dragging;
+  return renderAssistant(content, {
+    disabled,
+    readEditor: () => ({
+      blocked: disabled || editState.current.saving || Boolean(drag.current),
+      editVersion: editState.current.version,
+      hasWork: editState.current.dirty || windows.length > 0,
+    }),
+    prepareSuggestion,
+  });
 }
