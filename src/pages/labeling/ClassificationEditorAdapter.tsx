@@ -30,8 +30,20 @@ export type EditorState = EditorIdentity & {
   explicitDone: boolean;
   revision: number;
 };
+export type ClassificationAssistantEditor = {
+  revision: number;
+  editVersion: number;
+  blocked: boolean;
+  hasWork: boolean;
+};
+
 export type ClassificationEditorProps = EditorIdentity & {
   footerActions?: ReactNode;
+  renderAssistant?: (editor: {
+    disabled: boolean;
+    readEditor: () => ClassificationAssistantEditor;
+    applyLabel: (labelId: string) => void;
+  }) => ReactNode;
   allowEmpty?: boolean;
   imageUrl: string;
   labels: ReadonlyArray<{ id: string; name: string }>;
@@ -60,6 +72,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
   const initial = initialClassification(props.draft, props.reference, props.labels);
   const [selected, setSelected] = useState(initial.labelId);
   const selectedRef = useRef(selected);
+  const editVersion = useRef(0);
   function getState(): EditorState {
     const current = selectedRef.current;
     const modified = current !== initial.labelId;
@@ -75,6 +88,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
     };
   }
   function changeSelection(labelId: string): void {
+    if (selectedRef.current !== labelId) editVersion.current += 1;
     selectedRef.current = labelId;
     setSelected(labelId);
     props.onStateChange(getState());
@@ -110,16 +124,35 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
       throw error;
     } finally { lock.current = false; setSaving(false); }
   }
+  const disabled = Boolean(props.readOnly || props.disabled || uncertain || saving);
+  const editor = (
+    <ClassificationImageEditor
+      imageUrl={props.imageUrl}
+      labels={props.labels}
+      value={selected}
+      onChange={changeSelection}
+      disabled={disabled}
+    />
+  );
+
   return (
     <div className={styles.editorPane}>
       {initial.referenceShown && !props.draft.explicitDone && <Alert type="info" showIcon message="上一轮参考结果 · 仍需明确完成并保存" />}
-      <ClassificationImageEditor
-        imageUrl={props.imageUrl}
-        labels={props.labels}
-        value={selected}
-        onChange={changeSelection}
-        disabled={props.readOnly || props.disabled || uncertain || saving}
-      />
+      {props.renderAssistant ? (
+        <div className={styles.classificationWithAssistant}>
+          {editor}
+          {props.renderAssistant({
+            disabled,
+            readEditor: () => ({
+              revision: props.draft.revision,
+              editVersion: editVersion.current,
+              blocked: disabled || lock.current,
+              hasWork: props.draft.revision > 0 || props.draft.explicitDone || Boolean(selectedRef.current),
+            }),
+            applyLabel: changeSelection,
+          })}
+        </div>
+      ) : editor}
       {(props.instructions || !props.readOnly || props.footerActions) && (
         <div className={styles.editorFooter}>
           <Space wrap>
