@@ -32,6 +32,37 @@ SEMI_STRUCTURED_RELATION_RESULT = "semi-structured-relation-result@1.0.0"
 MAX_RECORD_ENTITIES = 1000
 MAX_MODEL_IMAGE_BYTES = 20 * 1024 * 1024
 ENTITY_FIELD = re.compile(r"(?:只|仅)在\s*`?([^`\s，。；]+)`?\s*字段(?:中|内)")
+PROMPT_PLACEHOLDER = re.compile(r"\{\{\s*(sample|labels|output_contract)\s*\}\}")
+
+
+def custom_ai_prompt(execution):
+    value = (execution.get("editorConfig") or {}).get("aiPrompt")
+    return value.strip() if isinstance(value, str) else ""
+
+
+def prompt_content(execution, defaults, *, sample, labels):
+    custom = custom_ai_prompt(execution)
+    if not custom:
+        return json.dumps(defaults, ensure_ascii=False, allow_nan=False)
+
+    # The editable instructions and the task's required protocol travel together.
+    contract = {key: defaults[key] for key in ("task", "outputExamples", "completionRule") if key in defaults}
+    sections = {"sample": sample, "labels": labels, "output_contract": contract}
+    used = set()
+
+    def insert(match):
+        name = match.group(1)
+        used.add(name)
+        return json.dumps(sections[name], ensure_ascii=False, allow_nan=False)
+
+    rendered = PROMPT_PLACEHOLDER.sub(insert, custom)
+    if (execution.get("onlineModel") or {}).get("protocol") == "prediction-v1":
+        # Prediction services consume the original structured input, including sample fields.
+        return json.dumps({**defaults, "guidelines": rendered}, ensure_ascii=False, allow_nan=False)
+    request = {"instructions": rendered, **{name: value for name, value in sections.items() if name not in used}}
+    if defaults.get("batchNotes"):
+        request["batchNotes"] = defaults["batchNotes"]
+    return json.dumps(request, ensure_ascii=False, allow_nan=False)
 
 
 def pointer_token(key):
@@ -211,7 +242,8 @@ class Worker:
         }
         completion = {
             "messages": [{"role": "user", "content": [
-                {"type": "text", "text": json.dumps(prompt, ensure_ascii=False)},
+                {"type": "text", "text": prompt_content(execution, prompt,
+                    sample="The image is attached to this request.", labels=prompt["labels"])},
                 {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{image}"}},
             ]}],
             "response_format": {"type": "json_object", "schema": {
@@ -272,7 +304,8 @@ class Worker:
             "context": {key: sample[key] for key in ("dateLocal", "dailyKwh", "timeZone") if key in sample},
         }
         completion = {
-            "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False, allow_nan=False)}],
+            "messages": [{"role": "user", "content": prompt_content(execution, prompt,
+                sample={key: prompt[key] for key in ("series", "context", "timeUnit")}, labels=labels)}],
             "response_format": {"type": "json_object", "schema": {
                 "type": "object",
                 "required": ["windows"],
@@ -348,7 +381,7 @@ class Worker:
         allow_empty = (config.get("completion") or {}).get("allowEmpty") is True
         guidelines = execution.get("specInstructions") or ""
         # An explicit field restriction in the frozen instructions limits what is sent to the model.
-        field_match = ENTITY_FIELD.search(guidelines)
+        field_match = ENTITY_FIELD.search(custom_ai_prompt(execution) or guidelines)
         selected_path = None
         if field_match:
             field = field_match.group(1).strip("'\"“”‘’「」")
@@ -379,7 +412,8 @@ class Worker:
                       "confidence": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
                   }}
         completion = {
-            "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}],
+            "messages": [{"role": "user", "content": prompt_content(execution, prompt,
+                sample=prompt["fields"], labels=labels)}],
             "response_format": {"type": "json_object", "schema": schema},
         }
         answer = {"entities": []}
@@ -474,7 +508,8 @@ class Worker:
         answer = {"entities": [], "relations": []}
         if fields:
             completion = {
-                "messages": [{"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}],
+                "messages": [{"role": "user", "content": prompt_content(execution, prompt,
+                    sample=prompt["fields"], labels={"entityLabels": entity_labels, "relationLabels": relation_labels})}],
                 "response_format": {"type": "json_object", "schema": schema},
             }
             answer = self.run_inference(path, lease, execution, online_model.predict, connection, completion)

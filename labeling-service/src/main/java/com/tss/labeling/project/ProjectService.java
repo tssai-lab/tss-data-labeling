@@ -149,6 +149,20 @@ public class ProjectService {
         if (!editorConfig.isObject()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
+        JsonNode aiPrompt = editorConfig.get("aiPrompt");
+        String prompt = null;
+        if (aiPrompt != null) {
+            if (!aiPrompt.isTextual() || aiPrompt.asText().isBlank() || aiPrompt.asText().strip().length() > 12000) {
+                throw com.tss.labeling.common.WorkflowStore.error(422, "INVALID_AI_PROMPT", "请填写 1–12000 字符的 AI 提示词");
+            }
+            prompt = aiPrompt.asText().strip();
+            var tokens = java.util.regex.Pattern.compile("\\{\\{\\s*([a-zA-Z_][a-zA-Z_0-9]*)\\s*\\}\\}").matcher(prompt);
+            while (tokens.find()) {
+                if (!Set.of("sample", "labels", "output_contract").contains(tokens.group(1))) {
+                    throw com.tss.labeling.common.WorkflowStore.error(422, "INVALID_AI_PROMPT", "AI 提示词包含不支持的占位符");
+                }
+            }
+        }
 
         String operation = "POST:/projects/" + projectId + "/spec-versions";
         String requestHash = hash(toJson(objectMapper.valueToTree(request)));
@@ -183,7 +197,12 @@ FROM spec_version WHERE id = ? AND project_id = ?
         if (Set.of("STRUCTURED", "SEMI_STRUCTURED").contains(taskType)
                 && !plugin.descriptor().resultFormat().equals(request.schemaVersion()))
             throw com.tss.labeling.common.WorkflowStore.error(422,"TEMPLATE_MISMATCH","记录插件的规范格式不匹配");
-        editorConfig = plugin.freezeConfig(editorConfig);
+        var pluginConfig = (com.fasterxml.jackson.databind.node.ObjectNode) editorConfig.deepCopy();
+        pluginConfig.remove("aiPrompt");
+        editorConfig = plugin.freezeConfig(pluginConfig);
+        if (prompt != null) {
+            ((com.fasterxml.jackson.databind.node.ObjectNode) editorConfig).put("aiPrompt", prompt);
+        }
         // 项目行锁保证并发保存相同内容时也不会生成重复版本。
         if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
 SELECT EXISTS(SELECT 1 FROM spec_version
