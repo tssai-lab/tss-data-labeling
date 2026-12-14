@@ -148,6 +148,7 @@ public class OnlineModelConnections {
         return store.json.createObjectNode().put("connectionId", config.path("connectionId").asText())
                 .put("displayName", config.path("model").asText())
                 .put("modelVersion", config.path("model").asText())
+                .put("protocol", config.path("protocol").asText())
                 .put("credentialSource", config.hasNonNull("encryptedApiKey") ? "MANAGED"
                         : config.hasNonNull("apiKeyEnv") ? "WORKER_ENV" : "NONE");
     }

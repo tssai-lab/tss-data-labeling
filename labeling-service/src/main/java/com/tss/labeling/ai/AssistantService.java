@@ -37,7 +37,7 @@ public class AssistantService {
     private final TaskInputService inputs;
     private final TaskService tasks;
     private final TaskResultValidator validator;
-    private final String connectionId;
+    private final String defaultConnectionId;
 
     // Requests and answers live only until the result is delivered or expires.
     private final Map<UUID, Job> pending = new LinkedHashMap<>();
@@ -45,7 +45,7 @@ public class AssistantService {
     public AssistantService(WorkflowStore store, AiService ai, OnlineModelConnections connections,
                             OnlineModelCredentials credentials, TaskInputService inputs, TaskService tasks,
                             TaskResultValidator validator,
-                            @Value("${LABELING_ASSISTANT_MODEL_CONNECTION_ID:}") String connectionId) {
+                            @Value("${LABELING_ASSISTANT_MODEL_CONNECTION_ID:}") String defaultConnectionId) {
         this.store = store;
         this.ai = ai;
         this.connections = connections;
@@ -53,10 +53,11 @@ public class AssistantService {
         this.inputs = inputs;
         this.tasks = tasks;
         this.validator = validator;
-        this.connectionId = connectionId.trim();
+        this.defaultConnectionId = defaultConnectionId.trim();
     }
 
-    record Request(ActorContext actor, UUID assignment, UUID sample, UUID spec, String question, String key) {}
+    record Request(ActorContext actor, UUID assignment, UUID sample, UUID spec, UUID connectionId,
+                   String question, String key) {}
 
     private static final class Job {
         final UUID id = UUID.randomUUID();
@@ -84,10 +85,12 @@ public class AssistantService {
         String version = (String) spec.get("template_version");
         if (!SUPPORTED.contains(template + "@" + version))
             throw error(422, "ASSISTANT_TEMPLATE_UNSUPPORTED", "当前标注模板暂不支持助手");
-        var selection = connections.select(modelConnectionId(), (String) spec.get("task_type"), template, version);
+        UUID connectionId = request.connectionId() != null ? request.connectionId() : defaultModelConnectionId();
+        var selection = connections.select(connectionId, (String) spec.get("task_type"), template, version);
         var model = (ObjectNode) selection.configuration().deepCopy();
-        if (request.question() != null && !"openai-chat".equals(model.path("protocol").asText()))
-            throw error(422, "ASSISTANT_CHAT_UNSUPPORTED", "当前模型连接不支持问答");
+        if ((request.connectionId() != null || request.question() != null)
+                && !"openai-chat".equals(model.path("protocol").asText()))
+            throw error(422, "ASSISTANT_CHAT_UNSUPPORTED", "请选择支持问答的 OpenAI 兼容模型连接");
 
         var settings = store.json.createObjectNode();
         settings.put("templateId", template);
@@ -100,9 +103,9 @@ public class AssistantService {
         return enqueue(request, selection.workerId(), settings, model);
     }
 
-    private UUID modelConnectionId() {
+    private UUID defaultModelConnectionId() {
         try {
-            return UUID.fromString(connectionId);
+            return UUID.fromString(defaultConnectionId);
         } catch (IllegalArgumentException invalid) {
             throw error(503, "ASSISTANT_MODEL_NOT_CONFIGURED", "标注助手尚未配置有效的模型连接");
         }
@@ -133,7 +136,6 @@ public class AssistantService {
     }
 
     JsonNode claim(String workerKey) {
-        if (connectionId.isEmpty()) return null;
         UUID worker = ai.workerId(workerKey);
         synchronized (pending) {
             for (Job job : pending.values()) {
