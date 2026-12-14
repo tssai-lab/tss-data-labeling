@@ -42,7 +42,7 @@ public class AssistantController {
             @RequestHeader("Idempotency-Key") String key, @PathVariable UUID assignmentId,
             @PathVariable UUID sampleId, @Valid @RequestBody SuggestionRequest body,
             HttpServletRequest request) {
-        return submit(auth, key, assignmentId, sampleId, body.specVersionId(), null, request);
+        return submit(auth, key, assignmentId, sampleId, body.specVersionId(), body.connectionId(), null, request);
     }
 
     @PostMapping(PUBLIC + "/questions")
@@ -51,14 +51,15 @@ public class AssistantController {
             @RequestHeader("Idempotency-Key") String key, @PathVariable UUID assignmentId,
             @PathVariable UUID sampleId, @Valid @RequestBody QuestionRequest body,
             HttpServletRequest request) {
-        return submit(auth, key, assignmentId, sampleId, body.specVersionId(), body.question().strip(), request);
+        return submit(auth, key, assignmentId, sampleId, body.specVersionId(), body.connectionId(),
+                body.question().strip(), request);
     }
 
     private DeferredResult<ApiResponse<JsonNode>> submit(
-            String auth, String key, UUID assignment, UUID sample, UUID spec, String question,
-            HttpServletRequest request) {
+            String auth, String key, UUID assignment, UUID sample, UUID spec, UUID connectionId,
+            String question, HttpServletRequest request) {
         var actor = actors.resolve(identity.currentUser(auth));
-        var response = assistant.submit(new AssistantService.Request(actor, assignment, sample, spec, question, key));
+        var response = assistant.submit(new AssistantService.Request(actor, assignment, sample, spec, connectionId, question, key));
         var result = new DeferredResult<ApiResponse<JsonNode>>(55_000L);
         String requestId = MeController.requestId(request);
         response.whenComplete((data, failure) -> {
@@ -108,6 +109,7 @@ public class AssistantController {
         return ResponseEntity.noContent().build();
     }
 
-    public record SuggestionRequest(@NotNull UUID specVersionId) {}
-    public record QuestionRequest(@NotNull UUID specVersionId, @NotBlank @Size(max = 500) String question) {}
+    public record SuggestionRequest(@NotNull UUID specVersionId, UUID connectionId) {}
+    public record QuestionRequest(@NotNull UUID specVersionId, UUID connectionId,
+                                  @NotBlank @Size(max = 500) String question) {}
 }
