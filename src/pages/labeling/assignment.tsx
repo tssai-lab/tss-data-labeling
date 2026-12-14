@@ -1,4 +1,5 @@
 import AnnotationAssistant from './AnnotationAssistant';
+import { useAssistantModels } from './useAssistantModels';
 import { useAutoSuggestion } from './useAutoSuggestion';
 import HistoryAnnotation from './HistoryAnnotation';
 import AssignmentToolbar from './AssignmentToolbar';
@@ -165,6 +166,8 @@ function ClassificationAssignment() {
     work?.readOnly ||
     ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status || '') ||
     Boolean(receiptId);
+  const assistantModels = useAssistantModels(identity?.canAnnotate && !readOnly && !multilabel
+    ? identity.actorId : undefined);
   const dirty = Boolean(editorState?.dirty);
   const pendingKey = identity
     ? `labeling:pending-submission:${identity.actorId}:${assignmentId}`
@@ -680,6 +683,7 @@ function ClassificationAssignment() {
                     explicitDone={draft.explicitDone}
                     disabled={releasing}
                     editor={editor}
+                    models={assistantModels}
                     {...autoSuggestion}
                   />
                 )}
