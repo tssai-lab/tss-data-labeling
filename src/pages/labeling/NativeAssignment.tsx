@@ -33,6 +33,7 @@ import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
 import AnnotationAssistant, { type AssistantEditor } from './AnnotationAssistant';
+import { useAssistantModels } from './useAssistantModels';
 import { useAutoSuggestion } from './useAutoSuggestion';
 import type { LabelingIdentity } from '@/services/labelingTasks';
 import type { ReactNode } from 'react';
@@ -68,6 +69,8 @@ export default function NativeAssignment() {
   const resultSchemaId = work?.specification?.resultSchemaId || '';
   const specVersionId: string | undefined = work?.specification?.specVersionId;
   const [assistantActor, setAssistantActor] = useState<string>();
+  const readOnly = work?.readOnly || ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status);
+  const assistantModels = useAssistantModels(native && !readOnly ? assistantActor : undefined);
   const autoSuggestion = useAutoSuggestion(assistantActor, assignmentId, sampleId);
 
   useEffect(() => {
@@ -147,7 +150,6 @@ export default function NativeAssignment() {
   const index =
     work?.items.findIndex((item: any) => item.sampleId === sampleId) ?? -1;
   const row = work?.items[index];
-  const readOnly = work?.readOnly || ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status);
   const envelope = row?.result;
   const renderAssistant = !readOnly && row && specVersionId && assistantActor
     ? (content: ReactNode, editor: AssistantEditor) => (
@@ -159,6 +161,7 @@ export default function NativeAssignment() {
           explicitDone={Boolean(row.explicitDone)}
           disabled={busy}
           editor={editor}
+          models={assistantModels}
           {...autoSuggestion}
         />
       </div>

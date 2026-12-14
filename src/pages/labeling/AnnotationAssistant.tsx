@@ -1,4 +1,4 @@
-import { Button, Drawer, Grid, Input, Space, Switch } from 'antd';
+import { Button, Drawer, Grid, Input, Select, Space, Switch } from 'antd';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   describeLabelingError,
@@ -10,6 +10,7 @@ import {
   requestAnnotationSuggestion,
 } from '@/services/labelingAssistant';
 import styles from './annotationWorkspace.less';
+import type { AssistantModels } from './useAssistantModels';
 
 export type AssistantEditor = {
   disabled: boolean;
@@ -29,6 +30,7 @@ type Props = {
   onAutoSuggestChange: (enabled: boolean) => void;
   consumeAutoSuggestion: () => boolean;
   editor: AssistantEditor;
+  models: AssistantModels;
 };
 
 const questionLimit = 500;
@@ -44,7 +46,8 @@ function errorMessage(error: unknown) {
 }
 
 export default function AnnotationAssistant(props: Props) {
-  const disabled = Boolean(props.disabled || props.editor.disabled);
+  const { connectionId } = props.models;
+  const disabled = Boolean(props.disabled || props.editor.disabled || !connectionId);
   const { lg: desktop } = Grid.useBreakpoint();
   const [collapsed, setCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -69,7 +72,10 @@ export default function AnnotationAssistant(props: Props) {
   }, []);
 
   const suggest = useCallback(async (automatic: boolean) => {
-    const { sample, draftRevision, explicitDone, editor } = current.current;
+    const { sample, draftRevision, explicitDone, editor, models } = current.current;
+    const { connectionId } = models;
+    if (!connectionId) return;
+
     const before = editor.readEditor();
     const hasWork = before.hasWork || draftRevision > 0 || explicitDone;
     if (runningSuggestion.current || current.current.disabled || before.blocked ||
@@ -80,8 +86,8 @@ export default function AnnotationAssistant(props: Props) {
     setSuggesting(true);
     setSuggestionMessage('');
     try {
-      const result = await requestAnnotationSuggestion(sample, controller.signal);
-      if (controller.signal.aborted) return;
+      const result = await requestAnnotationSuggestion(sample, connectionId, controller.signal);
+      if (controller.signal.aborted || current.current.models.connectionId !== connectionId) return;
       const latest = current.current;
       const after = latest.editor.readEditor();
       if (latest.disabled || after.blocked || latest.draftRevision !== draftRevision ||
@@ -101,7 +107,11 @@ export default function AnnotationAssistant(props: Props) {
       suggestion.apply();
       setSuggestionMessage('已填入建议：' + suggestion.description + '。');
     } catch (error) {
-      if (!controller.signal.aborted) setSuggestionMessage(errorMessage(error));
+      if (!controller.signal.aborted && current.current.models.connectionId === connectionId) {
+        setSuggestionMessage(errorMessage(error));
+        if (error instanceof LabelingError && error.code === 'MODEL_CONNECTION_UNAVAILABLE')
+          current.current.models.reload();
+      }
     } finally {
       if (runningSuggestion.current?.controller === controller) {
         runningSuggestion.current = null;
@@ -113,23 +123,39 @@ export default function AnnotationAssistant(props: Props) {
   useEffect(() => {
     if (!props.autoSuggest || disabled) return;
     const timer = window.setTimeout(() => {
-      if (current.current.autoSuggest && current.current.consumeAutoSuggestion()) void suggest(true);
+      if (current.current.autoSuggest && current.current.models.connectionId &&
+          current.current.consumeAutoSuggestion()) void suggest(true);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [props.autoSuggest, disabled, suggest]);
+  }, [props.autoSuggest, disabled, connectionId, suggest]);
+
+  function cancelSuggestion() {
+    runningSuggestion.current?.controller.abort();
+    runningSuggestion.current = null;
+    setSuggesting(false);
+  }
+
+  function changeModel(next: string) {
+    if (next === connectionId) return;
+    cancelSuggestion();
+    runningQuestion.current?.abort();
+    runningQuestion.current = null;
+    setAnswering(false);
+    setSuggestionMessage('');
+    setAskedQuestion('');
+    setAnswer('');
+    setQuestionError('');
+    props.models.select(next);
+  }
 
   function changeAutoSuggest(enabled: boolean) {
-    if (!enabled && runningSuggestion.current?.automatic) {
-      runningSuggestion.current.controller.abort();
-      runningSuggestion.current = null;
-      setSuggesting(false);
-    }
+    if (!enabled && runningSuggestion.current?.automatic) cancelSuggestion();
     props.onAutoSuggestChange(enabled);
   }
 
   async function ask() {
     const text = question.trim();
-    if (!text || disabled || runningQuestion.current) return;
+    if (!text || !connectionId || disabled || runningQuestion.current) return;
     const controller = new AbortController();
     runningQuestion.current = controller;
     setQuestion('');
@@ -138,12 +164,14 @@ export default function AnnotationAssistant(props: Props) {
     setQuestionError('');
     setAnswering(true);
     try {
-      const next = await askLabelingAssistant(props.sample, text, controller.signal);
-      if (!controller.signal.aborted) setAnswer(next);
+      const next = await askLabelingAssistant(props.sample, connectionId, text, controller.signal);
+      if (!controller.signal.aborted && current.current.models.connectionId === connectionId) setAnswer(next);
     } catch (error) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && current.current.models.connectionId === connectionId) {
         setQuestionError(errorMessage(error));
         setQuestion(text);
+        if (error instanceof LabelingError && error.code === 'MODEL_CONNECTION_UNAVAILABLE')
+          current.current.models.reload();
       }
     } finally {
       if (runningQuestion.current === controller) {
@@ -155,6 +183,24 @@ export default function AnnotationAssistant(props: Props) {
 
   const controls = (
     <div className={styles.assistantControls}>
+      <Select
+        aria-label="助手模型"
+        style={{ width: '100%' }}
+        value={connectionId}
+        options={props.models.options}
+        placeholder="选择在线模型"
+        loading={props.models.loading}
+        disabled={props.models.loading || !props.models.options.length}
+        onChange={changeModel}
+      />
+      {props.models.error ? (
+        <div role="status">
+          {props.models.error}
+          <Button type="link" size="small" onClick={props.models.reload}>重新加载模型</Button>
+        </div>
+      ) : !props.models.loading && !props.models.options.length && (
+        <div role="status">暂无已启用的 OpenAI 兼容模型连接。</div>
+      )}
       <div className={styles.assistantSuggestions}>
         <Space wrap>
           <Button type="primary" loading={suggesting} disabled={disabled} onClick={() => void suggest(false)}>
