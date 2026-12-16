@@ -20,6 +20,7 @@ test('business presets prefill editable specs without changing the selected imag
       {
         antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Input, Select: 'Select', Space: 'Space', Typography },
         '@/services/labeling': { operationKey: () => 'key', post: async (path, body) => { calls.push({ path, body }); return { specVersionId: 'spec' }; } },
+        '@/utils/formatDateTime': { formatDisplayDateTime: (value) => value },
         './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
       './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
       './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelDefinitionEditor' },
@@ -40,15 +41,13 @@ test('business presets prefill editable specs without changing the selected imag
     assert.deepEqual(Array.from(runtime.nodes('LabelDefinitionEditor')[0].props.labels, (label) => label.name), expectedNames);
     assert.match(runtime.nodes('TextArea')[0].props.value, /检查|判断/);
     assert.equal(calls.length, 0);
-    const prompt = runtime.nodes('AiPromptField')[0];
-    prompt.props.onChange(prompt.props.instructions);
-    runtime.render();
+    assert.equal(runtime.nodes('AiPromptField').length, 0);
     runtime.nodes('SpecSaveButton')[0].props.onSave();
     await flushHooks();
     assert.equal(calls[0].body.taskType, taskType);
     assert.deepEqual(Array.from(calls[0].body.labels, (label) => label.name), expectedNames);
     assert.ok(calls[0].body.instructions);
-    assert.equal(calls[0].body.editorConfig.aiPrompt, calls[0].body.instructions);
+    assert.equal(Object.hasOwn(calls[0].body.editorConfig, 'aiPrompt'), false);
     runtime.dispose();
   }
 });
