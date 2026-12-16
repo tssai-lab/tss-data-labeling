@@ -5,31 +5,13 @@ import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-compone
 const text = (node) => (node?.props?.children || []).map((child) =>
   typeof child === 'object' ? text(child) : child).join('');
 
-test('the shared AI prompt field copies instructions and confirms replacement', () => {
-  const changes = [];
-  let confirmed = false;
-  const props = { value: '', instructions: '按人工规则标注', disabled: false, error: '',
-    onChange: (value) => changes.push(value) };
-  const r = renderHooks(new URL('./AiPromptField.tsx', import.meta.url), props, {
-    antd: { Input: { TextArea: 'TextArea' }, Button: 'Button', Space: 'Space',
-      Typography: { Title: 'Title', Text: 'Text' } },
-  }, { window: { confirm: () => confirmed } });
-  const copy = () => r.nodes('Button').find((node) => text(node) === '复制标注说明');
-  r.render(); copy().props.onClick();
-  props.value = '自定义提示词';
-  r.render(); copy().props.onClick();
-  assert.deepEqual(changes, ['按人工规则标注']);
-  confirmed = true; copy().props.onClick();
-  assert.deepEqual(changes, ['按人工规则标注', '按人工规则标注']);
-});
-
 for (const [taskType, component] of [
   ['IMAGE_CLASSIFICATION', 'LegacyProjectSettings'],
   ['TIME_SERIES', 'TimeSeriesWindowSpecSettings'],
   ['STRUCTURED', 'RecordDataSpecSettings'],
   ['SEMI_STRUCTURED', 'RecordDataSpecSettings'],
 ]) {
-  test(`${taskType} requires and version-saves the AI prompt alongside the completion rule`, async () => {
+  test(`${taskType} saves a specification without exposing an AI prompt field`, async () => {
     const sent = [];
     const version = {
       specVersionId: 'v1', versionNo: 1, labels: [{ id: 'ok', name: '正常' }],
@@ -61,20 +43,16 @@ for (const [taskType, component] of [
     r.render(); r.render();
     assert.equal(checkbox().props.checked, false);
     checkbox().props.onChange(true); r.render();
-    assert.equal(prompt().props.value, '');
-    assert.equal(save().props.valid, false);
-    prompt().props.onChange('  '); r.render();
-    assert.equal(save().props.valid, false);
-    prompt().props.onChange('给模型的完整提示 {{labels}}'); r.render();
+    assert.equal(prompt(), undefined);
     assert.equal(save().props.valid, true);
     save().props.onSave(); await flushHooks();
     assert.equal(sent[0].editorConfig.completion.allowEmpty, true);
-    assert.equal(sent[0].editorConfig.aiPrompt, '给模型的完整提示 {{labels}}');
+    assert.equal(Object.hasOwn(sent[0].editorConfig, 'aiPrompt'), false);
+    assert.equal(sent[0].baseSpecVersionId, 'v1');
     assert.equal(sent[0].instructions, '按人工规则标注');
     props.version = { ...version, specVersionId: 'v2', editorConfig: sent[0].editorConfig };
     r.render(); r.render();
     assert.equal(checkbox().props.checked, true);
-    assert.equal(prompt().props.value, '给模型的完整提示 {{labels}}');
     checkbox().props.onChange(false); r.render();
     save().props.onSave(); await flushHooks();
     assert.equal(sent[1].editorConfig.completion.allowEmpty, false);
