@@ -122,7 +122,9 @@ public class ProjectController {
             JsonNode editorConfig,
             @NotBlank @Size(max = 80) String schemaVersion,
             String templateId,
-            String templateVersion
+            String templateVersion,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            java.util.UUID baseSpecVersionId
     ) {
     }
 }

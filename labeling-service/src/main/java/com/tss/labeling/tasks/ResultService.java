@@ -173,7 +173,7 @@ WHERE s.id=? AND p.deleted_at IS NULL AND (s.submitted_by=? OR p.owner_actor_id=
 SELECT task_type AS "taskType",schema_version AS "schemaVersion",template_id AS "templateId",
   template_version AS "templateVersion",input_schema_id AS "inputSchemaId",
   result_schema_id AS "resultSchemaId",schema_digest AS "schemaDigest",
-  labels::text AS labels,instructions,editor_config::text AS "editorConfig"
+  labels::text AS labels,instructions,(editor_config - 'aiPrompt')::text AS "editorConfig"
 FROM spec_version WHERE id=?
 """,result.get("specVersionId"));
         spec.put("labels",read((String)spec.get("labels")));
