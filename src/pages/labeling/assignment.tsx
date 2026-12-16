@@ -1,3 +1,6 @@
+import AnnotationAssistant from './AnnotationAssistant';
+import { useAssistantModels } from './useAssistantModels';
+import { useAutoSuggestion } from './useAutoSuggestion';
 import HistoryAnnotation from './HistoryAnnotation';
 import AssignmentToolbar from './AssignmentToolbar';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
@@ -154,6 +157,8 @@ function ClassificationAssignment() {
   const requestVersion = useRef(0);
   const savingLock = useRef(false);
   const submittingLock = useRef(false);
+  const autoSuggestion = useAutoSuggestion(identity?.actorId, assignmentId, selectedId);
+
   const selected = work?.items.find((item) => item.sampleId === selectedId);
   const multilabel = work?.specification.taskType === 'IMAGE_MULTILABEL';
   const resultFormat = multilabel ? 'image-multilabel-v1' : 'image-classification-v1';
@@ -161,6 +166,8 @@ function ClassificationAssignment() {
     work?.readOnly ||
     ['SUBMITTED', 'RELEASED', 'REVOKED'].includes(work?.status || '') ||
     Boolean(receiptId);
+  const assistantModels = useAssistantModels(identity?.canAnnotate && !readOnly && !multilabel
+    ? identity.actorId : undefined);
   const dirty = Boolean(editorState?.dirty);
   const pendingKey = identity
     ? `labeling:pending-submission:${identity.actorId}:${assignmentId}`
@@ -669,6 +676,17 @@ function ClassificationAssignment() {
                 footerActions={!pending ? submissionAction : undefined}
                 onError={(value) => { setNeedsReadback(true); setDraftError(value.message); }}
               /> : <ClassificationTaskEditor
+                renderAssistant={readOnly ? undefined : (editor) => (
+                  <AnnotationAssistant
+                    sample={{ assignmentId, sampleId: selected.sampleId, specVersionId: work.specification.specVersionId }}
+                    draftRevision={draft.revision}
+                    explicitDone={draft.explicitDone}
+                    disabled={releasing}
+                    editor={editor}
+                    models={assistantModels}
+                    {...autoSuggestion}
+                  />
+                )}
                 binding={work.specification}
                 key={`${assignmentId}:${selected.sampleId}:${work.specification.specVersionId}:${draftRetry}`}
                 ref={editorRef}

@@ -20,6 +20,7 @@ test('business presets prefill editable specs without changing the selected imag
       {
         antd: { Alert: 'Alert', Button: 'Button', Card: 'Card', Input, Select: 'Select', Space: 'Space', Typography },
         '@/services/labeling': { operationKey: () => 'key', post: async (path, body) => { calls.push({ path, body }); return { specVersionId: 'spec' }; } },
+        '@/utils/formatDateTime': { formatDisplayDateTime: (value) => value },
         './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
       './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
       './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelDefinitionEditor' },

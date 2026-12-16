@@ -1,6 +1,7 @@
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import { Link } from '@umijs/max';
-import { Tag, Tooltip, Typography } from 'antd';
+import type { ReactNode } from 'react';
+import { Button, Tag, Tooltip, Typography } from 'antd';
 import ui from './workspaceUi.less';
 
 const descriptions: Record<string, string> = {
@@ -12,7 +13,10 @@ const descriptions: Record<string, string> = {
 };
 
 /** Common heading for image, time-series, structured and document projects. */
-export default function ProjectHeader({ name, description, status, statusText }: {
+export default function ProjectHeader({ name, description, status, statusText, context, onBack, backLabel = '返回我的项目' }: {
+  context?: ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
   name?: string;
   description?: string | null;
   status?: string;
@@ -20,15 +24,15 @@ export default function ProjectHeader({ name, description, status, statusText }:
 }) {
   return (
     <header className={ui.projectHeading}>
-      <Tooltip title="返回我的项目">
-        <Link className={ui.projectBack} to="/labeling" aria-label="返回我的项目">
-          <ArrowLeftOutlined />
-        </Link>
+      <Tooltip title={backLabel}>
+        {onBack ? <Button className={ui.projectBack} icon={<ArrowLeftOutlined />} aria-label={backLabel} onClick={onBack} /> :
+          <Link className={ui.projectBack} to="/labeling" aria-label={backLabel}><ArrowLeftOutlined /></Link>}
       </Tooltip>
       {name && <>
         <Tooltip title={description?.trim() || name}>
           <Typography.Title className={ui.projectName} level={3}>{name}</Typography.Title>
         </Tooltip>
+        {context}
         {status && <Tooltip title={descriptions[status] || statusText || status}>
           <Tag tabIndex={0} className={ui.projectStatus} color={status === 'COMPLETED' ? 'success' : status === 'OPEN' ? 'processing' : undefined}>
             {statusText || status}

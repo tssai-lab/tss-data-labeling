@@ -5,6 +5,7 @@ import { describeLabelingError } from '@/services/labeling';
 import type { Draft } from '@/services/labelingTasks';
 import ClassificationImageEditor from './ClassificationImageEditor';
 import styles from './annotationWorkspace.less';
+import type { AssistantEditor } from './AnnotationAssistant';
 
 export type EditorIdentity = {
   assignmentId: string;
@@ -32,6 +33,7 @@ export type EditorState = EditorIdentity & {
 };
 export type ClassificationEditorProps = EditorIdentity & {
   footerActions?: ReactNode;
+  renderAssistant?: (editor: AssistantEditor) => ReactNode;
   allowEmpty?: boolean;
   imageUrl: string;
   labels: ReadonlyArray<{ id: string; name: string }>;
@@ -60,6 +62,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
   const initial = initialClassification(props.draft, props.reference, props.labels);
   const [selected, setSelected] = useState(initial.labelId);
   const selectedRef = useRef(selected);
+  const editVersion = useRef(0);
   function getState(): EditorState {
     const current = selectedRef.current;
     const modified = current !== initial.labelId;
@@ -75,6 +78,7 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
     };
   }
   function changeSelection(labelId: string): void {
+    if (selectedRef.current !== labelId) editVersion.current += 1;
     selectedRef.current = labelId;
     setSelected(labelId);
     props.onStateChange(getState());
@@ -110,16 +114,38 @@ export default forwardRef<ClassificationEditorHandle, ClassificationEditorProps>
       throw error;
     } finally { lock.current = false; setSaving(false); }
   }
+  const disabled = Boolean(props.readOnly || props.disabled || uncertain || saving);
+  const editor = (
+    <ClassificationImageEditor
+      imageUrl={props.imageUrl}
+      labels={props.labels}
+      value={selected}
+      onChange={changeSelection}
+      disabled={disabled}
+    />
+  );
+
   return (
     <div className={styles.editorPane}>
       {initial.referenceShown && !props.draft.explicitDone && <Alert type="info" showIcon message="上一轮参考结果 · 仍需明确完成并保存" />}
-      <ClassificationImageEditor
-        imageUrl={props.imageUrl}
-        labels={props.labels}
-        value={selected}
-        onChange={changeSelection}
-        disabled={props.readOnly || props.disabled || uncertain || saving}
-      />
+      {props.renderAssistant ? (
+        <div className={styles.editorWithAssistant}>
+          {editor}
+          {props.renderAssistant({
+            disabled,
+            readEditor: () => ({
+              editVersion: editVersion.current,
+              blocked: disabled || lock.current,
+              hasWork: Boolean(selectedRef.current),
+            }),
+            prepareSuggestion: ({ labelId }) => {
+              const label = props.labels.find((item) => item.id === labelId);
+              if (!label) throw new Error('模型建议的标签不属于当前标注规范');
+              return { description: label.name, apply: () => changeSelection(label.id) };
+            },
+          })}
+        </div>
+      ) : editor}
       {(props.instructions || !props.readOnly || props.footerActions) && (
         <div className={styles.editorFooter}>
           <Space wrap>

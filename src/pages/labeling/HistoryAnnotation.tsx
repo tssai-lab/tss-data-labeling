@@ -1,3 +1,4 @@
+import { specVersionName } from './presentation';
 import { Button, Modal, Select, Space, Typography } from 'antd';
 import { useEffect, useState } from 'react';
 import ClassificationImageEditor from './ClassificationImageEditor';
@@ -5,7 +6,7 @@ import MultilabelImageEditor from './MultilabelImageEditor';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
 import { nativeEditorResult } from './nativeEditorResult';
-import { formatDisplayDateTime } from '@/utils/formatDateTime';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 
 export default function HistoryAnnotation({ assignmentId, sampleId, entries, imageUrl }: {
   assignmentId: string; sampleId: string; entries?: any[]; imageUrl?: string;
@@ -22,7 +23,7 @@ export default function HistoryAnnotation({ assignmentId, sampleId, entries, ima
     <Modal title="历史标注（只读参考）" width="min(1200px, calc(100vw - 32px))" open={open} onCancel={() => setOpen(false)} footer={null} destroyOnClose>
       <Space direction="vertical" style={{ width: '100%' }}>
         <Select style={{ minWidth: 360 }} value={entry.submissionId} onChange={setSelected}
-          options={entries.map((item) => ({ value: item.submissionId, label: `${item.annotatorName} · ${formatDisplayDateTime(item.submittedAt)} · 规范第 ${item.versionNo} 版` }))} />
+          options={entries.map((item) => ({ value: item.submissionId, label: `${item.annotatorName} · ${formatDisplayDateTime(item.submittedAt)} · ${specVersionName(item.versionNo)}` }))} />
         <Typography.Text type="secondary">{entry.instructions || '未填写标注说明'}。历史结果不会填入当前标注。</Typography.Text>
         {open && (entry.templateId === 'image-classification' && imageUrl ?
           <ClassificationImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelId || ''} disabled /> :

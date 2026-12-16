@@ -12,6 +12,7 @@ function setup(taskType, version) {
       Select: 'Select', Space: 'Space', Typography: { Text: 'Text', Title: 'Title' } },
     '@/services/labeling': { operationKey: () => 'key',
       post: async (_path, body) => { sent.push(body); return { specVersionId: 'saved' }; } },
+    '@/utils/formatDateTime': { formatDisplayDateTime: (value) => value },
     './BusinessTemplatePicker': { default: 'BusinessTemplatePicker' },
     './LabelDefinitionEditor': { LabelDefinitionEditor: 'LabelEditor' },
     './RecordDataEditor': { default: 'RecordEditor' },

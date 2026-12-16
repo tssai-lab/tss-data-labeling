@@ -1,3 +1,4 @@
+import { completePagination, specVersionName } from './presentation';
 import {
   Button,
   Card,
@@ -7,7 +8,6 @@ import {
   Space,
   Table,
   Tag,
-  Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
 import type { AiStageProgress } from '@/services/labelingOwner';
@@ -16,6 +16,7 @@ import type {
   NativeSample,
   NativeSpec,
 } from '@/services/nativeLabeling';
+import { HelpHint } from './SpecSettingsUi';
 import AiExecutionShowcase from './AiExecutionShowcase';
 import type { RecordResult } from './RecordDataEditor';
 import type { WindowResult } from './TimeSeriesWindowEditor';
@@ -170,7 +171,7 @@ export default function NativeAi({
               rowKey="sampleId"
               size="small"
               dataSource={selectedSamples}
-              pagination={{ pageSize: 5, showSizeChanger: false }}
+              pagination={completePagination(5, '个样本')}
               scroll={{ x: 420 }}
               columns={[
                 {
@@ -199,7 +200,7 @@ export default function NativeAi({
               <strong>
                 {taskTypeNames[project.taskType] || project.taskType}
               </strong>
-              <small>规范 v{version?.versionNo || '—'}</small>
+              <small>{specVersionName(version?.versionNo)}</small>
             </div>
             <Select
               aria-label="选择预标注模型"
@@ -232,9 +233,7 @@ export default function NativeAi({
                 确认发布并查看 AI 结果
               </span>
             </Button>
-            <Typography.Text type="secondary">
-              提交后在后台生成候选，可在执行页查看进度。
-            </Typography.Text>
+            <Space size={6}><span>执行说明</span><HelpHint text="提交后在后台生成候选，可在执行页查看进度。" label="执行说明" /></Space>
           </Space>
         </Card>
       </div>

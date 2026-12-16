@@ -1,3 +1,4 @@
+import { specVersionName } from './presentation';
 import { Alert, Button, Card, Input, Select, Space, Typography } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { LabelDefinitionEditor } from './LabelDefinitionEditor';
@@ -141,7 +142,7 @@ export default function LegacyProjectSettings({
             onChange={onVersionChange}
             options={specVersions.map((spec) => ({
               value: spec.specVersionId,
-              label: `第 ${spec.versionNo} 版`,
+              label: specVersionName(spec.versionNo),
             }))}
           />
         </SpecSection>

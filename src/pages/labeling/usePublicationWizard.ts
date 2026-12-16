@@ -68,8 +68,8 @@ export function usePublicationWizard<Receipt>({ projectId, specVersionId, initia
       if (!isCurrent()) return;
       const problem = reason as { status?: number; code?: string; message?: string };
       const missing = operation === '联合发布' && problem?.status === 404 && problem?.code === 'RESOURCE_NOT_FOUND';
-      setter('error')(missing ? `联合发布接口或资源未找到，请核对标注服务的 V28 联合发布接口及 V45 扩展、项目和固定范围。${describeLabelingError(reason)}`
-        : `${operation}失败：${describeLabelingError(reason)}`);
+      setter('error')(missing ? `发布服务或所选资源暂不可用，请刷新后重试；仍失败时请联系管理员。${describeLabelingError(reason, { includeRequestId: false })}`
+        : `${operation}失败：${describeLabelingError(reason, { includeRequestId: false })}`);
     } finally { lock.current = false; if (mounted.current) setBusy(false); }
   };
   return { ...state, busy, execute, attemptKey,

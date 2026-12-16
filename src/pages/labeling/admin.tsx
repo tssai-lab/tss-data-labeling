@@ -19,6 +19,7 @@ import OnlineModelRegistration from './OnlineModelRegistration';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
 import SectionPageHeader from './SectionPageHeader';
+import { DisabledAction } from './SpecSettingsUi';
 import ui from './workspaceUi.less';
 
 export default function Users() {
@@ -141,6 +142,7 @@ export default function Users() {
                 {
                   title: '操作',
                   render: (_, row) => (
+                    <DisabledAction reason={busy ? '正在处理用户信息。' : row.actorId === me.actorId ? '不能通过此处修改自己的标注权限。' : undefined}>
                     <Button
                       disabled={busy || row.actorId === me.actorId}
                       onClick={() => {
@@ -149,7 +151,7 @@ export default function Users() {
                       }}
                     >
                       修改权限
-                    </Button>
+                    </Button></DisabledAction>
                   ),
                 },
               ]}
@@ -161,7 +163,7 @@ export default function Users() {
               >
                 上一页
               </Button>
-              <span>第 {offset / 20 + 1} 页</span>
+              <span>第 {offset / 20 + 1} 页 · 本页 {rows.length} 条</span>
               <Button
                 disabled={busy || rows.length < 20}
                 onClick={() => setOffset((n) => n + 20)}

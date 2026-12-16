@@ -204,7 +204,7 @@
 @media(prefers-reduced-motion:reduce) { .workspacePage *, .workspacePage *::before, .workspacePage *::after { transition-duration:.001ms !important; animation-duration:.001ms !important; scroll-behavior:auto !important; } }
 @media(max-width:520px) { .projectListTools { align-items:stretch; flex-direction:column; > :global(.ant-select) { width:100%; flex-basis:auto; } } }
 @media(max-width:850px) {
-  .projectFlowTabs { overflow-x: auto; padding: 0 4px; grid-template-columns: repeat(5, minmax(132px, 1fr)); }
+  .projectFlowTabs { overflow-x: auto; padding: 0 4px; grid-template-columns: repeat(5, minmax(170px, 1fr)); }
   .projectStepLabel { gap:6px; font-size:13px; }
 }
 
@@ -288,3 +288,6 @@
 .projectWorkflowFrame > .projectFlowTabs { margin-bottom: 0; border: 0; border-bottom: 1px solid #dce5ef; border-radius: 10px 10px 0 0; box-shadow: none; background: transparent; }
 .projectWorkflowFrame > .publishHost { padding: 18px 16px 16px; }
 @media (max-width: 600px) { .projectWorkflowFrame > .publishHost { padding: 14px 10px; } }
+
+.workspacePage .content :global(.ant-pagination) { flex-wrap: wrap; row-gap: 8px; }
+.workspacePage .content :global(.ant-pagination-total-text) { max-width: 100%; height: auto; white-space: normal; line-height: 1.6; align-self: center; }

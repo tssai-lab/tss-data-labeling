@@ -1,3 +1,5 @@
+import { completePagination } from './presentation';
+import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { history, useParams } from '@umijs/max';
 import {
   Alert,
@@ -6,6 +8,8 @@ import {
   Descriptions,
   Spin,
   Table,
+  Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -25,6 +29,9 @@ import { allWorkItems, tasks } from '@/services/labelingTasks';
 import StructuredPreview from './StructuredPreview';
 import { ReviewConclusion } from './SubmissionReview';
 import WorkspaceLayout from './WorkspaceLayout';
+import ProjectHeader from './ProjectHeader';
+import { HelpHint } from './SpecSettingsUi';
+import ui from './workspaceUi.less';
 
 export default function SubmissionView() {
   const { submissionId = '' } = useParams<{ submissionId: string }>();
@@ -155,10 +162,20 @@ export default function SubmissionView() {
   }
   return (
     <WorkspaceLayout>
-      <Button onClick={() => history.push('/labeling/assignments?view=submissions')}>
-        返回提交记录
-      </Button>
-      <h1>已交回的人工包结果</h1>
+      <ProjectHeader
+        name="已提交的人工包结果"
+        backLabel="返回提交记录"
+        onBack={() => history.push('/labeling/assignments?view=submissions')}
+        context={value ? <>
+          <Tooltip
+            title="本包人工结果已交回并冻结，只读待需求方审核。人工提交不表示审核通过或整个任务完成。标签使用提交绑定的冻结规范，不使用之后的分类名称覆盖历史。"
+            trigger={['hover', 'focus', 'click']}
+          >
+            <Tag tabIndex={0} className={`${ui.projectStatus} ${ui.submissionFrozenTag}`} color="success">已交回并冻结</Tag>
+          </Tooltip>
+          {mappingNote.startsWith('文件名仅') && <HelpHint text={mappingNote} label="查看文件名与标签说明" />}
+        </> : undefined}
+      />
       {error && (
         <Alert
           type="error"
@@ -170,16 +187,12 @@ export default function SubmissionView() {
       {!error && !value && <Spin />}
       {value && (
         <Card>
-          <Alert
-            type="success"
-            showIcon
-            message="本包人工结果已交回并冻结，只读待需求方审核"
-            description="人工提交不表示审核通过或整个任务完成。标签使用提交绑定的冻结规范，不使用之后的分类名称覆盖历史。"
-            style={{ marginBottom: 24 }}
-          />
-          {mappingNote && <Alert type="info" message={mappingNote} />}
+          {mappingNote && !mappingNote.startsWith('文件名仅') && <Alert type="warning" showIcon message={mappingNote} />}
           <Descriptions
-            column={1}
+            className={ui.submissionMetadata}
+            column={{ xxl: 4, xl: 4, lg: 2, md: 2, sm: 1, xs: 1 }}
+            layout="vertical"
+            size="small"
             items={[
               {
                 key: 'id',
@@ -198,11 +211,11 @@ export default function SubmissionView() {
               {
                 key: 'time',
                 label: '提交时间',
-                children: new Date(value.submittedAt).toLocaleString('zh-CN'),
+                children: formatDisplayDateTime(value.submittedAt),
               },
               {
                 key: 'spec',
-                label: '规范版本编号',
+                label: '规范编号',
                 children: value.specVersionId,
               },
             ]}
@@ -243,7 +256,7 @@ export default function SubmissionView() {
                 </div>
               ),
             }}
-            pagination={{ pageSize: 20 }}
+            pagination={completePagination(20, '个样本')}
             dataSource={value.items}
             scroll={{ x: 550 }}
             columns={[
