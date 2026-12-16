@@ -129,8 +129,14 @@ public class ProjectService {
     ) {
         UUID projectId = parseId(projectIdValue);
         String taskType = normalizeTaskType(request.taskType());
-        var currentBindings = jdbcTemplate.queryForList("SELECT template_id,template_version FROM project WHERE id=? AND owner_actor_id=? AND deleted_at IS NULL",projectId,actor.actorId());
+        boolean updatesPrompt = request.editorConfig() != null && request.editorConfig().has("aiPrompt");
+        boolean canMaintainPrompt = updatesPrompt && actor.labelingAdmin();
+        var currentBindings = jdbcTemplate.queryForList(
+                "SELECT template_id, template_version FROM project WHERE id=? AND (owner_actor_id=? OR ?) AND deleted_at IS NULL",
+                projectId, actor.actorId(), canMaintainPrompt);
         if (currentBindings.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        if (updatesPrompt && !canMaintainPrompt)
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "仅标注管理员可修改 AI 提示词");
         var currentPlugin = currentBindings.get(0);
         var plugin = plugins.forCreation(taskType,
                 request.templateId() == null && request.templateVersion() == null ? (String)currentPlugin.get("template_id") : request.templateId(),
@@ -181,17 +187,37 @@ FROM spec_version WHERE id = ? AND project_id = ?
         }
 
         String projectTaskType = jdbcTemplate.query(
-                        "SELECT task_type FROM project WHERE id = ? AND owner_actor_id = ? AND"
+                        "SELECT task_type FROM project WHERE id = ? AND (owner_actor_id = ? OR ?) AND"
                             + " deleted_at IS NULL AND status IN ('DRAFT','OPEN') FOR UPDATE",
                 result -> result.next() ? result.getString(1) : null,
                 projectId,
-                actor.actorId()
+                actor.actorId(),
+                canMaintainPrompt
         );
         if (projectTaskType == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         if (!projectTaskType.equals(taskType)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+
+        if (!updatesPrompt) {
+            UUID base = request.baseSpecVersionId();
+            var inherited = jdbcTemplate.query("""
+                    SELECT editor_config->>'aiPrompt' AS prompt FROM spec_version
+                    WHERE project_id=? AND template_id=? AND template_version=?
+                      AND (CAST(? AS uuid) IS NULL OR id=?)
+                    ORDER BY version_no DESC LIMIT 1
+                    """, (result, rowNumber) -> result.getString("prompt"), projectId,
+                    plugin.descriptor().id(), plugin.descriptor().version(), base, base);
+            if (base != null && inherited.isEmpty()) {
+                // A change of plugin does not carry the old plugin's instructions.
+                Boolean belongsToProject = jdbcTemplate.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM spec_version WHERE id=? AND project_id=?)",
+                        Boolean.class, base, projectId);
+                if (!Boolean.TRUE.equals(belongsToProject)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            }
+            if (!inherited.isEmpty()) prompt = inherited.get(0);
         }
 
         if (Set.of("STRUCTURED", "SEMI_STRUCTURED").contains(taskType)
@@ -313,7 +339,8 @@ FROM spec_version WHERE project_id = ? AND schema_version <> 'label-studio-v1' O
                 result.getString("task_type"),
                 readJson(result.getString("labels")),
                 result.getString("instructions"),
-                readJson(result.getString("editor_config")),
+                ((com.fasterxml.jackson.databind.node.ObjectNode) readJson(result.getString("editor_config")))
+                        .without("aiPrompt"),
                 result.getString("schema_version"),
                 result.getString("template_id"),
                 result.getString("template_version"),

@@ -479,15 +479,21 @@ class ImportIntegrationTest {
         String base = "/projects/" + project;
         String aiPrompt = "检查图片并使用 {{labels}} 分类。";
         var labels = List.of(Map.of("id", "normal", "name", "正常"));
-        taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
-                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
-                        "editorConfig", Map.of("aiPrompt", "  ")), 422);
-        String spec = taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
-                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
-                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 201).path("specVersionId").asText();
         String credential = UUID.randomUUID().toString();
         String workerId = agent("IMAGE_CLASSIFICATION", credential,
                 Map.of("onlineTemplates", List.of("image-classification@1.0.0")));
+        taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
+                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 403);
+        var maintained = taskPost(base + "/spec-versions", "admin-test", UUID.randomUUID().toString(),
+                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
+                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 201);
+        assertFalse(maintained.path("editorConfig").has("aiPrompt"));
+        String spec = taskPost(base + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "IMAGE_CLASSIFICATION", "schemaVersion", "1", "labels", labels,
+                        "baseSpecVersionId", maintained.path("specVersionId").asText(),
+                        "instructions", "更新标注说明"), 201).path("specVersionId").asText();
+        assertTrue(resultGet(base, "owner", 200).findValues("aiPrompt").isEmpty());
         var ai = context.getBean(com.tss.labeling.ai.AiService.class);
         try {
             var connectionBody = Map.of("protocol", "openai-chat", "model", "fixture-model",
@@ -2682,14 +2688,14 @@ class ImportIntegrationTest {
         String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
                 .path("items").get(0).path("sampleId").asText();
         String aiPrompt = "根据采样点判断异常波动，使用 {{output_contract}}。";
-        String spec = taskPost("/projects/" + project + "/spec-versions", "owner",
+        String credential = UUID.randomUUID().toString();
+        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("time-series-window@2.0.0")));
+        String spec = taskPost("/projects/" + project + "/spec-versions", "admin-test",
                 UUID.randomUUID().toString(), Map.of("taskType", "TIME_SERIES",
                         "schemaVersion", "time-series-window-v2",
                         "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动")),
                         "editorConfig", Map.of("aiPrompt", aiPrompt)), 201)
                 .path("specVersionId").asText();
-        String credential = UUID.randomUUID().toString();
-        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("time-series-window@2.0.0")));
         var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(),
                 Map.of("protocol", "openai-chat", "model", "fixture-time-series",
                         "endpoint", "https://models.example.test/v1/chat/completions"), 201);
