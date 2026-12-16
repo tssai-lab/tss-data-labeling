@@ -880,7 +880,7 @@ export default function ServerWorkspace() {
                 },
                 {
                   key: 'publish',
-                  menu: [{ key: 'publish', label: '发布任务' }, { key: 'ai', label: 'AI 执行' }],
+                  menu: [{ key: 'publish', label: '发布任务与执行' }, { key: 'ai', label: 'AI执行页面查看' }],
                   label: (
                     <span className={styles.projectStepLabel}>
                       <span data-step-number className={styles.projectStepNumber}>03</span>
