@@ -4,7 +4,7 @@
 
 ## 盐城公司试用约定
 
-- 建议账号：`yancheng_trial`，统一身份普通用户，不授予标注管理员权限。
+- 建议账号：`trialuser01`，统一身份普通用户，不授予标注管理员权限。
 - 本次只给这个试用账号配置额度；其他账号沿用原有规则，新建账号也不自动启用额度限制或显示额度卡片。
 - 图像、时序、结构化、半结构化分别累计生成 **5000** 个样本，合计上限 20000 个。
 - 不设到期时间、不按天或按月重置；多个项目共享同一账号、同一大类的额度。
@@ -60,19 +60,21 @@
 2. 在能够访问统一入口的可信终端执行仓库里的脚本，例如登录服务器后：
 
    ```bash
-   python3 /实际代码目录/labeling-service/scripts/provision_trial_account.py \
+   /opt/tss-labeling-service/current/venv/bin/python \
+     /opt/tss-labeling-service/current/release/provision_trial_account.py \
      --base-url http://127.0.0.1:8001 \
      --admin-user 你的标注管理员用户名 \
-     --username yancheng_trial \
-     --credentials /root/yancheng-trial-credentials.json
+     --username trialuser01 \
+     --credentials /root/trialuser01-credentials.json
    ```
 
    标准发布包已包含脚本，部署后路径为 `/opt/tss-labeling-service/current/release/provision_trial_account.py`。
+   使用发布包自带的 Python 3.11 运行，避免服务器系统 Python 版本差异。脚本也已延迟求值类型注解，并兼容 Python 3.8 的路径检查方法。
    管理员密码在终端隐藏输入，不能写到参数、代码或聊天中。无需提供手机号，使用现有用户名注册接口创建普通用户。
 
 3. 脚本先确认额度 API 和管理员身份，再注册普通账号、登录解析 actor、设置四类上限，最后用试用账号读回额度。
    只有私有交付文件中的 `status` 为 `READY` 且 `quotaVerified` 为 `true` 才表示完成。
-4. 脚本不会把密码打印在日志；账号密码保存到仓库外、权限为 `600` 的 JSON 文件，再由平台负责人交付公司。
+4. 新账号密码使用随机生成的 12 位小写字母和数字，避开 i、l、o、0、1 等容易混淆的字符。脚本不会把密码打印在日志；账号密码保存到仓库外、权限为 `600` 的 JSON 文件，再由平台负责人交付公司。
    中断后用相同文件重跑可恢复，不会重置同名未知账号的密码或已有用量。
 5. 用试用账号登录，检查页面四类总额度均为 5000，再少量生成样本检查仅对应类别的剩余数减少。
 

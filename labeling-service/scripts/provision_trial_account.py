@@ -1,5 +1,7 @@
 """通过已有统一身份接口创建普通试用账号，并由标注管理员配置四类样本额度。"""
 
+from __future__ import annotations
+
 import argparse
 from datetime import datetime, timezone
 import getpass
@@ -8,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import string
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -16,6 +17,24 @@ from urllib.request import Request, urlopen
 import uuid
 
 CATEGORIES = ("IMAGE", "TIME_SERIES", "STRUCTURED", "SEMI_STRUCTURED")
+
+
+def generate_password() -> str:
+    # 使用易输入的小写字母和数字，避开 i、l、o、0、1 等易混淆字符。
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    while True:
+        password = "".join(secrets.choice(alphabet) for _ in range(12))
+        if any(char.isalpha() for char in password) and any(char.isdigit() for char in password):
+            return password
+
+
+def is_within(path: Path, directory: Path) -> bool:
+    # relative_to 兼容系统 Python 3.8；不使用 Python 3.9 才新增的 is_relative_to。
+    try:
+        path.relative_to(directory)
+        return True
+    except ValueError:
+        return False
 
 
 def api(base_url: str, method: str, path: str, body: dict[str, Any] | None = None,
@@ -89,7 +108,7 @@ def provision(base_url: str, admin_user: str, admin_password: str, username: str
             raise ValueError("交付文件与目标账号或地址不匹配，拒绝覆盖")
     else:
         saved = {"username": username, "baseUrl": base_url,
-                 "password": "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(16)),
+                 "password": generate_password(),
                  "status": "PREPARED", "expiresAt": None}
         save_credentials(credentials, saved)
     try:
@@ -128,10 +147,10 @@ def provision(base_url: str, admin_user: str, admin_password: str, username: str
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="创建盐城公司普通试用账号，设置四类各 5000 条累计样本额度")
+    parser = argparse.ArgumentParser(description="创建普通试用账号，设置四类各 5000 条累计样本额度")
     parser.add_argument("--base-url", default="http://127.0.0.1:8001", help="统一前端入口，同时代理身份 API 与标注 API")
     parser.add_argument("--admin-user", required=True, help="已有标注管理员的登录用户名")
-    parser.add_argument("--username", default="yancheng_trial")
+    parser.add_argument("--username", default="trialuser01")
     parser.add_argument("--credentials", type=Path, required=True, help="仓库外的私有账号交付 JSON 文件")
     args = parser.parse_args()
     parsed = urlparse(args.base_url)
@@ -141,7 +160,7 @@ def main() -> None:
         parser.error("试用用户名需要 6–20 位字母、数字或下划线，并以字母开头")
     credentials = args.credentials.expanduser().absolute()
     repository = Path(__file__).resolve().parents[2]
-    if credentials.is_relative_to(repository) or not credentials.parent.is_dir() or credentials.is_symlink():
+    if is_within(credentials.parent.resolve() / credentials.name, repository) or not credentials.parent.is_dir() or credentials.is_symlink():
         parser.error("交付文件必须保存在仓库外的已有目录中，不能是符号链接")
     try:
         value = provision(args.base_url.rstrip("/"), args.admin_user,

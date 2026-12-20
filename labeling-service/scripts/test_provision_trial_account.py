@@ -1,5 +1,8 @@
 """离线验证试用账号开通顺序、失败恢复及私有凭据，不访问线上服务。"""
 
+from __future__ import annotations
+
+import ast
 import json
 from pathlib import Path
 import stat
@@ -39,7 +42,7 @@ class TrialAccountTest(unittest.TestCase):
             self.assertNotIn("roleId", body)
             self.assertEqual(body["password"], body["confirmPassword"])
             self.assertTrue(self.credentials.exists())
-            self.assertRegex(body["password"], r"^[A-Za-z0-9]{16}$")
+            self.assertRegex(body["password"], r"^[a-hjkmnp-z2-9]{12}$")
             self.existing = True
             return None
         if path == "/api/labeling/v1/me":
@@ -55,7 +58,7 @@ class TrialAccountTest(unittest.TestCase):
     def run_provision(self) -> dict:
         with patch.object(trial, "api", side_effect=self.fake_api):
             return trial.provision("http://127.0.0.1:8001", "admin01", "private-admin-password",
-                                   "yancheng_trial", self.credentials)
+                                   "trialuser01", self.credentials)
 
     def test_creates_ordinary_account_and_verifies_all_four_limits(self) -> None:
         result = self.run_provision()
@@ -107,11 +110,38 @@ class TrialAccountTest(unittest.TestCase):
         self.assertEqual(second["quotas"][0]["usedSamples"], 7)
         self.assertNotIn(("POST", "/api/user/register/username"), self.calls)
 
+    def test_password_is_easy_to_type_and_contains_letters_and_digits(self) -> None:
+        for _ in range(20):
+            password = trial.generate_password()
+            self.assertRegex(password, r"^[a-hjkmnp-z2-9]{12}$")
+            self.assertTrue(any(char.isalpha() for char in password))
+            self.assertTrue(any(char.isdigit() for char in password))
+        with patch.object(trial.secrets, "choice", side_effect=list("a" * 12 + "2" * 12 + "ab23cd45ef67")):
+            self.assertEqual(trial.generate_password(), "ab23cd45ef67")
+
     def test_incomplete_duplicate_or_invalid_quotas_are_rejected(self) -> None:
         for rows in ([], self.rows[:3], [self.rows[0]] * 4,
                      [{**row, "remainingSamples": 0} for row in self.rows]):
             with self.assertRaises(ValueError):
                 trial.verify_quotas(rows, 5000)
+
+    def test_annotations_are_deferred_and_source_parses_as_python38(self) -> None:
+        source = Path(trial.__file__).read_text(encoding="utf-8")
+        ast.parse(source, feature_version=(3, 8))
+        self.assertIsInstance(trial.api.__annotations__["body"], str)
+
+    def test_cli_does_not_require_python39_path_methods(self) -> None:
+        arguments = ["provision_trial_account.py", "--admin-user", "admin01",
+                     "--credentials", str(self.credentials)]
+        with patch("sys.argv", arguments), patch.object(Path, "is_relative_to", create=True,
+                side_effect=AssertionError("Python 3.8 没有此方法")), patch.object(trial.getpass, "getpass", return_value="private"), \
+                patch.object(trial, "provision", return_value={"username": "trialuser01"}) as provision, \
+                patch("builtins.print"):
+            trial.main()
+        self.assertEqual(provision.call_args.args[3], "trialuser01")
+        self.assertEqual(provision.call_args.args[4], self.credentials)
+        self.assertTrue(trial.is_within(self.credentials, self.directory))
+        self.assertFalse(trial.is_within(self.directory, self.credentials))
 
 
 if __name__ == "__main__":
