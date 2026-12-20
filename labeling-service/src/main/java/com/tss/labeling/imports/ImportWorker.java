@@ -33,6 +33,13 @@ public class ImportWorker {
                 """, (row, number) -> row.getObject(1, UUID.class));
         for (UUID batch : batches) {
             try { service.processBatch(batch); }
+            catch (com.tss.labeling.common.BusinessException exception) {
+                if ("SAMPLE_QUOTA_EXCEEDED".equals(exception.code())) {
+                    service.markQuotaExceeded(batch, exception.getMessage());
+                } else {
+                    log.error("导入事务失败，可恢复 batchId={}", batch, exception);
+                }
+            }
             catch (Exception exception) { log.error("导入事务失败，可恢复 batchId={}", batch, exception); }
         }
     }
