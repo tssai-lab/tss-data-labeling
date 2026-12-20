@@ -28,10 +28,11 @@ public class ImportService {
     private final ImportSettings settings;
     private final ImportStorage storage;
     private final com.tss.labeling.plugins.TaskPluginRegistry plugins;
+    private final com.tss.labeling.usage.SampleQuotaService quotas;
 
     public ImportService(JdbcTemplate db, ObjectMapper json, ImportSettings settings, ImportStorage storage,
-            com.tss.labeling.plugins.TaskPluginRegistry plugins) {
-        this.db=db;this.json=json;this.settings=settings;this.storage=storage;this.plugins=plugins;
+            com.tss.labeling.plugins.TaskPluginRegistry plugins, com.tss.labeling.usage.SampleQuotaService quotas) {
+        this.db=db;this.json=json;this.settings=settings;this.storage=storage;this.plugins=plugins;this.quotas=quotas;
     }
 
     @Transactional
@@ -214,13 +215,15 @@ updated_at = CURRENT_TIMESTAMP WHERE id = ?
         } catch (IOException exception) {
             failed(batch, "ARCHIVE_READ_FAILED", "压缩包损坏或存储读取失败"); return;
         }
+        int created = 0;
         for (var sample : parsed.samples()) {
-            db.update(
+            created += db.update(
                     """
 INSERT INTO sample(id, project_id, batch_id, source_path, storage_key, content_sha256, media_type, metadata)
 VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb)) ON CONFLICT (batch_id, source_path) DO NOTHING
 """, sample.id(), project, batch, sample.sourcePath(), sample.storageKey(), sample.sha256(), sample.mediaType(), writeJson(sample.metadata()));
         }
+        quotas.consume(project, created);
         plugin.persistInputs(project, batch, parsed);
         for (var resource : parsed.resources()) {
             db.update(
@@ -239,6 +242,13 @@ error_code = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
 """, parsed.samples().isEmpty() && parsed.resources().isEmpty() ? "FAILED" : "READY",
                 parsed.samples().size(), parsed.errorCount(), writeJson(parsed.errors()),
                 parsed.samples().isEmpty() && parsed.resources().isEmpty() ? "NO_VALID_SAMPLES" : null, batch);
+    }
+
+    @Transactional
+    public void markQuotaExceeded(UUID batch, String message) {
+        // 原事务已回滚，再单独保存失败状态，防止后台队列反复重试超额导入。
+        if ("PROCESSING".equals(db.queryForObject("SELECT status FROM import_batch WHERE id=? FOR UPDATE", String.class, batch)))
+            failed(batch, "SAMPLE_QUOTA_EXCEEDED", message);
     }
 
     private void failed(UUID batch, String code, String message) {
