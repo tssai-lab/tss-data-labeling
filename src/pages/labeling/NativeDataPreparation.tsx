@@ -37,6 +37,7 @@ import {
 import ArchiveImportPanel from './ArchiveImportPanel';
 import styles from './index.less';
 import ProjectSampleEditor from './ProjectSampleEditor';
+import SampleQuotaHint from './SampleQuotaHint';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
@@ -739,6 +740,7 @@ export default function NativeDataPreparation({
       >
         <div className={styles.importDrawerContent}>
           <section className={styles.importUploadSection}>
+            {importOpen && <SampleQuotaHint key={project.projectId} taskType={project.taskType} revision={samples.length} />}
             <ArchiveImportPanel
               scope={`native:${project.projectId}`}
               category={categoryOf(project)}
