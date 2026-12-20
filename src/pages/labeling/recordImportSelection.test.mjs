@@ -33,7 +33,8 @@ for (const taskType of ['STRUCTURED', 'SEMI_STRUCTURED']) {
       '@/services/labeling': { describeLabelingError: (error) => error.message, labelingJson: async () => [], operationKey: () => 'key',
         post: async (path, body) => { calls.push({ path, body }); return { createdTaskCount: created, mappedTaskCount: body.tasks.length }; } },
       '@/services/nativeLabeling': { categoryOf: () => structured ? 'Structured Data' : 'Semi-structured Data', collectPages: async () => [] },
-      './ArchiveImportPanel': { default: 'ArchiveImportPanel' }, './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
+      './ArchiveImportPanel': { default: 'ArchiveImportPanel' },
+      './SampleQuotaHint': { default: 'SampleQuotaHint' }, './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
       './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
       '@/utils/formatDateTime': { formatDisplayDateTime: String }, './index.less': { default: {} },
     }, { window: { addEventListener() {}, removeEventListener() {} } });
@@ -51,7 +52,7 @@ for (const taskType of ['STRUCTURED', 'SEMI_STRUCTURED']) {
       assert.equal(generate().props.disabled, true);
       assert.equal(table().props.rowSelection.getCheckboxProps(original).disabled, true);
       assert.equal(table().props.rowSelection.preserveSelectedRowKeys, true);
-      assert.equal(table().props.pagination.defaultPageSize, 20);
+      assert.equal(table().props.pagination.pageSize, 20);
       const preview = table().props.expandable.expandedRowRender(records[0]);
       if (structured) {
         const parsed = nodes(preview, 'Table')[0];
@@ -116,7 +117,8 @@ for (const taskType of ['STRUCTURED', 'SEMI_STRUCTURED']) {
       '@/services/archiveImport.mjs': { imageImportAdapter: () => ({}) },
       '@/services/labeling': { describeLabelingError: (error) => error.message, labelingJson: async () => [], operationKey: () => 'key', post: async () => ({}) },
       '@/services/nativeLabeling': { categoryOf: () => taskType, collectPages: async () => [] },
-      './ArchiveImportPanel': { default: 'ArchiveImportPanel' }, './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
+      './ArchiveImportPanel': { default: 'ArchiveImportPanel' },
+      './SampleQuotaHint': { default: 'SampleQuotaHint' }, './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
       './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
       '@/utils/formatDateTime': { formatDisplayDateTime: String }, './index.less': { default: {} },
     }, { window: { addEventListener() {}, removeEventListener() {} } });

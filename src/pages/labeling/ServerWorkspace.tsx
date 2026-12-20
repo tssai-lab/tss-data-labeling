@@ -58,7 +58,6 @@ import ParallelPublish from './ParallelPublish';
 import SectionPageHeader from './SectionPageHeader';
 import SearchHighlight from './SearchHighlight';
 import ProjectHeader from './ProjectHeader';
-import SampleQuotaSummary from './SampleQuotaSummary';
 import ProjectManagement from './ProjectManagement';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
@@ -483,7 +482,6 @@ export default function ServerWorkspace() {
         className={styles.managerContent}
         style={{ width: '100%' }}
       >
-        <SampleQuotaSummary revision={reload} />
         {!projectId ? (
           <SectionPageHeader
             section="我的项目"

@@ -25,6 +25,7 @@ test('手动选图即可生成，全选框同步选择状态且只提交当前�
       post: async (path, body) => { calls.push({ path, body }); return { createdTaskCount: createdCount, mappedTaskCount: body.tasks.length }; } },
     '@/services/nativeLabeling': { categoryOf: () => 'Computer Vision', collectPages: async () => [] },
     './ArchiveImportPanel': { default: 'ArchiveImportPanel' },
+    './SampleQuotaHint': { default: 'SampleQuotaHint' },
     './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
     './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
     '@/utils/formatDateTime': { formatDisplayDateTime: String },

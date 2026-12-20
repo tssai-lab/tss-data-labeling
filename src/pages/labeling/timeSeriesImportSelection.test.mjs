@@ -36,6 +36,7 @@ function setup(resources, options = {}) {
       } },
     '@/services/nativeLabeling': { categoryOf: () => 'Time Series Analysis', collectPages: async () => [] },
     './ArchiveImportPanel': { default: 'ArchiveImportPanel' },
+    './SampleQuotaHint': { default: 'SampleQuotaHint' },
     './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
     './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
     '@/utils/formatDateTime': { formatDisplayDateTime: String },
@@ -62,7 +63,7 @@ test('默认能耗入口只列出站点日曲线，隐藏通用 CSV 配置与通
     r.render(); await flushHooks(); r.render();
     assert.equal(r.nodes('ArchiveImportPanel')[0].props.energyOnlyTimeSeries, true);
     assert.deepEqual(table(r).props.dataSource.map((row) => row.resourceId), ['a', 'b']);
-    assert.equal(table(r).props.pagination.defaultPageSize, 20);
+    assert.equal(table(r).props.pagination.pageSize, 20);
     assert.equal(table(r).props.columns.some((column) => column.title === '操作'), false);
     assert.equal(r.nodes('Select').some((node) => ['时间列', '数值列', 'CSV 生成方式'].includes(node.props['aria-label'])), false);
     assert.ok(r.nodes('Text').some((node) => text(node).includes('一个站点一天的 24 小时能耗')));
