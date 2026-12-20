@@ -13,7 +13,7 @@
 | 归属绑定 | GET `/package-plans/{id}` | 已返回 projectId、specVersionId；不得在另一个项目盲目发布 |
 | 状态与删除 | POST `/projects/{id}/pause`、`/resume`、`/archive`；DELETE `/projects/{id}` | owner，baseRevision/reason/幂等键；删除仅草稿，逻辑删除保留审计和原始数据 |
 | AI 重试 | POST `/ai-executions/{id}/retries` | 新执行，固定 retryOfExecutionId，只重试终态失败/未完成子集 |
-| 集成 | `/aggregation-algorithms`、项目 `/aggregations`、`/aggregations/{id}` 及 `/items` | 有界同步计算严格过半建议；不自动审核 |
+| 集成 | `/aggregation-algorithms`、项目 `/aggregations`、`/aggregations/{id}` 及 `/items` | 策略注册、建议保存及查询框架；当前无已注册可运行算法，不自动审核 |
 | 正式导出 | 项目 `/exports`、`/exports/{id}`、`/exports/{id}/download` | 持久异步作业，真实 ZIP；图像分类 CSV、时序窗口 JSONL；7 天到期 |
 | 时序窗口 | `/task-templates`；owner/assignment/Worker 按样本授权输入接口 | 自研曲线窗口编辑器；输入格式 `time-series-window-input-v2`，站点日 ZIP 仅是适配来源 |
 
@@ -607,6 +607,8 @@ POST `/projects/{id}/final-snapshots`，owner + 幂等键：兼容手动保存�
 新批量确认及精确答案 CAS 使用9.2，不在旧 sample-reviews 中猜测 resultId 或选择最新答案。
 
 ## 10. 批量结果集成接口（框架保留，当前无已注册算法）
+
+任务推荐、AI 自动分配、多 AI 协作与算法来源字段的后续协议见[智能工作流扩展设计](13-intelligent-workflow-extension.md)。其中 HTTP 路径和新增字段为待实现草案，不是本节现有接口已经支持的参数；现有集成继续复用本节接口与注册框架。
 
 GET `/aggregation-algorithms?taskType=...`：启用用户；从结果集成策略注册表返回已注册算法及参数 JSON Schema。当前没有注册可运行算法，目录为空；GET 不运行集成。
 
