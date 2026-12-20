@@ -22,9 +22,10 @@ public class NativeTaskService {
     private final ImportStorage storage;
     private final NativeInputParser parser;
     private final ImageDataReader images;
-    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,NativeInputParser parser,ImageDataReader images) {
+    private final com.tss.labeling.usage.SampleQuotaService quotas;
+    public NativeTaskService(JdbcTemplate db,ObjectMapper json,ImportService imports,ImportStorage storage,NativeInputParser parser,ImageDataReader images,com.tss.labeling.usage.SampleQuotaService quotas) {
         this.db=db;this.json=json;this.imports=imports;this.storage=storage;
-        this.parser=parser;this.images=images;
+        this.parser=parser;this.images=images;this.quotas=quotas;
     }
 
     private void requireActiveSpec(String schemaVersion) {
@@ -412,6 +413,7 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
                                 : parser.metadata(task,Files.size(path))));
             }catch(IOException exc){throw error(503,"STORAGE_UNAVAILABLE","任务输入保存失败");}
         }
+        if (!previewOnly) quotas.consume(project, created);
         db.update("UPDATE import_batch SET valid_sample_count=(SELECT count(*) FROM sample WHERE batch_id=?) WHERE id=?",batch,batch);
         if (previewOnly) db.update("UPDATE import_batch SET resource_count=(SELECT count(*) FROM input_resource WHERE batch_id=?) WHERE id=?",batch,batch);
         var out=json.createObjectNode().put("batchId",batch.toString()).put("createdTaskCount",previewOnly ? 0 : created).put("mappedTaskCount",tasks.size());

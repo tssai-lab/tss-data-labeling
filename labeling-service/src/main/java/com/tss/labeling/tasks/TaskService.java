@@ -388,7 +388,7 @@ ORDER BY s.id LIMIT ?
 """,a.get("round_id"),assignment,a.get("package_id"),cursor(cursor),limit+1);
         Map<String,Object> spec = one(
                         """
-SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, s.editor_config::text AS "editorConfig"
+SELECT s.id AS "specVersionId", s.template_id AS "templateId",s.template_version AS "templateVersion",s.input_schema_id AS "inputSchemaId",s.result_schema_id AS "resultSchemaId",s.schema_digest AS "schemaDigest",s.task_type AS "taskType",s.schema_version AS "schemaVersion",s.labels::text AS labels, s.instructions, (s.editor_config - 'aiPrompt')::text AS "editorConfig"
 FROM spec_version s WHERE s.id=?
 """,a.get("spec_version_id"));
         spec.put("labels",read((String)spec.get("labels")));
@@ -416,7 +416,7 @@ SELECT si.submission_id AS "submissionId", si.result::text AS result,
   sub.submitted_at::text AS "submittedAt", actor.display_name AS "annotatorName",
   old_assignment.round_id AS "roundId", v.id AS "specVersionId",v.version_no AS "versionNo",
   v.template_id AS "templateId",v.template_version AS "templateVersion",v.result_schema_id AS "resultSchemaId",
-  v.labels::text AS labels,v.editor_config::text AS "editorConfig",v.instructions
+  v.labels::text AS labels,(v.editor_config - 'aiPrompt')::text AS "editorConfig",v.instructions
 FROM submission_item si JOIN submission sub ON sub.id=si.submission_id
 JOIN assignment old_assignment ON old_assignment.id=sub.assignment_id
 JOIN actor ON actor.id=sub.submitted_by JOIN spec_version v ON v.id=sub.spec_version_id

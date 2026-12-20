@@ -31,7 +31,8 @@ def build(jar, wheelhouse, revision, output):
     if not re.fullmatch(r'[a-f0-9]{40}', revision):
         raise ValueError('A full source commit SHA is required')
     files = {'service.jar': jar, 'release/runtime_check.py': SERVICE / 'scripts/runtime_check.py',
-             'release/backup_database.py': SERVICE / 'scripts/backup_database.py'}
+             'release/backup_database.py': SERVICE / 'scripts/backup_database.py',
+             'release/provision_trial_account.py': SERVICE / 'scripts/provision_trial_account.py'}
     inference = SERVICE / 'model-inference'
     for name in ('worker.py', 'prelabel.py', 'online_model.py', 'energy_evidence.py'):
         files['model-inference/' + name] = inference / name

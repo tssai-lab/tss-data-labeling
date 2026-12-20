@@ -225,7 +225,7 @@ public class ExportService {
                 for (var specRow : s.db.queryForList("SELECT DISTINCT spec_version_id FROM final_snapshot_item WHERE snapshot_id=?", snapshotId)) {
                     UUID spec = (UUID) specRow.get("spec_version_id");
                     if (!specifications.containsKey(spec)) {
-                        var definition=s.one("SELECT id AS \"specVersionId\",version_no AS \"versionNo\",task_type AS \"taskType\",labels::text AS labels,instructions,editor_config::text AS \"editorConfig\",schema_version AS \"schemaVersion\",template_id AS \"templateId\",template_version AS \"templateVersion\",input_schema_id AS \"inputSchemaId\",result_schema_id AS \"resultSchemaId\",schema_digest AS \"schemaDigest\" FROM spec_version WHERE id=?",spec);
+                        var definition=s.one("SELECT id AS \"specVersionId\",version_no AS \"versionNo\",task_type AS \"taskType\",labels::text AS labels,instructions,(editor_config - 'aiPrompt')::text AS \"editorConfig\",schema_version AS \"schemaVersion\",template_id AS \"templateId\",template_version AS \"templateVersion\",input_schema_id AS \"inputSchemaId\",result_schema_id AS \"resultSchemaId\",schema_digest AS \"schemaDigest\" FROM spec_version WHERE id=?",spec);
                         definition.put("labels",s.read((String)definition.get("labels")));
                         definition.put("editorConfig",s.read((String)definition.get("editorConfig")));
                         specifications.put(spec,definition);
