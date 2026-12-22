@@ -1223,85 +1223,11 @@ class ImportIntegrationTest {
         return batch;
     }
 
-    @Test void timeSeriesPreviewRequiresExplicitSelectionAndDeduplicatesGeneration() throws Exception {
-        String project = timeSeriesWindowProject();
-        byte[] archive = energyArchive("preview-series-v1", energyRow("a", "station-a", "0", ""),
-                energyRow("b", "station-b", "2", ""), energyRow("c", "station-c", "3", ""));
-        String batch = previewUploaded(project, archive);
-        assertEquals("READY", statusOf(batch).path("status").asText());
-        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
-        assertEquals(3, statusOf(batch).path("resourceCount").asInt());
-        assertTrue(resultGet("/projects/" + project + "/input-samples", "owner", 200).path("items").isEmpty());
-        var resources = resultGet("/projects/" + project + "/input-resources", "owner", 200).path("items");
-        String first = resources.get(0).path("resourceId").asText();
-        String second = resources.get(1).path("resourceId").asText();
-        String previewPath = "/projects/" + project + "/input-resources/" + first + "/time-series-preview";
-        assertEquals(24, resultGet(previewPath, "owner", 200).at("/series/time").size());
-        assertEquals(24, resources.get(0).at("/metadata/pointCount").asInt());
-        resultGet(previewPath, "other", 404);
-        var selected = Map.of("tasks", List.of(Map.of("inputResourceId", first), Map.of("inputResourceId", second)));
-        String endpoint = "/projects/" + project + "/imports/" + batch + "/tasks";
-        String key = UUID.randomUUID().toString();
-        var receipt = taskPost(endpoint, "owner", key, selected, 200);
-        assertEquals(2, receipt.path("createdTaskCount").asInt());
-        assertEquals(receipt, taskPost(endpoint, "owner", key, selected, 200));
-        assertEquals(0, taskPost(endpoint, "owner", UUID.randomUUID().toString(), selected, 200).path("createdTaskCount").asInt());
-        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
-        assertEquals(24, resultGet("/projects/" + project + "/samples/" + first + "/data", "owner", 200).at("/series/time").size());
-        taskPost(endpoint, "other", UUID.randomUUID().toString(), selected, 404);
-        taskPost(endpoint, "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(Map.of("inputResourceId", UUID.randomUUID().toString()))), 404);
-        var rest = Map.of("tasks", List.of(Map.of("inputResourceId", resources.get(2).path("resourceId").asText())));
-        assertEquals(1, taskPost(endpoint, "owner", UUID.randomUUID().toString(), rest, 200).path("createdTaskCount").asInt());
-        assertEquals(3, statusOf(batch).path("validSampleCount").asInt());
-        String duplicate = previewUploaded(project, archive);
-        assertEquals("DUPLICATE_TIME_SERIES_SAMPLE", statusOf(duplicate).path("errorCode").asText());
-    }
 
-    @Test void nativeTimeSeriesPreviewStillRejectsInvalidInput() throws Exception {
-        String project = timeSeriesWindowProject();
-        byte[] good = zip(Map.of("series.json", json.writeValueAsBytes(List.of(
-                Map.of("series", Map.of("time", List.of(1000, 2000), "value", List.of(1, 2)))))));
-        String batch = previewUploaded(project, good);
-        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
-        assertEquals(1, statusOf(batch).path("resourceCount").asInt());
-        byte[] bad = zip(Map.of("bad.json", json.writeValueAsBytes(List.of(
-                Map.of("series", Map.of("time", List.of(2000, 1000), "value", List.of(1, 2)))))));
-        String rejected = previewUploaded(project, bad);
-        assertEquals("FAILED", statusOf(rejected).path("status").asText());
-        assertEquals("INVALID_TIME_SERIES_WINDOW", statusOf(rejected).path("errorCode").asText());
-    }
 
-    @Test void csvTimeSeriesMappingPreviewsGroupsBeforeSampleGeneration() throws Exception {
-        String project = timeSeriesWindowProject();
-        String batch = previewUploaded(project, zip(Map.of("readings.csv",
-                "station,time,value\na,1000,0\na,2000,1\nb,1000,-2\nb,2000,\n".getBytes(StandardCharsets.UTF_8))));
-        String resource = resultGet("/projects/" + project + "/input-resources", "owner", 200).at("/items/0/resourceId").asText();
-        String path = "/projects/" + project + "/input-resources/" + resource + "/task-mapping";
-        var mapping = Map.of("mode", "timeseries", "timeColumn", "time", "channelColumns", List.of("value"),
-                "groupColumns", List.of("station"), "timeType", "number", "timeUnit", "ms");
-        String key = UUID.randomUUID().toString();
-        var receipt = taskPost(path, "owner", key, mapping, 200);
-        assertEquals(0, receipt.path("createdTaskCount").asInt());
-        assertEquals(2, receipt.path("previewTaskCount").asInt());
-        assertEquals(receipt, taskPost(path, "owner", key, mapping, 200));
-        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
-        var resources = resultGet("/projects/" + project + "/input-resources", "owner", 200).path("items");
-        assertEquals(3, resources.size());
-        for (var row : resources) {
-            if (!row.at("/metadata/inputFormat").asText().equals("time-series-window-input-v2")) continue;
-            var preview = resultGet("/projects/" + project + "/input-resources/" + row.path("resourceId").asText() + "/time-series-preview", "owner", 200);
-            assertEquals(2, preview.at("/series/time").size());
-            if (preview.path("station").asText().equals("b")) {
-                assertEquals(-2, preview.at("/series/value/0").asInt());
-                assertTrue(preview.at("/series/value/1").isNull());
-            }
-            var selected = Map.of("tasks", List.of(Map.of("inputResourceId", row.path("resourceId").asText())));
-            assertEquals(1, taskPost("/projects/" + project + "/imports/" + batch + "/tasks", "owner", UUID.randomUUID().toString(), selected, 200).path("createdTaskCount").asInt());
-            break;
-        }
-        assertEquals(1, statusOf(batch).path("validSampleCount").asInt());
-        resultGet("/projects/" + project + "/input-resources/" + resource + "/time-series-preview", "owner", 422);
-    }
+
+
+
 
     @Test void frozenEmptyResultSettingControlsCompletionAndDuplicateSpecsAreRejected() throws Exception {
         var fixture = fixture(1);
@@ -2070,39 +1996,90 @@ class ImportIntegrationTest {
                         image("png")));
     }
 
-    String timeSeriesWindowProject() throws Exception {
-        return taskPost("/projects", "owner", UUID.randomUUID().toString(),
-                Map.of("name", "时序窗口导入测试", "taskType", "TIME_SERIES",
-                        "templateId", "time-series-window", "templateVersion", "2.0.0"), 201)
-                .path("projectId").asText();
-    }
-
-    @Test
-    void timeSeriesWindowProjectImportsEnergyRowsAsNativeTasks() throws Exception {
+    @Test void energyStationDayAiUsesFrozenRulesAndRequiresOwnerConfirmation() throws Exception {
         String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
-                Map.of("name", "时序窗口测试", "taskType", "TIME_SERIES",
-                        "templateId", "time-series-window", "templateVersion", "2.0.0"), 201)
-                .path("projectId").asText();
-        String batch = uploaded(project, energyArchive("window-v1",
-                energyRow("t1", "s1", "0", ""), energyRow("t2", "s2", "2", "")));
+                Map.of("name", "能耗AI闭环", "taskType", "TIME_SERIES"), 201).path("projectId").asText();
+        String batch = uploaded(project, energyArchive("energy-ai-v3", energyRow("a1", "ST-ai", "0", "")));
         command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
         processQueue();
-        assertEquals("READY", statusOf(batch).path("status").asText());
-        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
-        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
-                .path("items").get(0).path("sampleId").asText();
-        var input = resultGet("/projects/" + project + "/samples/" + sample + "/data",
-                "owner", 200);
-        assertEquals(24, input.path("series").path("time").size());
-        assertEquals(24, input.path("series").path("value").size());
-        assertTrue(input.path("series").path("value").get(1).isNull());
+        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200).at("/items/0/sampleId").asText();
+        String credential = UUID.randomUUID().toString();
+        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("energy-time-series@1.0.0")));
+        String spec = taskPost("/projects/" + project + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "TIME_SERIES", "schemaVersion", "energy-time-series-v1",
+                        "labels", List.of(Map.of("id", "missing", "name", "数据缺失")),
+                        "editorConfig", Map.of("energyRules", Map.of("lowDailyPercent", 40))), 201)
+                .path("specVersionId").asText();
+        var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(),
+                Map.of("protocol", "openai-chat", "model", "fixture-energy-v1",
+                        "endpoint", "https://models.example.test/v1/chat/completions"), 201);
+        var selection = taskPost("/projects/" + project + "/result-selections", "owner", UUID.randomUUID().toString(),
+                Map.of("purpose", "PUBLISH", "specVersionId", spec,
+                        "items", List.of(Map.of("sampleId", sample, "reviewRevision", 0))), 201);
+        var group = taskPost("/projects/" + project + "/publication-groups", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "human", false, "selectionId", selection.path("selectionId").asText(),
+                        "reopenAccepted", false, "connectionIds", List.of(connection.path("connectionId").asText())), 201);
+        String execution = group.at("/executions/0/executionId").asText();
+        var claim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
+        assertEquals("1.0.0", claim.path("templateVersion").asText());
+        assertEquals(40, claim.at("/editorConfig/energyRules/lowDailyPercent").asDouble());
+        long generation = claim.path("generation").asLong();
+        var data = worker("GET", "/executions/" + execution + "/samples/" + sample + "/data?generation=" + generation, credential, null, 200);
+        assertEquals("INSUFFICIENT_HISTORY", data.at("/historySummary/status").asText());
+        long start = data.at("/series/time/0").asLong();
+        worker("PUT", "/executions/" + execution + "/outputs/" + sample, credential,
+                Map.of("generation", generation, "status", "SUCCEEDED", "confidence", .7, "result",
+                        Map.of("schemaVersion", "1.0.0", "notes", "存在缺测，需核查，不能当成零值", "confidence", .7,
+                                "windows", List.of(Map.of("id", "daily-ai", "kind", "DAY", "startTime", start,
+                                        "endTime", start + 86400000L, "labelId", "missing")))), 200);
+        worker("POST", "/executions/" + execution + "/finish", credential, Map.of("generation", generation), 200);
+        var answers = resultGet("/ai-executions/" + execution + "/results", "owner", 200);
+        assertEquals("1.0.0", answers.at("/items/0/result/schemaVersion").asText());
+        taskPost("/projects/" + project + "/final-snapshots", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "未确认不可导出", "specVersionId", spec, "sampleIds", List.of(sample)), 404);
+        taskPost("/projects/" + project + "/reviews", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "action", "ACCEPT", "items", exact(answers, 0)), 200);
+        var frozen = taskPost("/projects/" + project + "/final-snapshots", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "AI已确认", "specVersionId", spec, "sampleIds", List.of(sample)), 201);
+        assertEquals("AI", frozen.at("/items/0/sourceKind").asText());
     }
 
+    @Test void energyStationDayPreviewUsesTrustedResourcesAndAtomicDeduplication() throws Exception {
+        String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "站点日选择生成", "taskType", "TIME_SERIES",
+                        "templateId", "energy-time-series", "templateVersion", "1.0.0"), 201)
+                .path("projectId").asText();
+        String batch = previewUploaded(project, energyArchive("energy-preview-v3",
+                energyRow("e1", "ST-one", "0", ""), energyRow("e2", "ST-two", "2", "")));
+        assertEquals("READY", statusOf(batch).path("status").asText());
+        assertEquals(0, statusOf(batch).path("validSampleCount").asInt());
+        var resources = resultGet("/projects/" + project + "/input-resources", "owner", 200).path("items");
+        assertEquals(2, resources.size());
+        String path = "/projects/" + project + "/imports/" + batch + "/tasks";
+        taskPost(path, "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(
+                Map.of("inputResourceId", UUID.randomUUID().toString()))), 422);
+        taskPost(path, "owner", UUID.randomUUID().toString(), Map.of("tasks", List.of(
+                Map.of("series", Map.of("time", List.of(0, 1), "value", List.of(1, 2))))), 422);
+        var tasks = List.of(Map.of("inputResourceId", resources.get(0).path("resourceId").asText()),
+                Map.of("inputResourceId", resources.get(1).path("resourceId").asText()));
+        var generated = taskPost(path, "owner", UUID.randomUUID().toString(), Map.of("tasks", tasks), 200);
+        assertEquals(2, generated.path("createdTaskCount").asInt());
+        assertEquals(0, taskPost(path, "owner", UUID.randomUUID().toString(), Map.of("tasks", tasks), 200)
+                .path("createdTaskCount").asInt());
+        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
+    }
+
+
+
+
+
+
+
     @Test
-    void timeSeriesWindowCompletesPublishHumanReviewAndPluginExport() throws Exception {
+    void energyStationDayCompletesPublishHumanReviewAndPluginExport() throws Exception {
         String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
                 Map.of("name", "时序窗口全流程验收", "taskType", "TIME_SERIES",
-                        "templateId", "time-series-window", "templateVersion", "2.0.0"), 201)
+                        "templateId", "energy-time-series", "templateVersion", "1.0.0"), 201)
                 .path("projectId").asText();
         String datasetDirectory = System.getProperty("labeling.energy.dataset");
         byte[] archive;
@@ -2127,14 +2104,14 @@ class ImportIntegrationTest {
         String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
                 .path("items").get(0).path("sampleId").asText();
         JsonNode input = resultGet("/projects/" + project + "/samples/" + sample + "/data", "owner", 200);
-        assertEquals("time-series-window-input-v2", input.path("inputFormat").asText());
+        assertEquals("energy-time-series-input-v1", input.path("inputFormat").asText());
         JsonNode timeAxis = input.at("/series/time");
         assertEquals(24, timeAxis.size());
         long start = timeAxis.get(0).asLong();
         long end = timeAxis.get(1).asLong();
 
         String spec = taskPost("/projects/" + project + "/spec-versions", "owner", UUID.randomUUID().toString(),
-                Map.of("taskType", "TIME_SERIES", "schemaVersion", "time-series-window-v2",
+                Map.of("taskType", "TIME_SERIES", "schemaVersion", "energy-time-series-v1",
                         "labels", List.of(Map.of("id", "spike", "name", "异常波动")),
                         "instructions", "标记需要关注的时序区间"), 201).path("specVersionId").asText();
         JsonNode plan = taskPost("/projects/" + project + "/package-plans", "owner", UUID.randomUUID().toString(),
@@ -2149,12 +2126,14 @@ class ImportIntegrationTest {
                 "annotator-e2e", 200);
         assertEquals(input, authorizedInput);
 
-        Map<String, Object> result = Map.of("schemaVersion", "2.0.0", "windows", List.of(
-                Map.of("id", "window-1", "startTime", start, "endTime", end, "labelId", "spike")));
+        Map<String, Object> result = Map.of("schemaVersion", "1.0.0", "notes", "整日与异常小时的判定说明", "confidence", 0.8,
+                "windows", List.of(
+                Map.of("id", "day", "kind", "DAY", "startTime", start, "endTime", start + 86400000L, "labelId", "spike"),
+                Map.of("id", "point", "kind", "POINT", "startTime", start + 18 * 3600000L, "endTime", start + 18 * 3600000L, "labelId", "spike")));
         mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sample)
                         .header("Authorization", "Bearer annotator-e2e").contentType("application/json")
                         .content(json.writeValueAsString(Map.of("baseRevision", 0, "explicitDone", true,
-                                "resultFormat", "time-series-window-v2", "result", result))))
+                                "resultFormat", "energy-time-series-v1", "result", result))))
                 .andExpect(status().isOk());
         String submission = taskPost("/assignments/" + assignment + "/submissions", "annotator-e2e",
                 UUID.randomUUID().toString(), Map.of("items", List.of(Map.of("sampleId", sample, "revision", 1))), 201)
@@ -2168,9 +2147,9 @@ class ImportIntegrationTest {
                 Map.of("name", "窗口结果验收", "specVersionId", spec, "sampleIds", List.of(sample)), 201)
                 .path("finalSnapshotId").asText();
         JsonNode formats = resultGet("/final-snapshots/" + snapshot + "/plugin-export-formats", "owner", 200);
-        assertTrue(formats.path("formats").toString().contains("time-series-window-jsonl-zip"));
+        assertTrue(formats.path("formats").toString().contains("energy-time-series-jsonl-zip"));
         JsonNode export = taskPost("/projects/" + project + "/exports", "owner", UUID.randomUUID().toString(),
-                Map.of("format", "time-series-window-jsonl-zip", "finalSnapshotIds", List.of(snapshot)), 202);
+                Map.of("format", "energy-time-series-jsonl-zip", "finalSnapshotIds", List.of(snapshot)), 202);
         context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
         assertEquals("SUCCEEDED", resultGet("/exports/" + export.path("exportId").asText(), "owner", 200)
                 .path("status").asText());
@@ -2189,13 +2168,18 @@ class ImportIntegrationTest {
         assertEquals(sha(exportedFiles.get("results.jsonl")), manifest.path("files").get(0).path("sha256").asText());
         JsonNode exportedResult = json.readTree(exportedFiles.get("results.jsonl"));
         assertEquals("spike", exportedResult.at("/result/windows/0/labelId").asText());
-        assertEquals("time-series-window", manifest.at("/pluginVersions/0/pluginId").asText());
+        assertEquals("1.0.0", exportedResult.at("/result/schemaVersion").asText());
+        assertEquals("整日与异常小时的判定说明", exportedResult.at("/result/notes").asText());
+        assertEquals(start + 86400000L, exportedResult.at("/result/windows/0/endTime").asLong());
+        assertEquals("POINT", exportedResult.at("/result/windows/1/kind").asText());
+        assertEquals(24, exportedResult.at("/energyInput/series/value").size());
+        assertEquals("energy-time-series", manifest.at("/pluginVersions/0/pluginId").asText());
         assertFalse(manifest.at("/dataVersions/0/declaredVersions").isEmpty());
         assertFalse(exportedResult.path("submittedAt").isNull());
         assertFalse(exportedResult.path("reviewedAt").isNull());
         assertFalse(exportedResult.path("exportedAt").isNull());
         var csvJob = taskPost("/projects/" + project + "/exports", "owner", UUID.randomUUID().toString(),
-                Map.of("format", "time-series-window-csv-zip", "finalSnapshotIds", List.of(snapshot)), 202);
+                Map.of("format", "energy-time-series-csv-zip", "finalSnapshotIds", List.of(snapshot)), 202);
         context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
         assertEquals("SUCCEEDED", resultGet("/exports/" + csvJob.path("exportId").asText(), "owner", 200).path("status").asText());
         byte[] csvArchive = mvc.perform(get(API + "/exports/" + csvJob.path("exportId").asText() + "/download").header("Authorization", "Bearer owner"))
@@ -2214,350 +2198,11 @@ class ImportIntegrationTest {
         }
     }
 
-    @Test
-    void energyInputIsAtomicAuthorizedAndRoundTripsThroughSubmissionReviewAndExport()
-            throws Exception {
-        String p = timeSeriesWindowProject();
-        String batch =
-                uploaded(
-                        p,
-                        energyArchive(
-                                "energy-v1",
-                                energyRow("t1", "s1", "0", ""),
-                                energyRow("t2", "s2", "2", "")));
-        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
-        processQueue();
-        assertEquals("READY", statusOf(batch).path("status").asText());
-        assertEquals(2, statusOf(batch).path("validSampleCount").asInt());
-        var samples = resultGet("/imports/" + batch + "/samples", "owner", 200).path("items");
-        String sid = samples.get(0).path("sampleId").asText();
-        var input = resultGet("/projects/" + p + "/samples/" + sid + "/data", "owner", 200);
-        assertEquals("time-series-window-input-v2", input.path("inputFormat").asText());
-        assertEquals(24, input.at("/series/time").size());
-        assertEquals(24, input.at("/series/value").size());
-        assertTrue(input.at("/series/value/1").isNull());
-        for (var sample : samples) {
-            var data =
-                    resultGet(
-                            "/projects/"
-                                    + p
-                                    + "/samples/"
-                                    + sample.path("sampleId").asText()
-                                    + "/data",
-                            "owner",
-                            200);
-            if ("t1".equals(data.at("/task/id").asText()))
-                assertEquals(
-                        0, data.at("/series/value/0").asDouble());
-        }
-        resultGet("/projects/" + p + "/samples/" + sid + "/data", "stranger", 404);
-        resultGet("/projects/" + project() + "/samples/" + sid + "/data", "owner", 404);
-        String spec =
-                taskPost(
-                                "/projects/" + p + "/spec-versions",
-                                "owner",
-                                UUID.randomUUID().toString(),
-                                Map.of(
-                                        "taskType",
-                                        "TIME_SERIES",
-                                        "schemaVersion",
-                                        "time-series-window-v2",
-                                        "labels",
-                                        java.util.List.of(Map.of("id", "spike", "name", "异常波动"))),
-                                201)
-                        .path("specVersionId")
-                        .asText();
-        var plan =
-                taskPost(
-                        "/projects/" + p + "/package-plans",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of("batchId", batch, "specVersionId", spec, "packageSize", 10),
-                        201);
-        plan = publishTask(plan);
-        String user = "energy-" + UUID.randomUUID();
-        String assignment =
-                taskPost(
-                                "/packages/"
-                                        + plan.path("packages").get(0).path("packageId").asText()
-                                        + "/claims",
-                                user,
-                                UUID.randomUUID().toString(),
-                                Map.of(),
-                                201)
-                        .path("assignmentId")
-                        .asText();
-        assertEquals(
-                input,
-                resultGet("/assignments/" + assignment + "/samples/" + sid + "/data", user, 200));
-        resultGet("/assignments/" + assignment + "/samples/" + sid + "/data", "owner", 404);
-        long startTime = input.at("/series/time/0").asLong();
-        long endTime = input.at("/series/time/1").asLong();
-        var result = Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
-                Map.of("id", "window-1", "startTime", startTime, "endTime", endTime,
-                        "labelId", "spike")));
-        var revisions = new java.util.ArrayList<Map<String, Object>>();
-        for (var sample : samples) {
-            String id = sample.path("sampleId").asText();
-            mvc.perform(
-                            put(API + "/assignments/" + assignment + "/drafts/" + id)
-                                    .header("Authorization", "Bearer " + user)
-                                    .contentType("application/json")
-                                    .content(
-                                            json.writeValueAsString(
-                                                    Map.of(
-                                                            "baseRevision",
-                                                            0,
-                                                            "explicitDone",
-                                                            true,
-                                                            "resultFormat",
-                                                            "time-series-window-v2",
-                                                            "result",
-                                                            result))))
-                    .andExpect(status().isOk());
-            revisions.add(Map.of("sampleId", id, "revision", 1));
-        }
-        var receipt =
-                taskPost(
-                        "/assignments/" + assignment + "/submissions",
-                        user,
-                        UUID.randomUUID().toString(),
-                        Map.of("items", revisions),
-                        201);
-        var submitted =
-                resultGet("/submissions/" + receipt.path("submissionId").asText(), user, 200);
-        assertEquals(json.valueToTree(result), submitted.path("items").get(0).path("result"));
-        taskPost(
-                "/projects/" + p + "/reviews",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of("specVersionId", spec, "action", "ACCEPT", "items", exact(submitted, 0)),
-                200);
-        var finalSnapshot =
-                taskPost(
-                        "/projects/" + p + "/final-snapshots",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "name",
-                                "energy",
-                                "specVersionId",
-                                spec,
-                                "sampleIds",
-                                revisions.stream().map(x -> x.get("sampleId")).toList()),
-                        201);
-        var pluginFormats=resultGet("/final-snapshots/"+finalSnapshot.path("finalSnapshotId").asText()+"/plugin-export-formats","owner",200);
-        assertTrue(pluginFormats.path("formats").toString().contains("time-series-window-jsonl-zip"));
-        resultGet("/final-snapshots/"+finalSnapshot.path("finalSnapshotId").asText()+"/plugin-export-formats","other",404);
-        var export =
-                taskPost(
-                        "/projects/" + p + "/exports",
-                        "owner",
-                        UUID.randomUUID().toString(),
-                        Map.of(
-                                "format",
-                                "time-series-window-jsonl-zip",
-                                "finalSnapshotIds",
-                                java.util.List.of(finalSnapshot.path("finalSnapshotId").asText())),
-                        202);
-        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
-        assertEquals(
-                "SUCCEEDED",
-                resultGet("/exports/" + export.path("exportId").asText(), "owner", 200)
-                        .path("status")
-                        .asText());
-        var exportList=resultGet("/projects/"+p+"/exports?snapshotId="+finalSnapshot.path("finalSnapshotId").asText(),"owner",200);
-        assertEquals(export.path("exportId").asText(),exportList.path("items").get(0).path("exportId").asText());
-        resultGet("/projects/"+p+"/exports","other",404);
-        assertEquals(
-                0,
-                db.queryForObject(
-                        "SELECT count(*) FROM source_asset WHERE project_id=?",
-                        Integer.class,
-                        UUID.fromString(p)));
-        String duplicate = uploaded(p, energyArchive("energy-v1", energyRow("t1", "s1", "0", "")));
-        command(duplicate, "complete", UUID.randomUUID().toString())
-                .andExpect(status().isAccepted());
-        processQueue();
-        assertEquals("DUPLICATE_TIME_SERIES_SAMPLE", statusOf(duplicate).path("errorCode").asText());
-    }
 
-    @Test
-    void actualEnergyDatasetFirstPackageRoundTripsThroughReviewAndExport() throws Exception {
-        String datasetDirectory = System.getProperty("labeling.energy.dataset");
-        org.junit.jupiter.api.Assumptions.assumeTrue(
-                datasetDirectory != null && !datasetDirectory.isBlank(),
-                "通过 -Dlabeling.energy.dataset 指定本地能耗数据集目录后运行");
 
-        Path dataset = Path.of(datasetDirectory);
-        var manifest = json.readTree(Files.readAllBytes(dataset.resolve("manifest.json")));
-        String version = manifest.path("version").asText();
-        assertFalse(version.isBlank(), "数据集 manifest.json 应包含 version");
-        var csvLines = Files.readAllLines(
-                dataset.resolve("sample/station_day_tasks_2k.csv"), StandardCharsets.UTF_8);
-        assertTrue(csvLines.size() >= 11, "样例 CSV 至少应有 10 条任务数据");
-        String csv = String.join("\r\n", csvLines.subList(0, 11)) + "\r\n";
-        byte[] archive = zip(Map.of(
-                "manifest.json",
-                json.writeValueAsBytes(Map.of("datasetVersion", version)),
-                "sample/station_day_tasks_2k.csv",
-                csv.getBytes(StandardCharsets.UTF_8)));
 
-        String project = timeSeriesWindowProject();
-        String batch = uploaded(project, archive);
-        command(batch, "complete", UUID.randomUUID().toString())
-                .andExpect(status().isAccepted());
-        processQueue();
-        assertEquals("READY", statusOf(batch).path("status").asText());
-        assertEquals(10, statusOf(batch).path("validSampleCount").asInt());
 
-        JsonNode samples = resultGet("/imports/" + batch + "/samples", "owner", 200)
-                .path("items");
-        assertEquals(10, samples.size());
-        JsonNode specification = taskPost(
-                "/projects/" + project + "/spec-versions",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "taskType", "TIME_SERIES",
-                        "schemaVersion", "time-series-window-v2",
-                        "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动"))),
-                201);
-        JsonNode plan = taskPost(
-                "/projects/" + project + "/package-plans",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "batchId", batch,
-                        "specVersionId", specification.path("specVersionId").asText(),
-                        "packageSize", 10),
-                201);
-        JsonNode published = publishTask(plan);
-        String annotator = "real-energy-" + UUID.randomUUID();
-        String assignment = taskPost(
-                "/packages/" + published.path("packages").get(0).path("packageId").asText()
-                        + "/claims",
-                annotator,
-                UUID.randomUUID().toString(),
-                Map.of(),
-                201).path("assignmentId").asText();
 
-        var submissionItems = new java.util.ArrayList<Map<String, Object>>();
-        for (JsonNode sample : samples) {
-            String sampleId = sample.path("sampleId").asText();
-            JsonNode input = resultGet(
-                    "/assignments/" + assignment + "/samples/" + sampleId + "/data",
-                    annotator,
-                    200);
-            String date = input.at("/task/data/dateLocal").asText();
-            assertEquals(24, input.at("/series/time").size());
-            long startTime = input.at("/series/time/0").asLong();
-            long endTime = input.at("/series/time/1").asLong();
-            Map<String, Object> result = Map.of(
-                    "schemaVersion", "2.0.0",
-                    "windows", java.util.List.of(Map.of(
-                            "id", "window-1", "startTime", startTime, "endTime", endTime,
-                            "labelId", "spike")));
-            mvc.perform(put(API + "/assignments/" + assignment + "/drafts/" + sampleId)
-                            .header("Authorization", "Bearer " + annotator)
-                            .contentType("application/json")
-                            .content(json.writeValueAsString(Map.of(
-                                    "baseRevision", 0,
-                                    "explicitDone", true,
-                                    "resultFormat", "time-series-window-v2",
-                                    "result", result))))
-                    .andExpect(status().isOk());
-            submissionItems.add(Map.of("sampleId", sampleId, "revision", 1));
-            assertFalse(date.isBlank(), "每条站点日样本应包含日期");
-        }
-
-        JsonNode receipt = taskPost(
-                "/assignments/" + assignment + "/submissions",
-                annotator,
-                UUID.randomUUID().toString(),
-                Map.of("items", submissionItems),
-                201);
-        JsonNode submitted = resultGet(
-                "/submissions/" + receipt.path("submissionId").asText(), annotator, 200);
-        assertEquals(10, submitted.path("items").size());
-        taskPost(
-                "/projects/" + project + "/reviews",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "specVersionId", specification.path("specVersionId").asText(),
-                        "action", "ACCEPT",
-                        "items", exact(submitted, 0)),
-                200);
-        JsonNode snapshot = taskPost(
-                "/projects/" + project + "/final-snapshots",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "name", "真实能耗数据首包验收",
-                        "specVersionId", specification.path("specVersionId").asText(),
-                        "sampleIds", submissionItems.stream().map(item -> item.get("sampleId")).toList()),
-                201);
-        JsonNode export = taskPost(
-                "/projects/" + project + "/exports",
-                "owner",
-                UUID.randomUUID().toString(),
-                Map.of(
-                        "format", "time-series-window-jsonl-zip",
-                        "finalSnapshotIds", java.util.List.of(snapshot.path("finalSnapshotId").asText())),
-                202);
-        context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
-        String exportId = export.path("exportId").asText();
-        JsonNode completedExport = resultGet("/exports/" + exportId, "owner", 200);
-        assertEquals("SUCCEEDED", completedExport.path("status").asText());
-        byte[] exportedArchive = mvc.perform(
-                        get(API + "/exports/" + exportId + "/download")
-                                .header("Authorization", "Bearer owner"))
-                .andExpect(status().isOk())
-                .andExpect(content().contentType("application/zip"))
-                .andReturn().getResponse().getContentAsByteArray();
-        assertEquals(sha(exportedArchive), completedExport.path("sha256").asText());
-        Map<String, byte[]> exportedFiles = new LinkedHashMap<>();
-        try (var zip = new java.util.zip.ZipInputStream(
-                new java.io.ByteArrayInputStream(exportedArchive))) {
-            java.util.zip.ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null)
-                exportedFiles.put(entry.getName(), zip.readAllBytes());
-        }
-        String exportedResults = new String(exportedFiles.get("results.jsonl"), StandardCharsets.UTF_8);
-        assertEquals(10, exportedResults.lines().count());
-        assertTrue(exportedResults.contains("\"labelId\":\"spike\""));
-        assertEquals(10, json.readTree(exportedFiles.get("manifest.json")).path("sampleCount").asInt());
-    }
-
-    @Test
-    void energyInvalidOrAnnotatedRowsLeaveNoPartialSamples() throws Exception {
-        for (String type : java.util.List.of("negative", "annotated", "duplicate")) {
-            String p = timeSeriesWindowProject();
-            String row =
-                    energyRow(
-                            "bad",
-                            "s-bad",
-                            type.equals("negative") ? "-1" : "0",
-                            type.equals("annotated") ? "normal" : "");
-            if (type.equals("duplicate")) row = energyRow("good", "s-good", "0", "");
-            String batch =
-                    uploaded(p, energyArchive("bad-v1", energyRow("good", "s-good", "0", ""), row));
-            command(batch, "complete", UUID.randomUUID().toString())
-                    .andExpect(status().isAccepted());
-            processQueue();
-            var status = statusOf(batch);
-            assertEquals("FAILED", status.path("status").asText());
-            assertEquals(
-                    0,
-                    db.queryForObject(
-                            "SELECT count(*) FROM sample WHERE project_id=?",
-                            Integer.class,
-                            UUID.fromString(p)));
-            assertTrue(status.path("errors").get(0).path("sourceRow").asInt() > 0);
-            assertFalse(status.path("errors").get(0).path("field").asText().isBlank());
-        }
-    }
 
     @Test
     void concurrentExactReviewsHaveOneWinnerAndNoPartialCommit() throws Exception {
@@ -2798,119 +2443,7 @@ class ImportIntegrationTest {
         assertEquals("47", upgraded.info().current().getVersion().getVersion());
     }
 
-    @Test
-    void timeSeriesWindowWorkerUsesLeasedSlicesAndTheSameCompletionValidator() throws Exception {
-        String project = timeSeriesWindowProject();
-        String batch = uploaded(project,
-                energyArchive("worker-v1", energyRow("w1", "w-station", "0", "")));
-        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
-        processQueue();
-        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200)
-                .path("items").get(0).path("sampleId").asText();
-        String aiPrompt = "根据采样点判断异常波动，使用 {{output_contract}}。";
-        String credential = UUID.randomUUID().toString();
-        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("time-series-window@2.0.0")));
-        String spec = taskPost("/projects/" + project + "/spec-versions", "admin-test",
-                UUID.randomUUID().toString(), Map.of("taskType", "TIME_SERIES",
-                        "schemaVersion", "time-series-window-v2",
-                        "labels", java.util.List.of(Map.of("id", "spike", "name", "异常波动")),
-                        "editorConfig", Map.of("aiPrompt", aiPrompt)), 201)
-                .path("specVersionId").asText();
-        var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(),
-                Map.of("protocol", "openai-chat", "model", "fixture-time-series",
-                        "endpoint", "https://models.example.test/v1/chat/completions"), 201);
-        var selection = taskPost("/projects/" + project + "/result-selections", "owner",
-                UUID.randomUUID().toString(), Map.of("purpose", "PUBLISH", "specVersionId", spec,
-                        "items", List.of(Map.of("sampleId", sample, "reviewRevision", 0))), 201);
-        var group = taskPost("/projects/" + project + "/publication-groups", "owner",
-                UUID.randomUUID().toString(), Map.of("specVersionId", spec, "human", false,
-                        "selectionId", selection.path("selectionId").asText(), "reopenAccepted", false,
-                        "connectionIds", List.of(connection.path("connectionId").asText())), 201);
-        var execution = group.path("executions").get(0);
-        String executionId = execution.path("executionId").asText();
-        var claim = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
-        assertEquals("fixture-time-series", claim.path("onlineModel").path("model").asText());
-        assertEquals(1, claim.path("sampleProgressVersion").asInt());
-        long generation = claim.path("generation").asLong();
-        assertEquals("time-series-window-v2", claim.path("resultFormat").asText());
-        assertEquals(aiPrompt, claim.at("/editorConfig/aiPrompt").asText());
-        var items = worker("GET", "/executions/" + executionId + "/items?generation=" + generation,
-                credential, null, 200);
-        assertEquals("time-series-window-input-v2", items.at("/items/0/inputFormat").asText());
-        var data = worker("GET", "/executions/" + executionId + "/samples/" + sample
-                + "/data?generation=" + generation, credential, null, 200);
-        assertEquals("time-series-window-input-v2", data.path("inputFormat").asText());
-        long start = data.at("/series/time/0").asLong();
-        long end = data.at("/series/time/1").asLong();
-        worker("GET", "/executions/" + executionId + "/samples/" + UUID.randomUUID()
-                + "/data?generation=" + generation, credential, null, 404);
-        worker("GET", "/executions/" + executionId + "/samples/" + sample
-                + "/data?generation=" + (generation + 1), credential, null, 409);
 
-        String detailPath = "/ai-executions/" + executionId;
-        String progressPath = "/executions/" + executionId + "/samples/" + sample + "/progress";
-        worker("PUT", progressPath, credential,
-                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 409);
-        worker("PUT", progressPath, credential,
-                Map.of("generation", generation, "stage", "SAMPLE_READ"), 204);
-        worker("PUT", progressPath, credential,
-                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 204);
-        worker("PUT", progressPath, credential,
-                Map.of("generation", generation, "stage", "INFERENCE_STARTED"), 204);
-        var progress = resultGet(detailPath, "owner", 200).path("stageProgress");
-        assertEquals(1, progress.path("sampleReadCount").asInt());
-        assertEquals(1, progress.path("inferenceRunningCount").asInt());
-        assertEquals(0, progress.path("inferenceCompletedCount").asInt(-1));
-        assertEquals(0, progress.path("candidateCount").asInt(-1));
-        assertFalse(progress.path("resultsSummarized").asBoolean(true));
-
-        db.update("UPDATE ai_execution SET lease_until=CURRENT_TIMESTAMP-interval '1 second' WHERE id=?",
-                UUID.fromString(executionId));
-        long reclaimedGeneration = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
-                .path("generation").asLong();
-        assertTrue(reclaimedGeneration > generation);
-        worker("PUT", progressPath, credential,
-                Map.of("generation", generation, "stage", "INFERENCE_COMPLETED"), 409);
-        generation = reclaimedGeneration;
-        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
-        assertEquals(0, progress.path("sampleReadCount").asInt(-1));
-        assertEquals(0, progress.path("inferenceRunningCount").asInt(-1));
-        for (String stage : List.of("SAMPLE_READ", "INFERENCE_STARTED", "INFERENCE_COMPLETED")) {
-            worker("PUT", progressPath, credential, Map.of("generation", generation, "stage", stage), 204);
-        }
-
-        worker("PUT", "/executions/" + executionId + "/outputs/" + sample, credential,
-                Map.of("generation", generation, "status", "SUCCEEDED", "result",
-                        Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
-                                Map.of("id", "window-1", "startTime", start, "endTime", end,
-                                        "labelId", "unknown")))), 422);
-        worker("PUT", "/executions/" + executionId + "/outputs/" + sample, credential,
-                Map.of("generation", generation, "status", "SUCCEEDED", "result",
-                        Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
-                                Map.of("id", "window-1", "startTime", start + 1, "endTime", end,
-                                        "labelId", "spike")))), 422);
-        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
-        assertEquals(1, progress.path("inferenceCompletedCount").asInt());
-        assertEquals(0, progress.path("candidateCount").asInt(-1));
-        worker("PUT", "/executions/" + executionId + "/outputs/" + sample, credential,
-                Map.of("generation", generation, "status", "SUCCEEDED", "result",
-                        Map.of("schemaVersion", "2.0.0", "windows", java.util.List.of(
-                                Map.of("id", "window-1", "startTime", start, "endTime", end,
-                                        "labelId", "spike")))), 200);
-        progress = resultGet(detailPath, "owner", 200).path("stageProgress");
-        assertEquals(1, progress.path("candidateCount").asInt());
-        assertFalse(progress.path("resultsSummarized").asBoolean(true));
-        var finished = worker("POST", "/executions/" + executionId + "/finish", credential,
-                Map.of("generation", generation), 200);
-        assertTrue(finished.at("/stageProgress/resultsSummarized").asBoolean());
-        var candidate = resultGet("/ai-executions/" + executionId + "/results", "owner", 200)
-                .path("items").get(0);
-        assertTrue(candidate.path("confidence").isNull());
-        assertTrue(candidate.path("reviewable").asBoolean());
-        assertEquals(start, candidate.at("/result/windows/0/startTime").asLong());
-        worker("GET", "/executions/" + executionId + "/samples/" + sample
-                + "/data?generation=" + generation, credential, null, 409);
-    }
 
     @Test
     void aggregationHasNoAlgorithmRegisteredByDefault() throws Exception {
@@ -3121,13 +2654,13 @@ class ImportIntegrationTest {
         assertEquals(4,categories.size());
         assertTrue(java.util.stream.StreamSupport.stream(categories.spliterator(),false)
                 .anyMatch(item -> "time-series".equals(item.path("categoryId").asText())
-                        && "2.0.0".equals(item.path("categoryVersion").asText())
-                        && "time-series-window-input-v2".equals(item.path("inputFormat").asText())));
+                        && "1.0.0".equals(item.path("categoryVersion").asText())
+                        && "energy-time-series-input-v1".equals(item.path("inputFormat").asText())));
         assertTrue(java.util.stream.StreamSupport.stream(catalogue.spliterator(),false)
-                .anyMatch(item -> "time-series-window".equals(item.path("templateId").asText())
+                .anyMatch(item -> "energy-time-series".equals(item.path("templateId").asText())
                         && "time-series".equals(item.path("categoryId").asText())
-                        && "2.0.0".equals(item.path("templateVersion").asText())
-                        && "2.0.0".equals(item.path("categoryVersion").asText())));
+                        && "1.0.0".equals(item.path("templateVersion").asText())
+                        && "1.0.0".equals(item.path("categoryVersion").asText())));
         assertEquals(5,catalogue.size());
         assertEquals(5,java.util.stream.StreamSupport.stream(catalogue.spliterator(),false)
                 .filter(item->item.path("creationAvailable").asBoolean()).count());
@@ -3185,27 +2718,5 @@ class ImportIntegrationTest {
         assertEquals(2,resultGet("/submissions/"+submission,"author-a",200).path("items").get(0).path("result").path("labelIds").size());
     }
 
-    @Test
-    void actualEnergyDatasetImportsAllTwoThousandSamplesAndPublishesTwoHundredPackages() throws Exception {
-        String folder=System.getProperty("labeling.energy.dataset");
-        org.junit.jupiter.api.Assumptions.assumeTrue(folder!=null && !folder.isBlank());
-        Path dataset=Path.of(folder);
-        String version=json.readTree(Files.readAllBytes(dataset.resolve("manifest.json"))).path("version").asText();
-        byte[] csv=Files.readAllBytes(dataset.resolve("sample/station_day_tasks_2k.csv"));
-        String p=timeSeriesWindowProject();
-        String batch=uploaded(p,zip(Map.of("manifest.json",json.writeValueAsBytes(Map.of("datasetVersion",version)),"sample/station_day_tasks_2k.csv",csv)));
-        command(batch,"complete",UUID.randomUUID().toString()).andExpect(status().isAccepted());
-        processQueue();
-        assertEquals("READY",statusOf(batch).path("status").asText());
-        assertEquals(2000,statusOf(batch).path("validSampleCount").asInt());
-        assertEquals(0,statusOf(batch).path("errorCount").asInt());
-        assertEquals(2000,db.queryForObject("SELECT count(*) FROM labeling.sample_input WHERE project_id=?",Integer.class,UUID.fromString(p)));
-        var spec=taskPost("/projects/"+p+"/spec-versions","owner",UUID.randomUUID().toString(),Map.of("taskType","TIME_SERIES","schemaVersion","time-series-window-v2","labels",java.util.List.of(Map.of("id","spike","name","异常波动"))),201);
-        var plan=taskPost("/projects/"+p+"/package-plans","owner",UUID.randomUUID().toString(),Map.of("batchId",batch,"specVersionId",spec.path("specVersionId").asText(),"packageSize",10,"annotatorsPerSample",1),201);
-        assertEquals(200,plan.path("packageSampleCounts").size());
-        assertEquals(2000,plan.path("sampleCount").asInt());
-        var published=publishTask(plan);
-        assertEquals("PUBLISHED",published.path("status").asText());
-        assertEquals(200,published.path("packages").size());
-    }
+
 }

@@ -34,7 +34,7 @@ def build(jar, wheelhouse, revision, output):
              'release/backup_database.py': SERVICE / 'scripts/backup_database.py',
              'release/provision_trial_account.py': SERVICE / 'scripts/provision_trial_account.py'}
     inference = SERVICE / 'model-inference'
-    for name in ('worker.py', 'prelabel.py', 'online_model.py', 'energy_evidence.py'):
+    for name in ('worker.py', 'prelabel.py', 'online_model.py', 'energy_evidence.py', 'energy_station_day.py'):
         files['model-inference/' + name] = inference / name
     files['deploy/tss-labeling-model-worker@.service'] = SERVICE / 'deploy/tss-labeling-model-worker@.service'
     record_source = SERVICE / 'record-data-adapter'

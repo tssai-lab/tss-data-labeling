@@ -42,16 +42,11 @@ CSV 对完整的十进制数（含正负号、小数和科学计数法）保留�
 
 图像分类 JSONL 在 `result.labelId` 之外提供 `labelId` 与可读的 `label`；多标签保留数组及可读的 `labels`。实体与关系仍使用插件定义的实体位置、字段路径和端点结构，不压缩为单个 label。结构化主文件保留原列并增加标注与追溯列；有同名原列时通过前缀避让，实际列名映射写入 `annotation-columns.json`。
 
-## 3. 时序窗口 CSV
+## 3. 能耗时序导出
 
-格式标识 `time-series-window-csv-zip`。一个窗口输出一行，同一样本存在多个窗口时重复公共样本字段。
+### 能耗时序第一版 CSV（2026-12-22）
 
-关键列：`sampleId,sourcePath,batchId,inputHash,specVersionId,resultId,windowId,startTime,endTime,timeUnit,labelId,label,annotator,reviewer,submittedAt,reviewedAt,exportedAt,modelVersion`。
-
-- `startTime` 与 `endTime` 原样保留 Unix 毫秒时间戳；`timeUnit` 固定为 `unix-milliseconds`，不转换为服务器本地时间。
-- 窗口边界沿用插件定义，导出不增减端点，也不擅自把区间改成闭区间或开区间。
-- 允许且已确认的空结果也保留一行，窗口 ID、边界和标签为空，不伪造“正常”标签。
-- 完整时间轴和采样值通过原生输入文件保留；CSV 是窗口结果表，不是完整时序输入备份。
+格式为 `energy-time-series-csv-zip`，主文件 `station-days.csv` 每站点日一行，保留24小时原值、日值、整日标签、说明、置信度与来源；`windows.csv` 附件保存 DAY、POINT、INTERVAL 明细。JSONL 使用 `energy-time-series-jsonl-zip`，另保留 `energyInput` 与历史统计。仅支持第一版，不转换旧窗口结果。详细字段见[能耗时序第一版](14-energy-time-series-v1.md)。
 
 ## 4. ZIP 与版本清单
 

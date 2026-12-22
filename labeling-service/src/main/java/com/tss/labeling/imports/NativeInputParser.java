@@ -54,7 +54,7 @@ public class NativeInputParser {
         JsonNode root=json.readTree(file.toFile());
         List<JsonNode> tasks=new ArrayList<>();
         if(root!=null && root.isArray()) root.forEach(tasks::add); else if(root!=null) tasks.add(root);
-        boolean window = "time-series-window-input-v2".equals(inputFormat);
+        boolean window = "energy-time-series-input-v1".equals(inputFormat);
         boolean platformTask = Set.of("platform-task-input-v1", "label-studio-task-v1").contains(inputFormat);
         if (!window && !platformTask) throw new IOException("不支持的平台任务输入格式");
         if(tasks.stream().noneMatch(task->task.isObject() && (window ? task.has("series") : task.has("data"))))return List.of();
@@ -101,7 +101,7 @@ public class NativeInputParser {
 
     Map<String,Object> timeSeriesWindowMetadata(JsonNode task, long bytes) {
         Map<String,Object> metadata = new LinkedHashMap<>();
-        metadata.put("inputFormat", "time-series-window-input-v2");
+        metadata.put("inputFormat", "energy-time-series-input-v1");
         metadata.put("sizeBytes", bytes);
         metadata.put("inputFields", List.of("series.time", "series.value"));
         JsonNode times = task.path("series").path("time");

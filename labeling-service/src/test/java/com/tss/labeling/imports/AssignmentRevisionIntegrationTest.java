@@ -126,7 +126,8 @@ class AssignmentRevisionIntegrationTest {
     }
 
     private Fixture claim(String taskType) throws Exception {
-        String project = postApi("/projects", Map.of("name", "领取版本回归", "taskType", taskType), 201)
+        var projectRequest = new java.util.LinkedHashMap<String,Object>(Map.of("name", "领取版本回归", "taskType", taskType));
+        String project = postApi("/projects", projectRequest, 201)
                 .path("projectId").asText();
         String schema;
         Object result;
@@ -138,10 +139,14 @@ class AssignmentRevisionIntegrationTest {
                 result = Map.of("labelId", "ok");
             }
             case "TIME_SERIES" -> {
-                schema = "time-series-window-v2";
-                files = Map.of("tasks.json", json.writeValueAsBytes(List.of(
-                        Map.of("series", Map.of("time", List.of(1000, 2000), "value", List.of(1, 2))),
-                        Map.of("series", Map.of("time", List.of(3000, 4000), "value", List.of(2, 1))))));
+                schema = "energy-time-series-v1";
+                var energy = new ImportIntegrationTest();
+                energy.json = json;
+                byte[] archive = energy.energyArchive("assignment-v1", energy.energyRow("one", "s-one", "1", ""), energy.energyRow("two", "s-two", "2", ""));
+                files = new java.util.LinkedHashMap<>();
+                try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(archive))) {
+                    for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) files.put(entry.getName(), zip.readAllBytes());
+                }
                 result = null;
             }
             case "STRUCTURED", "SEMI_STRUCTURED" -> {
@@ -161,8 +166,8 @@ class AssignmentRevisionIntegrationTest {
         String sample = samples.get(0).path("sampleId").asText();
         if (result == null) {
             var time = getApi("/projects/" + project + "/samples/" + sample + "/data").at("/series/time");
-            result = Map.of("schemaVersion", "2.0.0", "windows", List.of(Map.of("id", "w1",
-                    "startTime", time.get(0).asLong(), "endTime", time.get(1).asLong(), "labelId", "ok")));
+            result = Map.of("schemaVersion", "1.0.0", "notes", "领取版本验证", "confidence", .8, "windows", List.of(Map.of("id", "w1", "kind", "DAY",
+                    "startTime", time.get(0).asLong(), "endTime", time.get(0).asLong()+86400000L, "labelId", "ok")));
         }
         String spec = postApi("/projects/" + project + "/spec-versions", Map.of("taskType", taskType,
                 "schemaVersion", schema, "labels", List.of(Map.of("id", "ok", "name", "有效")),

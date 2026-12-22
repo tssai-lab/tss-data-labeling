@@ -93,22 +93,5 @@ class ExportContractTest {
         assertTrue(multi.exportFormats().contains("JSONL"));
     }
 
-    @Test void windowCsvFlattensIntervalsPreservesEmptySamplesAndEscapesText() throws Exception {
-        var store = new WorkflowStore(null, json);
-        var categories = new TaskCategoryRegistry(List.of(new NativeTimeSeriesCategoryPlugin(null, store, null)));
-        var plugin = new TimeSeriesWindowPlugin(categories, store, null, null);
-        var windows = json.readTree("{\"schemaVersion\":\"2.0.0\",\"windows\":[{\"id\":\"w1\",\"startTime\":1000,\"endTime\":2000,\"labelId\":\"fault\"},{\"id\":\"w2\",\"startTime\":2000,\"endTime\":3000,\"labelId\":\"fault\"}]}");
-        var rows = List.of(Map.<String,Object>of("sampleId", "a", "sourcePath", "=危险,路径.csv", "result", windows,
-                "labelDefinitions", json.readTree("[{\"id\":\"fault\",\"name\":\"异常\"}]")),
-                Map.<String,Object>of("sampleId", "empty", "result", json.readTree("{\"schemaVersion\":\"2.0.0\",\"windows\":[]}")));
-        assertTrue(plugin.exportFormats().contains("time-series-window-csv-zip"));
-        var csv = plugin.export("time-series-window-csv-zip", rows);
-        assertEquals("windows.csv", csv.filename());
-        String content = new String(csv.bytes(), StandardCharsets.UTF_8);
-        assertEquals(4, content.lines().count());
-        assertTrue(content.contains("\"1000\",\"2000\",\"unix-milliseconds\",\"fault\",\"异常\""));
-        assertTrue(content.contains("\"'=危险,路径.csv\""));
-        assertTrue(content.contains("\"empty\""));
-        assertThrows(RuntimeException.class, () -> plugin.export("unsupported", rows));
-    }
+
 }

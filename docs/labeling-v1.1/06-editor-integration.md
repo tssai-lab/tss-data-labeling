@@ -1,5 +1,7 @@
 # 编辑器与 AI 接入
 
+2026-12-22：能耗人工编辑器和 AI 统一为第一版。全天结束于次日00:00，异常点起止相同，规则与历史统计供参考；旧时序插件不再提供读取或编辑。接入要求见[能耗时序第一版](14-energy-time-series-v1.md)。
+
 更新：2026-12-05。本文描述当前本地前后端工作区；接口以 [04-api.md](04-api.md) 为准，注册契约以 [08-task-plugins.md](08-task-plugins.md) 为准，验证与未验证项见 [09-status.md](09-status.md)。不以本地源码或测试推断服务器已部署。
 
 ## 1. 运行边界
@@ -12,7 +14,7 @@
 |---|---|---|
 | 图像 `image@1.0.0` | 整图单标签 `image-classification@1.0.0` | 共用图像画布与分类控件；结果 `image-classification-v1` |
 | 图像 | 整图多标签 `image-multilabel@1.0.0` | 实现保留，当前前端新建入口隐藏；结果 `image-multilabel-v1` |
-| 时序 `time-series@2.0.0` | 窗口标注 `time-series-window@2.0.0` | 自研曲线及窗口编辑器；结果 `time-series-window-v2` |
+| 时序 `time-series@1.0.0` | 窗口标注 `energy-time-series@1.0.0` | 自研曲线及窗口编辑器；结果 `energy-time-series-v1` |
 | 结构化 `structured@1.0.0` | `structured-entity-extraction@1.0.0` | 表格/文本实体编辑器；结果 `structured-entity-result-v1` |
 | 半结构化 `semi-structured@1.0.0` | `semi-structured-relation-annotation@1.0.0` | 文档树/原文与关系编辑器；结果 `semi-structured-relation-result-v1` |
 
@@ -64,7 +66,7 @@
 | 类别 | 当前输入与样本生成 |
 |---|---|
 | 图像 | ZIP 内 JPG/JPEG、PNG、TIFF/TIF、静态 WebP、BMP；前端新上传传 `previewBeforeImport=true`，先登记资源、预览和勾选，再明确生成图片样本；TIFF 多页按页处理 |
-| 时序 | `time-series-window-input-v2`，严格递增毫秒时间轴与对应数值；站点日能耗 ZIP 经输入适配器转换为窗口样本 |
+| 时序 | 只接入能耗数据集ZIP；每站点日24小时，包含日值、站点信息与历史统计；输入 `energy-time-series-input-v1` |
 | 结构化 | ZIP 内 CSV/XLSX/Parquet，经平台记录适配器生成记录输入，实体标注使用独立结果格式 |
 | 半结构化 | ZIP 内 JSON/JSONL/XML/YAML，经记录适配器生成文档输入，关系结果以路径/实体关联 |
 
