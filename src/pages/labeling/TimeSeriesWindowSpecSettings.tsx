@@ -133,7 +133,7 @@ export default function TimeSeriesWindowSpecSettings({
         />
         <SpecSection>
           <InlineHeading title="保存新规范" description="修改标签和标注说明后，保存为新的规范版本。" hover />
-          <LabelDefinitionEditor title="窗口标签" labels={labels} disabled={locked || saving}
+          <LabelDefinitionEditor title="站点日能耗标签" labels={labels} disabled={locked || saving}
             createId={() => `label-${operationKey()}`} onChange={updateLabels} />
 
         <section>
@@ -157,7 +157,7 @@ export default function TimeSeriesWindowSpecSettings({
 
         <section>
           <Space style={{ width: '100%', justifyContent: 'space-between' }}>
-            <Typography.Title level={5}>时序窗口标注预览</Typography.Title>
+            <Typography.Title level={5}>站点日能耗标注预览</Typography.Title>
             <Select aria-label="选择预览样本" value={selected?.sampleId} placeholder="暂无样本" onChange={setSampleId}
               options={samples.map((sample) => ({ value: sample.sampleId, label: sample.metadata.displayName || sample.sourcePath }))} />
           </Space>

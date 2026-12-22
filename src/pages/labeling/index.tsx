@@ -922,7 +922,7 @@ export default function Labeling() {
                 >
                   <Paragraph>
                     {project.taskType === 'TIMESERIES_ANNOTATION'
-                      ? '上传站点日 ZIP：根 manifest.json 需包含 datasetVersion，数据位于 sample/station_day_tasks_2k.csv，每行对应一个站点日。完整小时/日资产和历史上下文尚未接入。'
+                      ? '上传未标注站点日能耗 ZIP，数据集目录包含 manifest.json 与 data/hourly.csv、data/daily.csv；支持外层目录，也支持标注列为空的站点日样例表。'
                       : '仅导入未标注的 JPEG / PNG 图片 ZIP，压缩包内已有标签不会采用。服务器解析后可查看有效图片和错误明细。'}
                   </Paragraph>
                   <input
@@ -1394,7 +1394,7 @@ export default function Labeling() {
             showIcon
             message={
               templateError ||
-              '仅开放服务器已注册并与本地编辑器匹配的模板。能耗 ZIP 需包含 manifest.json 和 sample/station_day_tasks_2k.csv。'
+              '仅开放服务器已注册并与本地编辑器匹配的模板。站点日能耗数据须未标注，支持完整小时表、日表或空标注列的站点日样例。'
             }
           />
         </Form>

@@ -93,7 +93,7 @@ test('new projects expose native methods under all four registered data categori
   }));
   const categories = taskCategoryPlugins.map((item) => ({ ...item, enabled: true }));
   const types = availableProjectTypes(catalogue, categories);
-  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '能耗站点日标注', '结构化实体抽取', '半结构化关系标注']);
+  assert.deepEqual(types.map((item) => item.name), ['整图单标签分类', '站点日能耗标注', '结构化实体抽取', '半结构化关系标注']);
   assert.deepEqual(types.map((item) => item.templateId), ['image-classification', 'energy-time-series', 'structured-entity-extraction', 'semi-structured-relation-annotation']);
   assert.deepEqual(types.map((item) => item.categoryTemplateId), ['image', 'time-series', 'structured', 'semi-structured']);
   assert.equal(taskTemplates.find((item) => item.id === 'image-multilabel')?.enabled, true);

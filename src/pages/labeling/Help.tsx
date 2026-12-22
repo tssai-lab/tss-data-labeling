@@ -22,12 +22,19 @@ export default function Help() {
           图像选择图片，结构化和半结构化选择解析出的记录，时序选择曲线。
           底部“我已核对文件、字段和样例”用于全选或取消全选，也可以只勾选部分数据。
         </Typography.Paragraph>
-        <Typography.Title level={4}>能耗数据导入</Typography.Title>
+        <Typography.Title level={4}>站点日能耗数据导入</Typography.Title>
         <Typography.Paragraph>
-          当前时序只开放甲方提供的站点日能耗数据包。ZIP 根目录保留 manifest.json，
-          数据文件保留 sample/station_day_tasks_2k.csv，平台自动读取站点、日期和 h00～h23 小时值。
+          当前时序支持未标注的站点日能耗数据包。ZIP 中的数据集目录包含 manifest.json、
+          data/hourly.csv 和 data/daily.csv，支持外层数据集目录。平台按站点和日期读取完整小时表、日表，
+          计算历史参考值；全量导入不要求提供 2,000 条样例表。
+          也可单独导入 manifest.json 与 sample/station_day_tasks_2k.csv，样例表的标注列须为空。
           一个站点一天对应一条 24 小时曲线，无需配置 CSV 字段。预览并勾选曲线后，再生成标注样本。
+          已填写标签、标注人、置信度或标注说明的数据会被拒绝；标注操作在任务发布后进行。
           普通 CSV 字段整理和通用时序 JSON 导入暂不开放。
+        </Typography.Paragraph>
+        <Typography.Paragraph>
+          导入失败时，按提示检查缺少的清单或数据表、目录位置和文件格式。
+          CSV 内容有问题时，错误明细会列出文件、所在行、字段和原因，可据此修正后重新上传。
         </Typography.Paragraph>
         <Typography.Title level={4}>模板与字段绑定</Typography.Title>
         <Typography.Paragraph>
@@ -37,7 +44,8 @@ export default function Help() {
         </Typography.Paragraph>
         <Typography.Title level={4}>时序时间与数值</Typography.Title>
         <Typography.Paragraph>
-          横轴使用站点日的 00:00～23:00，时间按北京时间转换，纵轴使用对应小时能耗。
+          每条样本包含 00:00～23:00 的 24 个小时读数，整日主标签覆盖当日 00:00 至次日 00:00。
+          时间按北京时间显示，纵轴使用对应小时能耗。
           每条曲线有 24 个时间点。空数值保留为缺测，不自动补零或修改负值。
           导入页的“曲线时间点”统计所有待选曲线的时间点总数。
         </Typography.Paragraph>
