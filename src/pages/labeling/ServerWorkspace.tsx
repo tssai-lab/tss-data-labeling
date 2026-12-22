@@ -19,7 +19,6 @@ import {
 } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatAiCandidateLabel } from '@/services/aiCandidateLabel.mjs';
 import {
   describeLabelingError,
   labelingJson,
@@ -47,7 +46,8 @@ import {
 } from '@/services/projectCompatibility.mjs';
 import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import styles from './index.less';
-import NativeAi, { type DemoResult } from './NativeAi';
+import { projectAiResults, type ProjectAiOutput, type ProjectAiSession } from '@/services/projectAiExecution';
+import ProjectAiExecution from './ProjectAiExecution';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
 import ProjectFlowNavigation from './ProjectFlowNavigation';
@@ -61,29 +61,6 @@ import ProjectHeader from './ProjectHeader';
 import ProjectManagement from './ProjectManagement';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
-
-type PrelabelOutput = {
-  sampleId: string;
-  resultId: string | null;
-  status: string;
-  result:
-    | (Partial<NonNullable<DemoResult['windowResult']> & NonNullable<DemoResult['entityResult']>> & {
-        labelId?: string;
-        result?: { from_name?: string; value?: Record<string, unknown> }[];
-      })
-    | null;
-  confidence: number | null;
-  errorMessage?: string;
-  errorCode?: string;
-  reviewable: boolean;
-};
-
-type PrelabelReceipt = {
-  executionId: string;
-  specVersionId: string;
-  sampleIds: string[];
-  config: { modelId: string; instructions: string };
-};
 
 const receiptKey = (projectId: string) => `labeling-prelabel:${projectId}`;
 
@@ -120,14 +97,7 @@ export default function ServerWorkspace() {
     [reviews, setReviews] = useState<any[]>([]),
     [submissions, setSubmissions] = useState<any[]>([]),
     [snapshots, setSnapshots] = useState<any[]>([]);
-  const [aiSession, setAiSession] = useState<{
-    projectId: string;
-    samples: NativeSample[];
-    version: NativeProject['specVersions'][number];
-    config: { modelId: string; instructions: string };
-    execution: LiveExecution;
-    results: DemoResult[];
-  }>();
+  const [aiSession, setAiSession] = useState<ProjectAiSession>();
   const [groupExecutions, setGroupExecutions] = useState<
     {
       execution: LiveExecution;
@@ -267,72 +237,17 @@ export default function ServerWorkspace() {
       setBusy(false);
     }
   };
-  useEffect(() => {
-    if (
-      !projectId ||
-      project?.projectId !== projectId ||
-      !samples.length ||
-      aiSession
-    )
-      return;
-    const abort = new AbortController();
-    const restoringProjectId = projectId;
-    async function restore() {
-      try {
-        const stored = sessionStorage.getItem(receiptKey(restoringProjectId));
-        if (!stored) return;
-        const receipt: PrelabelReceipt = JSON.parse(stored);
-        const version = project?.specVersions.find(
-          (item) => item.specVersionId === receipt.specVersionId,
-        );
-        if (!version) return;
-        const selected = new Set(receipt.sampleIds);
-        const chosen = samples.filter(({ sampleId }) => selected.has(sampleId));
-        const execution = await labelingJson<LiveExecution>(
-          `/ai-executions/${encodeURIComponent(receipt.executionId)}`,
-          { signal: abort.signal },
-        );
-        if (
-          abort.signal.aborted ||
-          execution.projectId !== projectId ||
-          execution.specVersionId !== version.specVersionId
-        )
-          return;
-        setAiSession(
-          (previous) =>
-            previous || {
-              projectId: restoringProjectId,
-              samples: chosen,
-              version,
-              config: receipt.config,
-              execution,
-              results: [],
-            },
-        );
-      } catch (e) {
-        if (!abort.signal.aborted) setError(describeLabelingError(e));
-      }
-    }
-    void restore();
-    return () => abort.abort();
-  }, [projectId, project, samples, aiSession]);
-
   const activeExecutionId =
     aiSession && aiSession.projectId === projectId
       ? aiSession.execution.executionId
       : undefined;
   const activeSamples = aiSession?.samples;
-  const activeParsedConfig = aiSession?.version.editorConfig?.parsedConfig;
   const activeVersion = aiSession?.version;
-  const activeLabels = activeVersion?.taskType === 'STRUCTURED'
-    ? activeVersion.editorConfig?.entityLabels ?? activeVersion.labels
-    : activeVersion?.labels;
   useEffect(() => {
-    if (!activeExecutionId || !activeSamples) return;
+    if (!activeExecutionId || !activeSamples || !activeVersion) return;
     const abort = new AbortController();
-    const samplesById = new Map(
-      activeSamples.map((sample) => [sample.sampleId, sample]),
-    );
+    const scopeSamples = activeSamples;
+    const scopeVersion = activeVersion;
     const path = `/ai-executions/${encodeURIComponent(activeExecutionId)}`;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -340,7 +255,7 @@ export default function ServerWorkspace() {
         const execution = await labelingJson<LiveExecution>(path, {
           signal: abort.signal,
         });
-        const records = await collectPages<PrelabelOutput>(
+        const records = await collectPages<ProjectAiOutput>(
           `${path}/results`,
           abort.signal,
         );
@@ -359,75 +274,11 @@ export default function ServerWorkspace() {
             )
           : [];
         if (abort.signal.aborted) return;
-        const savedReviews = new Map(
-          saved
-            .filter(
-              (row) =>
-                row.specVersionId === execution.specVersionId &&
-                row.executionId === execution.executionId &&
-                ['ACCEPTED', 'NEEDS_REVISION'].includes(row.status),
-            )
-            .map((row) => [row.sampleId, row]),
-        );
-        const results = records.flatMap<DemoResult>((output) => {
-          const sample = samplesById.get(output.sampleId);
-          if (!sample || output.status === 'PENDING') return [];
-          const succeeded = output.status === 'SUCCEEDED';
-          const rationale = output.result?.result?.find(
-            (entry) => entry.from_name === 'energy_rationale',
-          )?.value?.text;
-          return [
-            {
-              sample,
-              resultId: output.resultId || undefined,
-              windowResult:
-                output.result?.schemaVersion &&
-                Array.isArray(output.result.windows)
-                  ? {
-                      schemaVersion: output.result.schemaVersion,
-                      windows: output.result.windows,
-                    }
-                  : undefined,
-              entityResult:
-                output.result?.schemaVersion &&
-                ['structured-entity-result@1.0.0', 'semi-structured-relation-result@1.0.0'].includes(output.result.schemaVersion) &&
-                Array.isArray(output.result.entities) && Array.isArray(output.result.relations)
-                  ? {
-                      schemaVersion: output.result.schemaVersion,
-                      entities: output.result.entities,
-                      relations: output.result.relations,
-                    }
-                  : undefined,
-              label: succeeded
-                ? formatAiCandidateLabel(
-                    output.result,
-                    activeParsedConfig,
-                    activeLabels,
-                  )
-                : '—',
-              rationale: Array.isArray(rationale)
-                ? rationale
-                    .filter((line) => typeof line === 'string')
-                    .join('\n')
-                : undefined,
-              confidence: output.confidence,
-              status: succeeded
-                ? savedReviews.get(output.sampleId)?.status === 'ACCEPTED'
-                  ? '已确认'
-                  : savedReviews.get(output.sampleId)?.status ===
-                      'NEEDS_REVISION'
-                    ? '需重标'
-                    : '待核查'
-                : '执行失败',
-              reviewable: output.reviewable,
-              reason: succeeded
-                ? savedReviews.get(output.sampleId)?.reason
-                : [output.errorMessage, output.errorCode]
-                    .filter(Boolean)
-                    .join(' · '),
-            },
-          ];
-        });
+        const results = projectAiResults(records, scopeSamples, scopeVersion, saved.filter(
+          (row) => row.specVersionId === execution.specVersionId
+            && row.executionId === execution.executionId
+            && ['ACCEPTED', 'NEEDS_REVISION'].includes(row.status),
+        ));
         setAiSession((session) =>
           session && session.execution.executionId === activeExecutionId
             ? { ...session, execution, results }
@@ -446,7 +297,7 @@ export default function ServerWorkspace() {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [activeExecutionId, activeSamples, activeParsedConfig, activeLabels]);
+  }, [activeExecutionId, activeSamples, activeVersion]);
 
   const current = project?.projectId === projectId ? project : undefined;
   const filteredProjects = projects.filter((value) => {
@@ -946,57 +797,24 @@ export default function ServerWorkspace() {
                 }}
               />
             )}
-            {aiSession?.projectId === projectId && (
-              <div hidden={tab !== 'ai'}>
-                <NativeAi
-                  key={
-                    aiSession.config.modelId +
-                    aiSession.samples.map((sample) => sample.sampleId).join('|')
-                  }
-                  project={current}
-                  selectedSamples={aiSession.samples}
-                  version={aiSession.version}
-                  execution={aiSession.config}
-                  results={aiSession.results}
-                  processedSampleCount={
-                    aiSession.execution.sampleCount - aiSession.execution.pendingCount
-                  }
-                  progress={Math.max(
-                    0,
-                    Math.min(
-                      100,
-                      Math.floor(
-                        (100 *
-                          (aiSession.execution.sampleCount -
-                            aiSession.execution.pendingCount)) /
-                          Math.max(aiSession.execution.sampleCount, 1),
-                      ),
-                    ),
-                  )}
-                  running={!finishedExecutions.has(aiSession.execution.status)}
-                  executionStatus={aiSession.execution.status}
-                  executionSampleCount={aiSession.execution.sampleCount}
-                  stageProgress={aiSession.execution.stageProgress}
-                  confidenceDescription={
-                    aiSession.execution.confidenceDescription
-                  }
-                  onReview={() => {
-                    if (saving.current || !guard.current()) return;
-                    setReviewSource('AI');
-                    navigate(`/labeling/projects/${projectId}?panel=review`);
-                  }}
-                />
-              </div>
-            )}
-            {tab === 'ai' && !aiSession && (
-              <NativeAi
+            {tab === 'ai' && (
+              <ProjectAiExecution
+                key={current.projectId}
                 project={current}
-                selectedSamples={[]}
-                version={version}
-                demonstration
-                onStart={() =>
-                  navigate(`/labeling/projects/${projectId}?panel=publish`)
-                }
+                samples={samples}
+                session={aiSession?.projectId === projectId ? aiSession : undefined}
+                requestedExecutionId={new URLSearchParams(location.search).get('executionId') || undefined}
+                onSession={setAiSession}
+                onExecutionChange={(id) => {
+                  if (saving.current || !guard.current()) return;
+                  navigate(`/labeling/projects/${projectId}?panel=ai&executionId=${encodeURIComponent(id)}`);
+                }}
+                onReview={() => {
+                  if (saving.current || !guard.current()) return;
+                  setReviewSource('AI');
+                  navigate(`/labeling/projects/${projectId}?panel=review`);
+                }}
+                onStart={() => navigate(`/labeling/projects/${projectId}?panel=publish`)}
               />
             )}
               <div className={styles.publishHost} hidden={tab !== 'publish'}>
