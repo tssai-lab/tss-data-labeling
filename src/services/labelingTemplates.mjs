@@ -105,7 +105,7 @@ const nativeTemplates = [
   {
     id: "energy-time-series",
     version: "1.0.0",
-    name: "能耗站点日标注",
+    name: "站点日能耗标注",
     taskType: "TIME_SERIES",
     inputSchemaId: "energy-time-series-input@1.0.0",
     resultSchemaId: "energy-time-series-result@1.0.0",
@@ -240,7 +240,7 @@ export function availableProjectTypes(catalogue, categories = []) {
           ? '为每张图片选择一个或多个分类标签；创建后配置标签和标注说明。'
           : '为每张图片选择一个分类标签；创建后配置标签和标注说明。'
         : categoryTemplateId === 'time-series'
-          ? '创建后配置窗口标签和说明；能耗、温度等时间序列使用同一时序窗口编辑器。'
+          ? '每个样本对应一个站点一天的能耗，支持整日主标签、异常小时点和异常区间标注。'
           : categoryTemplateId === 'structured'
             ? '导入 CSV、XLSX 或 Parquet 表格，在记录文本中标记人物、组织、地点、产品等实体。'
             : '导入 JSON、JSONL、XML 或 YAML 文档，标记字段、实体之间的关系。',

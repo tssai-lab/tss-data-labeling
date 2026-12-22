@@ -112,7 +112,7 @@ export default function ArchiveImportPanel({
           <Typography.Title level={5}>上传数据集</Typography.Title>
           <Typography.Text type="secondary">
             {energyOnlyTimeSeries
-              ? '选择甲方站点日能耗 ZIP，自动读取站点、日期和 24 小时能耗，无需配置 CSV 字段。'
+              ? '上传未标注的站点日能耗 ZIP，自动读取小时表和日表，按站点与日期预览 24 小时曲线；支持外层数据集目录。'
               : category === 'Structured Data'
               ? '选择包含 CSV、XLSX 或 Parquet 表格的 ZIP，解析后可预览并选择记录。'
               : category === 'Semi-structured Data'
@@ -292,6 +292,8 @@ export default function ArchiveImportPanel({
               locale={{ emptyText: '暂无解析错误' }}
               columns={[
                 { title: '文件', dataIndex: 'sourcePath' },
+                { title: '所在行', dataIndex: 'sourceRow', render: (value) => value > 0 ? value : '—' },
+                { title: '字段', dataIndex: 'field', render: (value) => value || '—' },
                 { title: '错误原因', dataIndex: 'message' },
                 { title: '错误代码', dataIndex: 'code' },
               ]}
