@@ -29,7 +29,7 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
     '@/services/labeling': { labelingJson: async (path) => { requested.push(path); return path === '/task-templates' ? catalogue : path === '/task-categories' ? taskCategoryPlugins.map((category) => ({ ...category, enabled: true })) : path.startsWith('/ai-executions/') ? execution : project; }, describeLabelingError: (error) => error.message, operationKey: () => 'fixture-key', post: async (path, body) => { requested.push({ path, body }); return path.endsWith('/prelabel-runs') ? execution : project; } },
     '@/services/nativeLabeling': { collectPages: async (path) => { requested.push(path); return path.endsWith('/input-samples') ? [sample] : []; } },
   };
-  for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs', 'SectionPageHeader', 'SearchHighlight', 'ProjectHeader']) dependencies[`./${name}`] = { default: name };
+  for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'ProjectAiExecution', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs', 'SectionPageHeader', 'SearchHighlight', 'ProjectHeader']) dependencies[`./${name}`] = { default: name };
   const runtime = renderHooks(new URL('./ServerWorkspace.tsx', import.meta.url), {}, dependencies, { setTimeout, clearTimeout });
   return { runtime, requested, project, spec, sample, location, stageProgress };
 }
@@ -53,30 +53,35 @@ test('opening a published AI execution preserves the real execution for review',
   r.render(); await flushHooks(); r.render();
   r.nodes('ParallelPublish')[0].props.onOpenExecution({ executionId: 'run-1', projectId: 'historical', specVersionId: 'frozen', status: 'SUCCEEDED', sampleCount: 1, pendingCount: 0 }, [sample], spec, 'Qwen');
   await flushHooks(); r.render(); await flushHooks(); r.render();
-  assert.ok(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'));
-  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'ai');
-  assert.equal(r.nodes('NativeAi').length, 1);
-  assert.equal(r.nodes('NativeAi')[0].props.stageProgress, stageProgress);
-  assert.equal(r.nodes('NativeAi')[0].props.executionSampleCount, 1);
+  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.activeKey, 'publish');
+  assert.equal(r.nodes('ProjectAiExecution').length, 1);
+  assert.equal(r.nodes('ProjectAiExecution')[0].props.session.execution.stageProgress, stageProgress);
+  assert.equal(r.nodes('ProjectAiExecution')[0].props.session.execution.sampleCount, 1);
   location.search = '?panel=publish'; r.render(); r.render();
   assert.ok(r.nodes('ParallelPublish')[0]);
-  assert.equal(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'), true);
-  assert.equal(r.nodes('NativeAi').length, 1);
+  assert.equal(r.nodes('ProjectAiExecution').length, 0);
   location.search = '?panel=review'; r.render(); r.render();
   assert.ok(Array.isArray(r.nodes('NativeReview')[0].props.aiResults));
   r.dispose();
 });
 
-test('AI execution tab stays available and displays a demonstration before any run', async () => {
-  const { runtime: r, location, requested } = workspace();
+test('AI execution page delegates server history recovery without injecting demonstration data', async () => {
+  const { runtime: r, location, requested, project, sample } = workspace();
   location.search = '?panel=ai';
-  r.render(); await flushHooks(); r.render();
-  assert.ok(r.nodes('ProjectFlowNavigation')[0].props.items.some((item) => item.key === 'ai'));
-  assert.equal(r.nodes('NativeAi')[0].props.demonstration, true);
-  assert.equal(requested.some((item) => item?.path?.endsWith('/prelabel-runs')), false);
-  r.nodes('NativeAi')[0].props.onStart();
-  assert.equal(location.search, '?panel=publish');
-  r.dispose();
+  try {
+    r.render(); await flushHooks(); r.render();
+    const panel = r.nodes('ProjectAiExecution')[0];
+    assert.equal(panel.props.project.projectId, project.projectId);
+    assert.equal(panel.props.samples[0].sampleId, sample.sampleId);
+    assert.equal(panel.props.session, undefined);
+    assert.equal(panel.props.demonstration, undefined);
+    assert.equal(r.nodes('NativeAi').length, 0);
+    assert.equal(requested.some((item) => item?.path?.endsWith('/prelabel-runs')), false);
+    panel.props.onExecutionChange('history/run');
+    assert.equal(location.search, '?panel=ai&executionId=history%2Frun');
+    panel.props.onStart();
+    assert.equal(location.search, '?panel=publish');
+  } finally { r.dispose(); }
 });
 
 test('数据管理不提供快捷发布，标注设置与发布任务从顶部独立进入', async () => {
