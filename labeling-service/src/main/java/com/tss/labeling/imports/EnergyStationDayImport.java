@@ -2,8 +2,10 @@ package com.tss.labeling.imports;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.tss.labeling.plugins.TaskPlugin.ImportFailure;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.LocalDate;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class EnergyStationDayImport {
     public static final String SOURCE = "sample/station_day_tasks_2k.csv";
+    private static final List<String> INPUT_FILES = List.of("data/hourly.csv", "data/daily.csv", SOURCE);
     private final ImportStorage storage;
     private final ImportSettings settings;
     private final NativeInputParser inputs;
@@ -51,7 +54,8 @@ public class EnergyStationDayImport {
 
     public boolean accepts(UUID batch) throws IOException {
         try (var zip = open(batch)) {
-            return findRoot(zip) != null;
+            try { findRoot(zip); return true; }
+            catch (ImportFailure failure) { return false; }
         }
     }
 
@@ -61,16 +65,40 @@ public class EnergyStationDayImport {
 
     private String findRoot(ZipFile zip) {
         var roots = new ArrayList<String>();
+        var manifests = new ArrayList<String>();
+        var dataPaths = new ArrayList<String>();
         var entries = zip.getEntries();
         while (entries.hasMoreElements()) {
             String name = entries.nextElement().getName();
+            if (INPUT_FILES.stream().anyMatch(file -> name.equals(file) || name.endsWith("/" + file))) dataPaths.add(name);
             if (!name.equals("manifest.json") && !name.endsWith("/manifest.json")) continue;
             String root = name.substring(0, name.length() - "manifest.json".length());
-            if (zip.getEntry(root + "data/hourly.csv") != null
-                    || zip.getEntry(root + SOURCE) != null) roots.add(root);
+            manifests.add(root);
+            if (INPUT_FILES.stream().anyMatch(file -> zip.getEntry(root + file) != null)) roots.add(root);
         }
-        if (roots.size() > 1) throw invalid("archive", 0, "manifest", "一个导入包只能包含一份能耗数据集");
-        return roots.isEmpty() ? null : roots.get(0);
+        if (manifests.isEmpty()) throw invalid("manifest.json", 0, "file",
+                "缺少数据清单 manifest.json，请将清单与站点日能耗数据放在同一数据集目录后重新打包");
+        if (roots.size() > 1) throw invalid("archive", 0, "manifest", "一个ZIP只能包含一份站点日能耗数据集，请分别上传");
+        if (roots.isEmpty()) {
+            if (!dataPaths.isEmpty()) throw invalid("archive", 0, "file",
+                    "manifest.json与站点日能耗数据表不在同一数据集目录，请保持清单与data/或sample/的相对路径");
+            throw invalid("archive", 0, "file", "未找到站点日能耗数据表，请提供data/hourly.csv和data/daily.csv，或" + SOURCE);
+        }
+        String root = roots.get(0);
+        if (zip.getEntry(root + "data/hourly.csv") != null || zip.getEntry(root + "data/daily.csv") != null) {
+            requireFile(zip, root, "data/hourly.csv", "小时表", dataPaths);
+            requireFile(zip, root, "data/daily.csv", "日表", dataPaths);
+        }
+        return root;
+    }
+
+    private static void requireFile(ZipFile zip, String root, String file, String label, List<String> paths) {
+        String expected = root + file;
+        if (zip.getEntry(expected) != null) return;
+        var misplaced = paths.stream().filter(path -> path.equals(file) || path.endsWith("/" + file)).findFirst();
+        if (misplaced.isPresent()) throw invalid(file, 0, "file", label + "目录不匹配：应为" + expected
+                + "，当前为" + misplaced.get() + "，请调整目录后重新打包");
+        throw invalid(file, 0, "file", "缺少" + label + " " + expected + "，全量站点日能耗导入需要同时提供小时表和日表");
     }
 
     public ArchiveParser.ParsedArchive parse(UUID batch, UUID project) throws IOException {
@@ -78,14 +106,21 @@ public class EnergyStationDayImport {
         try (var zip = open(batch)) {
             validateEntries(zip);
             String root = findRoot(zip);
-            if (root == null) throw invalid("archive", 0, "manifest", "缺少能耗数据集清单及数据表");
-            JsonNode manifest = json.readTree(read(zip, root + "manifest.json"));
+            JsonNode manifest;
+            try { manifest = json.readTree(read(zip, root + "manifest.json")); }
+            catch (JsonProcessingException failure) {
+                throw invalid("manifest.json", 0, "json", "数据清单manifest.json不是有效JSON，请修正JSON语法后重新上传");
+            }
+            if (manifest == null || !manifest.isObject()) throw invalid("manifest.json", 0, "json",
+                    "数据清单manifest.json必须是JSON对象，请填写数据版本等清单信息");
             String version = manifest.path("datasetVersion").asText(manifest.path("dataset_version").asText());
             if (version.isBlank() && !manifest.path("name").asText().isBlank()
                     && !manifest.path("version").asText().isBlank()) {
                 version = manifest.path("name").asText() + "@" + manifest.path("version").asText();
             }
-            if (version.isBlank() || version.length() > 200) throw invalid("manifest.json", 0, "version", "缺少有效数据集版本");
+            if (version.isBlank()) throw invalid("manifest.json", 0, "version",
+                    "缺少有效数据版本，请在manifest.json中填写datasetVersion，或同时填写name和version");
+            if (version.length() > 200) throw invalid("manifest.json", 0, "version", "数据版本不能超过200个字符");
             var days = new TreeMap<Key, Day>();
             boolean full = zip.getEntry(root + "data/hourly.csv") != null;
             if (full) {
@@ -141,9 +176,11 @@ public class EnergyStationDayImport {
 
     private void loadHourly(ZipFile zip, String root, Map<Key, Day> days) throws IOException {
         String file = "data/hourly.csv";
-        try (var csv = csv(zip, root + file)) {
+        var csv = csv(zip, root + file);
+        try (csv) {
             requireColumns(csv, file, "station_key", "enterprise_key", "station_level", "date_local", "hour_local", "timestamp_local", "value_kwh");
             for (CSVRecord row : csv) {
+                requireUnannotated(row, file);
                 Key key = key(row, file);
                 Day day = days.computeIfAbsent(key, ignored -> new Day());
                 identity(day, row, file);
@@ -161,6 +198,8 @@ public class EnergyStationDayImport {
                 if (day.row == 0) day.row = row.getRecordNumber() + 1;
                 if (days.size() > 100000) throw invalid(file, day.row, "rows", "站点日数量超过100000");
             }
+        } catch (UncheckedIOException failure) {
+            throw invalid(file, csv.getCurrentLineNumber(), "csv", "CSV行无法解析，请检查引号是否闭合，以及列分隔符是否为英文逗号");
         }
     }
 
@@ -168,15 +207,19 @@ public class EnergyStationDayImport {
         String file = "data/daily.csv";
         if (zip.getEntry(root + file) == null) throw invalid(file, 0, "file", "全量导入需要同时提供日表");
         var seen = new HashSet<Key>();
-        try (var csv = csv(zip, root + file)) {
+        var csv = csv(zip, root + file);
+        try (csv) {
             requireColumns(csv, file, "station_key", "enterprise_key", "station_level", "date_local", "value_kwh");
             for (CSVRecord row : csv) {
+                requireUnannotated(row, file);
                 Key key = key(row, file);
                 Day day = days.get(key);
                 if (day == null || !seen.add(key)) throw invalid(file, row.getRecordNumber() + 1, "date_local", "日表存在无对应小时数据或重复的站点日");
                 identity(day, row, file);
                 day.total = number(row, "value_kwh", file);
             }
+        } catch (UncheckedIOException failure) {
+            throw invalid(file, csv.getCurrentLineNumber(), "csv", "CSV行无法解析，请检查引号是否闭合，以及列分隔符是否为英文逗号");
         }
         if (seen.size() != days.size()) throw invalid(file, 0, "date_local", "小时表和日表的站点日集合不一致");
     }
@@ -186,16 +229,15 @@ public class EnergyStationDayImport {
         if (zip.getEntry(root + file) == null) return;
         var tasks = new HashSet<String>();
         var keys = new HashSet<Key>();
-        try (var csv = csv(zip, root + file)) {
+        var csv = csv(zip, root + file);
+        try (csv) {
             requireColumns(csv, file, "task_id", "station_key", "enterprise_key", "station_level", "date_local", "daily_kwh");
             for (int hour = 0; hour < 24; hour++) requireColumns(csv, file, String.format(Locale.ROOT, "h%02d", hour));
             for (CSVRecord row : csv) {
                 Key key = key(row, file);
                 String task = text(row, "task_id", file);
                 if (!keys.add(key) || !tasks.add(task)) throw invalid(file, row.getRecordNumber() + 1, "task_id", "样例任务编号或站点日重复");
-                for (String field : List.of("label", "label_detail", "annotator", "confidence", "notes")) {
-                    if (row.isMapped(field) && !row.get(field).isBlank()) throw invalid(file, row.getRecordNumber() + 1, field, "不导入已有标注，请使用空标注列的原始数据");
-                }
+                requireUnannotated(row, file);
                 Day day = full ? days.get(key) : days.computeIfAbsent(key, ignored -> new Day());
                 if (day == null) throw invalid(file, row.getRecordNumber() + 1, "station_key", "样例任务在小时表中不存在");
                 identity(day, row, file);
@@ -209,6 +251,8 @@ public class EnergyStationDayImport {
                 }
                 if (!full) { day.total = total; day.row = row.getRecordNumber() + 1; }
             }
+        } catch (UncheckedIOException failure) {
+            throw invalid(file, csv.getCurrentLineNumber(), "csv", "CSV行无法解析，请检查引号是否闭合，以及列分隔符是否为英文逗号");
         }
     }
 
@@ -258,8 +302,12 @@ public class EnergyStationDayImport {
             throw invalid(file, 0, "encoding", "能耗CSV须为有效UTF-8编码");
         }
         if (contents.startsWith("\uFEFF")) contents = contents.substring(1);
-        return CSVParser.parse(contents, CSVFormat.RFC4180.builder().setHeader().setSkipHeaderRecord(true)
-                .setDuplicateHeaderMode(org.apache.commons.csv.DuplicateHeaderMode.DISALLOW).build());
+        try {
+            return CSVParser.parse(contents, CSVFormat.RFC4180.builder().setHeader().setSkipHeaderRecord(true)
+                    .setDuplicateHeaderMode(org.apache.commons.csv.DuplicateHeaderMode.DISALLOW).build());
+        } catch (IOException | IllegalArgumentException failure) {
+            throw invalid(file, 1, "header", "CSV表头无法解析，请检查重复或空列名、英文逗号分隔和引号格式");
+        }
     }
 
     private byte[] read(ZipFile zip, String file) throws IOException {
@@ -275,7 +323,8 @@ public class EnergyStationDayImport {
     }
 
     private static void requireColumns(CSVParser csv, String file, String... fields) {
-        for (String field : fields) if (!csv.getHeaderMap().containsKey(field)) throw invalid(file, 1, field, "缺少必需列");
+        var missing = Arrays.stream(fields).filter(field -> !csv.getHeaderMap().containsKey(field)).toList();
+        if (!missing.isEmpty()) throw invalid(file, 1, missing.get(0), "缺少必需列：" + String.join("、", missing) + "，请补齐CSV表头后重新上传");
     }
 
     private void validateEntries(ZipFile zip) {
@@ -322,6 +371,15 @@ public class EnergyStationDayImport {
             if (!Double.isFinite(value)) throw new NumberFormatException();
             return value;
         } catch (NumberFormatException failure) { throw invalid(file, row.getRecordNumber() + 1, field, "数值必须有限或留空；零值不作为缺测"); }
+    }
+
+    /** 原始数据可以不含标注列；提供标注列时必须为空，避免将已有结果当作待标注样本。 */
+    private static void requireUnannotated(CSVRecord row, String file) {
+        if (!row.isConsistent()) throw invalid(file, row.getRecordNumber() + 1, "columns", "CSV列数与表头不一致，请检查缺少的单元格、多余逗号和引号格式");
+        for (String field : List.of("label", "label_detail", "point_labels", "annotator", "confidence", "notes")) {
+            if (row.isMapped(field) && !row.get(field).isBlank())
+                throw invalid(file, row.getRecordNumber() + 1, field, "仅支持导入未标注的站点日能耗数据，请清空已有标注列后上传");
+        }
     }
 
     private static ImportFailure invalid(String file, long row, String field, String message) {
