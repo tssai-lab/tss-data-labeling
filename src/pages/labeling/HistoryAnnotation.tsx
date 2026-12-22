@@ -29,8 +29,8 @@ export default function HistoryAnnotation({ assignmentId, sampleId, entries, ima
           <ClassificationImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelId || ''} disabled /> :
           entry.templateId === 'image-multilabel' && imageUrl ?
           <MultilabelImageEditor imageUrl={imageUrl} labels={entry.labels} value={entry.result?.labelIds || []} disabled /> :
-          entry.templateId === 'time-series-window' ?
-          <TimeSeriesWindowEditor key={entry.submissionId} path={path} labels={entry.labels} result={result} resultSchemaVersion={entry.templateVersion} readOnly instructions={entry.instructions} /> :
+          entry.templateId === 'energy-time-series' ?
+          <TimeSeriesWindowEditor key={entry.submissionId} path={path} labels={entry.labels} result={result} resultSchemaVersion={entry.templateVersion} energyRules={entry.editorConfig?.energyRules} readOnly instructions={entry.instructions} /> :
           <RecordDataEditor key={entry.submissionId} path={path} mode={entry.templateId === 'structured-entity-extraction' ? 'entity' : 'relation'} result={result} resultSchemaId={entry.resultSchemaId} entityLabels={entry.editorConfig?.entityLabels || []} relationLabels={entry.templateId === 'structured-entity-extraction' ? [] : entry.labels} readOnly />)}
       </Space>
     </Modal>

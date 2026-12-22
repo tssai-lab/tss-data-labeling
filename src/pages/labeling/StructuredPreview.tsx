@@ -1,4 +1,5 @@
 import { Alert } from 'antd';
+import type { EnergyRules } from './EnergyReferencePanel';
 import type { SpecVersion } from '@/services/labeling';
 import type { LiveResult } from '@/services/labelingOwner';
 import RecordDataEditor from './RecordDataEditor';
@@ -19,6 +20,7 @@ export default function StructuredPreview({
     editorConfig?: {
       entityLabels?: { id: string; name: string }[];
       completion?: { allowEmpty?: boolean };
+      energyRules?: EnergyRules;
     };
   };
   busy?: boolean;
@@ -36,7 +38,8 @@ export default function StructuredPreview({
         key={`${row.resultId}:${row.reviewRevision}`}
         path={path}
         result={result}
-        resultSchemaVersion={spec.templateVersion || '2.0.0'}
+        resultSchemaVersion={spec.templateVersion || '1.0.0'}
+        energyRules={spec.editorConfig?.energyRules}
         labels={spec.labels}
         readOnly={!onSave || busy}
         onSave={onSave ? async (value) => onSave(value) : undefined}

@@ -5,7 +5,7 @@ import useOwnerAction from './useOwnerAction';
 
 const agentTaskTypes = {
   IMAGE_CLASSIFICATION: { label: '图片分类', onlineLabel: '图像分类', template: 'image-classification@1.0.0' },
-  TIME_SERIES: { label: '时序标注', onlineLabel: '时序窗口标注', template: 'time-series-window@2.0.0' },
+  TIME_SERIES: { label: '时序标注', onlineLabel: '能耗站点日标注', template: 'energy-time-series@1.0.0' },
   SEMI_STRUCTURED: { label: '半结构化关系标注', onlineLabel: '半结构化关系标注', template: 'semi-structured-relation-annotation@1.0.0' },
 } as const;
 

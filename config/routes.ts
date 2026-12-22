@@ -6,12 +6,6 @@ export default [
     hideInMenu: true,
   },
   {
-    path: '/labeling/demo/energy',
-    component: './labeling/EnergyDemo',
-    layout: false,
-    hideInMenu: true,
-  },
-  {
     path: '/labeling/projects/:projectId/workbench',
     component: './labeling/ServerWorkspace',
     layout: false,

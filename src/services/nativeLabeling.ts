@@ -51,6 +51,10 @@ export type NativeSpec = SpecVersion & {
     templateId?: string;
     templateVersion?: string;
     completion?: { allowEmpty?: boolean };
+    energyRules?: {
+      lowDailyPercent: number; highDailyPercent: number; spikePercent: number; dropPercent: number;
+      version?: string; status?: string;
+    };
     entityLabels?: { id: string; name: string }[];
     validation?: {
       schema?: Record<string, unknown>;

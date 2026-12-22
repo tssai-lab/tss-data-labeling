@@ -1,7 +1,7 @@
 // 随平台发布的可信声明，不加载远程代码或 Schema。
 export const taskCategoryPlugins = Object.freeze([
   Object.freeze({ categoryId: "image", categoryVersion: "1.0.0", name: "图像标注", inputFormat: "image", inputSchemaId: "image-classification-input@1.0.0" }),
-  Object.freeze({ categoryId: "time-series", categoryVersion: "2.0.0", name: "时序标注", inputFormat: "time-series-window-input-v2", inputSchemaId: "time-series-window-input@2.0.0" }),
+  Object.freeze({ categoryId: "time-series", categoryVersion: "1.0.0", name: "时序标注", inputFormat: "energy-time-series-input-v1", inputSchemaId: "energy-time-series-input@1.0.0" }),
   Object.freeze({ categoryId: "structured", categoryVersion: "1.0.0", name: "结构化标注", inputFormat: "structured-record-input-v1", inputSchemaId: "structured-record-input@1.0.0" }),
   Object.freeze({ categoryId: "semi-structured", categoryVersion: "1.0.0", name: "半结构化标注", inputFormat: "semi-structured-document-input-v1", inputSchemaId: "semi-structured-document-input@1.0.0" }),
 ]);
@@ -103,14 +103,15 @@ export function createTaskPluginRegistry(definitions) {
 }
 const nativeTemplates = [
   {
-    id: "time-series-window",
-    name: "时序窗口标注",
+    id: "energy-time-series",
+    version: "1.0.0",
+    name: "能耗站点日标注",
     taskType: "TIME_SERIES",
-    inputSchemaId: "time-series-window-input@2.0.0",
-    resultSchemaId: "time-series-window-result@2.0.0",
+    inputSchemaId: "energy-time-series-input@1.0.0",
+    resultSchemaId: "energy-time-series-result@1.0.0",
     categoryId: "time-series",
-    categoryVersion: "2.0.0",
-    resultFormat: "time-series-window-v2",
+    categoryVersion: "1.0.0",
+    resultFormat: "energy-time-series-v1",
     editorKey: "time-series-window-editor",
     projectCreation: true,
   },
@@ -142,8 +143,8 @@ const nativeTemplates = [
   },
 ].map((item) => ({
   ...item,
-  version: item.version || (item.id === "time-series-window" ? "2.0.0" : "1.0.0"),
-  inputFormat: item.inputFormat || "time-series-window-input-v2",
+  version: item.version || "1.0.0",
+  inputFormat: item.inputFormat || "energy-time-series-input-v1",
   enabled: true,
 }));
 const registry = createTaskPluginRegistry([

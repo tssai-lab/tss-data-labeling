@@ -372,7 +372,8 @@ export default function NativeAssignment() {
                   path={`/assignments/${assignmentId}/samples/${sampleId}/data`}
                   result={nativeEditorResult(envelope)}
                   labels={work.specification.labels || []}
-                  resultSchemaVersion={work.specification.templateVersion || '2.0.0'}
+                  resultSchemaVersion={work.specification.templateVersion || '1.0.0'}
+                  energyRules={work.specification.editorConfig?.energyRules}
                   readOnly={readOnly}
                   footerActions={
                     !readOnly && (
@@ -396,7 +397,7 @@ export default function NativeAssignment() {
                         body: JSON.stringify({
                           baseRevision: row.draftRevision || 0,
                           explicitDone: done,
-                          resultFormat: work.specification.resultFormat || 'time-series-window-v2',
+                          resultFormat: work.specification.resultFormat || 'energy-time-series-v1',
                           result: value,
                         }),
                       },
