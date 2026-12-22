@@ -26,7 +26,7 @@ public class EnergyStationDayPlugin extends NativeTaskPlugin {
     }
 
     private static Descriptor binding() {
-        return new Descriptor("energy-time-series", "1.0.0", "能耗站点日标注", "TIME_SERIES",
+        return new Descriptor("energy-time-series", "1.0.0", "站点日能耗标注", "TIME_SERIES",
                 "energy-time-series-input-v1", "energy-time-series-v1", "energy-time-series-input@1.0.0",
                 "energy-time-series-result@1.0.0", "time-series-window-editor", true, true,
                 new Capabilities(true, true, true, true, true));
@@ -78,8 +78,6 @@ public class EnergyStationDayPlugin extends NativeTaskPlugin {
     }
 
     @Override public ArchiveParser.ParsedArchive parseArchive(UUID batch, UUID project) throws IOException {
-        if (!importer.accepts(batch)) throw new ImportFailure("INVALID_ENERGY_INPUT", "archive", 0, "manifest",
-                "请上传能耗数据集ZIP，包含manifest.json及小时/日表，或站点日样例表");
         return importer.parse(batch, project);
     }
 
