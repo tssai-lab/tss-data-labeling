@@ -20,7 +20,7 @@ public class NativeTaskPlugin implements TaskPlugin {
         this(descriptor,categories,s);
     }
     protected NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s) {
-        this(descriptor,categories,s,"time-series","2.0.0");
+        this(descriptor,categories,s,"time-series","1.0.0");
     }
     protected NativeTaskPlugin(Descriptor descriptor,TaskCategoryRegistry categories,WorkflowStore s,
             String categoryId,String categoryVersion) {

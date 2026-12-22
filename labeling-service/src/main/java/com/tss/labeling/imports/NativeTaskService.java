@@ -314,7 +314,7 @@ public class NativeTaskService {
     public JsonNode timeSeriesPreview(ActorContext actor, UUID project, UUID resource) {
         var file = ownerInputResource(actor, project, resource);
         var row = one("SELECT metadata::text AS metadata FROM input_resource WHERE id=? AND project_id=?", resource, project);
-        if (!"time-series-window-input-v2".equals(read((String) row.get("metadata")).path("inputFormat").asText()))
+        if (!"energy-time-series-input-v1".equals(read((String) row.get("metadata")).path("inputFormat").asText()))
             throw error(422, "INVALID_MAPPING_INPUT", "请选择已解析的时序曲线");
         try (var input = file.resource().getInputStream()) {
             return json.readTree(input);
@@ -329,7 +329,13 @@ public class NativeTaskService {
         if(!List.of("DRAFT","OPEN").contains(state))throw error(409,"PROJECT_CLOSED","项目当前只读");
         one("SELECT id FROM import_batch WHERE id=? AND project_id=? AND status='READY' FOR UPDATE",batch,project);
         if(key==null || key.isBlank() || key.length()>200)throw error(400,"INVALID_REQUEST","需要有效的幂等键");
-        if(tasks==null || !tasks.isArray() || tasks.isEmpty() || tasks.size()>10000)throw error(422,"INVALID_TASKS","请提供 1 至 10000 个平台任务");
+        var projectBinding = one("SELECT task_type,template_id,template_version FROM project WHERE id=?", project);
+        boolean energyStationDay = "energy-time-series".equals(projectBinding.get("template_id"))
+                && "1.0.0".equals(projectBinding.get("template_version"));
+        int taskLimit = energyStationDay ? 100000 : 10000;
+        if (energyStationDay && previewOnly) throw error(422,"INVALID_TASKS","能耗历史统计只由数据集导入生成，不能提交自定义曲线预览");
+        if(tasks==null || !tasks.isArray() || tasks.isEmpty() || tasks.size()>taskLimit)
+            throw error(422,"INVALID_TASKS","请提供 1 至 " + taskLimit + " 个平台任务");
         String op="POST:/imports/"+batch+(previewOnly ? "/preview-tasks" : "/tasks");
         String encoded;
         try{encoded=json.writeValueAsString(tasks);}catch(IOException exc){throw new IllegalStateException(exc);}
@@ -339,20 +345,19 @@ public class NativeTaskService {
             if(!hash.equals(replays.get(0).get("request_hash")))throw error(409,"IDEMPOTENCY_CONFLICT","同一幂等键请求内容不同");
             return read((String)replays.get(0).get("body"));
         }
-        var projectBinding = one("SELECT task_type,template_id,template_version FROM project WHERE id=?", project);
-        boolean timeSeriesWindow = "time-series-window".equals(projectBinding.get("template_id"))
-                && "2.0.0".equals(projectBinding.get("template_version"));
         boolean image = List.of("image-classification", "image-multilabel").contains(projectBinding.get("template_id"));
         String recordInputFormat = switch ((String) projectBinding.get("task_type")) {
             case "STRUCTURED" -> "structured-record-input-v1";
             case "SEMI_STRUCTURED" -> "semi-structured-document-input-v1";
             default -> null;
         };
-        String selectedInputFormat = timeSeriesWindow ? "time-series-window-input-v2" : recordInputFormat;
-        if (previewOnly && !timeSeriesWindow) throw error(422,"INVALID_MAPPING_INPUT","仅时序窗口任务支持曲线预览生成");
+        String selectedInputFormat = recordInputFormat;
+        if (previewOnly) throw error(422,"INVALID_MAPPING_INPUT","当前插件不支持自定义曲线预览生成");
         int created=0;
         var previewResourceIds=json.createArrayNode();
-        for(JsonNode task:tasks) {
+        if (energyStationDay) {
+            created = generateEnergySamples(project, batch, tasks);
+        } else for(JsonNode task:tasks) {
             if (!task.isObject()) throw error(422,"INVALID_TASKS","每个任务必须是 JSON 对象");
             if (selectedInputFormat != null && task.has("inputResourceId")) {
                 if (previewOnly || task.size() != 1) throw error(422,"INVALID_TASKS","请仅提供待选记录或曲线编号");
@@ -363,16 +368,13 @@ public class NativeTaskService {
                         SELECT * FROM input_resource WHERE id=? AND project_id=? AND batch_id=?
                         AND media_type='application/json' AND metadata->>'inputFormat'=?
                         """, resourceId, project, batch, selectedInputFormat);
-                if (timeSeriesWindow) validateTimeSeriesTask(timeSeriesPreview(actor, project, resourceId));
-                else {
-                    JsonNode metadata = read(resource.get("metadata").toString());
-                    if (!metadata.has("record")) throw error(422,"INVALID_TASKS","待选记录缺少解析内容");
-                    UUID source;
-                    try { source = UUID.fromString(metadata.path("sourceResourceId").asText()); }
-                    catch (IllegalArgumentException exception) { throw error(422,"INVALID_TASKS","待选记录缺少原文件来源"); }
-                    one("SELECT id FROM input_resource WHERE id=? AND project_id=? AND batch_id=? AND metadata->>'inputFormat'='original-record-file-v1'",
-                            source, project, batch);
-                }
+                JsonNode metadata = read(resource.get("metadata").toString());
+                if (!metadata.has("record")) throw error(422,"INVALID_TASKS","待选记录缺少解析内容");
+                UUID source;
+                try { source = UUID.fromString(metadata.path("sourceResourceId").asText()); }
+                catch (IllegalArgumentException exception) { throw error(422,"INVALID_TASKS","待选记录缺少原文件来源"); }
+                one("SELECT id FROM input_resource WHERE id=? AND project_id=? AND batch_id=? AND metadata->>'inputFormat'='original-record-file-v1'",
+                        source, project, batch);
                 created += db.update("""
                         INSERT INTO sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
                         VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT DO NOTHING
@@ -381,9 +383,7 @@ public class NativeTaskService {
                 continue;
             }
             if (recordInputFormat != null) throw error(422,"INVALID_TASKS","请先解析文件，再按 inputResourceId 选择记录生成样本");
-            if (timeSeriesWindow) {
-                validateTimeSeriesTask(task);
-            } else if (!task.path("data").isObject()) {
+            if (!task.path("data").isObject()) {
                 throw error(422,"INVALID_TASKS","平台任务需要 data 对象");
             }
             if (image) {
@@ -402,15 +402,12 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
             if (previewOnly) previewResourceIds.add(id.toString());
             try {
                 Path path=storage.sampleDirectory(batch).resolve(id+".bin");
-                if (timeSeriesWindow) parser.writeTimeSeriesWindowTask(path, task);
-                else parser.writeTask(path,task);
+                parser.writeTask(path,task);
                 created+=db.update("""
                         INSERT INTO %s(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)
                         VALUES (?,?,?,?,?,?,'application/json',?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
                         """.formatted(previewOnly ? "input_resource" : "sample"),id,project,batch,source,batch+"/samples/"+id+".bin",ImportStorage.sha256(path),
-                        json.writeValueAsString(timeSeriesWindow
-                                ? parser.timeSeriesWindowMetadata(task,Files.size(path))
-                                : parser.metadata(task,Files.size(path))));
+                        json.writeValueAsString(parser.metadata(task,Files.size(path))));
             }catch(IOException exc){throw error(503,"STORAGE_UNAVAILABLE","任务输入保存失败");}
         }
         if (!previewOnly) quotas.consume(project, created);
@@ -426,19 +423,26 @@ VALUES (?,?,?,?,?,?,?,?::jsonb) ON CONFLICT(batch_id,source_path) DO NOTHING
         return out;
     }
 
-    private void validateTimeSeriesTask(JsonNode task) {
-        JsonNode series = task.path("series"), times = series.path("time"), values = series.path("value");
-        if (!series.isObject() || !times.isArray() || !values.isArray() || times.size() < 2
-                || times.size() > 50000 || times.size() != values.size())
-            throw error(422,"INVALID_TASKS","时序窗口任务需要 2 至 50000 个时间点和等长数值数组");
-        long previous = Long.MIN_VALUE;
-        for (int index = 0; index < times.size(); index++) {
-            JsonNode time = times.get(index), value = values.get(index);
-            if (!time.isIntegralNumber() || !time.canConvertToLong() || time.longValue() <= previous
-                    || !(value.isNull() || value.isNumber() && Double.isFinite(value.doubleValue())))
-                throw error(422,"INVALID_TASKS","时序窗口必须使用严格递增的毫秒时间轴和数值数组");
-            previous = time.longValue();
+    private int generateEnergySamples(UUID project, UUID batch, JsonNode tasks) {
+        var ids = new LinkedHashSet<UUID>();
+        for (JsonNode task : tasks) {
+            if (!task.isObject() || task.size() != 1 || !task.path("inputResourceId").isTextual())
+                throw error(422,"INVALID_TASKS","能耗样本须从已解析的站点日记录选择");
+            try { ids.add(UUID.fromString(task.path("inputResourceId").asText())); }
+            catch (IllegalArgumentException failure) { throw error(422,"INVALID_TASKS","站点日记录编号无效"); }
         }
+        String encoded;
+        try { encoded = json.writeValueAsString(ids.stream().map(UUID::toString).toList()); }
+        catch (IOException failure) { throw new IllegalStateException(failure); }
+        String scope = " FROM input_resource WHERE project_id=? AND batch_id=? AND media_type='application/json'"
+                + " AND metadata->>'inputFormat'='energy-time-series-input-v1' AND metadata->>'energyInputVersion'='1.0.0'"
+                + " AND id IN (SELECT value::uuid FROM jsonb_array_elements_text(?::jsonb))";
+        Long found = db.queryForObject("SELECT count(*)" + scope, Long.class, project, batch, encoded);
+        if (found == null || found != ids.size()) throw error(422,"INVALID_TASKS","部分站点日记录不属于当前导入，或尚未通过能耗解析校验");
+        // 大范围选择使用同一事务批量写入，仍由调用方原子扣减额度及保存幂等回执。
+        return db.update("INSERT INTO sample(id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata)"
+                + " SELECT id,project_id,batch_id,source_path,storage_key,content_sha256,media_type,metadata" + scope
+                + " ON CONFLICT DO NOTHING", project, batch, encoded);
     }
 
     private Map<String,Object> media(UUID resource) {

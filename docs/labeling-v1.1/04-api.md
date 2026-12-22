@@ -1,6 +1,8 @@
 # 接口契约｜实际后端接口与边界
 
-更新：2026-12-05。统一前缀 `/api/labeling/v1`。本文件描述当前工作区的接口契约；时序窗口使用平台格式 `time-series-window-input-v2` / `time-series-window-v2`。结构化与半结构化使用 `structured-record-input-v1`、`semi-structured-document-input-v1` 和各自结果格式，由平台专用记录适配器处理，不使用 Label Studio XML。旧 `label-studio-task-v1` 只作为旧通用 JSON 导入时的兼容别名，不是当前时序插件格式；历史数据库行不被批量改写。CI、完整测试、服务器部署/迁移、真实模型质量和业务专家验收须分别核对，本文件不据此声称通过。
+2026-12-22：时序统一为 `energy-time-series@1.0.0`，输入／结果使用第一版独立契约。标注支持 DAY、POINT、INTERVAL、说明与置信度，规范冻结 `energyRules`。旧时序版本已移除；V50使旧任务退出使用。详见[能耗时序第一版](14-energy-time-series-v1.md)。
+
+更新：2026-12-05。统一前缀 `/api/labeling/v1`。本文件描述当前工作区的接口契约；时序窗口使用平台格式 `energy-time-series-input-v1` / `energy-time-series-v1`。结构化与半结构化使用 `structured-record-input-v1`、`semi-structured-document-input-v1` 和各自结果格式，由平台专用记录适配器处理，不使用 Label Studio XML。旧 `label-studio-task-v1` 只作为旧通用 JSON 导入时的兼容别名，不是当前时序插件格式；历史数据库行不被批量改写。CI、完整测试、服务器部署/迁移、真实模型质量和业务专家验收须分别核对，本文件不据此声称通过。
 
 ## 本轮实现入口速查
 
@@ -15,7 +17,7 @@
 | AI 重试 | POST `/ai-executions/{id}/retries` | 新执行，固定 retryOfExecutionId，只重试终态失败/未完成子集 |
 | 集成 | `/aggregation-algorithms`、项目 `/aggregations`、`/aggregations/{id}` 及 `/items` | 策略注册、建议保存及查询框架；当前无已注册可运行算法，不自动审核 |
 | 正式导出 | 项目 `/exports`、`/exports/{id}`、`/exports/{id}/download` | 持久异步作业，真实 ZIP；图像分类 CSV、时序窗口 JSONL；7 天到期 |
-| 时序窗口 | `/task-templates`；owner/assignment/Worker 按样本授权输入接口 | 自研曲线窗口编辑器；输入格式 `time-series-window-input-v2`，站点日 ZIP 仅是适配来源 |
+| 时序窗口 | `/task-templates`；owner/assignment/Worker 按样本授权输入接口 | 自研曲线窗口编辑器；输入格式 `energy-time-series-input-v1`，站点日 ZIP 仅是适配来源 |
 
 兼容：旧 `sample-reviews`、显式 samples[]、旧 submissionId 参考字段、图片格式和授权 file 路径继续有效。新界面应使用明确 resultId + baseReviewRevision 的审核；不能把兼容接口当成逐答案 CAS 接口。`sample-reviews` 的 ACCEPT 已正确写为 ACCEPTED；事件 action 仍为 ACCEPT。规范归属会在读取人工修订前校验。
 
@@ -25,12 +27,12 @@
 
 | 对象 | 字段及约束 | 责任与来源 |
 |---|---|---|
-| 时序窗口标注方式 | `templateId=time-series-window`、`templateVersion=2.0.0`、`taskType=TIME_SERIES`、`editorKey=time-series-window-editor`、`inputFormat=time-series-window-input-v2`、`inputSchemaId=time-series-window-input@2.0.0`、`resultFormat=time-series-window-v2`、`resultSchemaId=time-series-window-result@2.0.0` | 由平台曲线窗口编辑器、时序输入适配器及后端窗口结果校验器处理；站点日能耗 ZIP 是一种输入来源，不是任务插件 |
+| 时序窗口标注方式 | `templateId=energy-time-series`、`templateVersion=1.0.0`、`taskType=TIME_SERIES`、`editorKey=time-series-window-editor`、`inputFormat=energy-time-series-input-v1`、`inputSchemaId=energy-time-series-input@1.0.0`、`resultFormat=energy-time-series-v1`、`resultSchemaId=energy-time-series-result@1.0.0` | 由平台曲线窗口编辑器、时序输入适配器及后端窗口结果校验器处理；站点日能耗 ZIP 是一种输入来源，不是任务插件 |
 | 结构化实体抽取 | `templateId=structured-entity-extraction`、版本 `1.0.0`、`taskType=STRUCTURED`、编辑器 `structured-entity-extraction-editor` | CSV/XLSX/Parquet 输入；平台记录适配器解析；实体抽取结果由对应插件校验和导出 |
 | 半结构化关系标注 | `templateId=semi-structured-relation-annotation`、版本 `1.0.0`、`taskType=SEMI_STRUCTURED`、编辑器 `semi-structured-relation-annotation-editor` | JSON/JSONL/XML/YAML 输入；平台记录适配器解析；关系结果由对应插件校验和以侧车导出 |
 | 样本 | 平台 `sampleId` 为 UUID；`sourceTaskId` 对应 CSV 的 `task_id`，并保留数据集版本、来源文件及行定位、`stationKey`、`enterpriseKey`、`stationLevel`、`dateLocal`、`timezone=Asia/Shanghai` 和输入摘要 | B 导入并生成映射；来源 ID 不当作全局唯一 ID，重试应保持相同样本身份 |
 | 能耗输入 | `dailyKwh` 独立于 `series`；`series.name=load_curve`、`channel=value_kwh`、`unit=kWh`、`start` 为带时区的当天零点、`periodSeconds=3600`、`values` 为 24 个有限非负数或明确的 `null`；series 为单个对象；0 保留为 0 | B 提供授权读取接口；日值不当作第25个小时。缺失和重复处理按下列导入规则执行 |
-| 时序标注结果 | 新建项目使用 `time-series-window-v2` 的 `windows[]` | 旧 `annotation-record-v1` 和 `time-series-window-v1` 属于旧契约，不由当前时序插件注册；旧项目已归档，历史数据不改写 |
+| 时序标注结果 | 新建项目使用 `energy-time-series-v1` 的 `windows[]` | 旧 `annotation-record-v1` 和 `time-series-window-v1` 属于旧契约，不由当前时序插件注册；旧项目已归档，历史数据不改写 |
 | 置信度 | AI `confidence` 为实际可解释的 0—1 分数或 `null`；另保存 `modelVersion`、规则/模型版本和 `confidenceDescription`。人工自评放结果的独立字段，不能写成模型分数 | D 提供真实含义、版本和标签映射；A 校验并绑定执行记录；没有可信分数时保持未知 |
 | 需求方审核 | 结果保留 `sampleId`、规范版本、来源（人工提交或 AI execution）、结果版本及审核 revision；owner 执行接受、修改或标记待修正，记录操作人、原因和时间 | A 负责授权及审核记录，B 对齐结果列表/快照；AI 分档阈值仅用于筛选，不自动确认。现有 `POST /projects/{id}/sample-reviews` 的实际字段见9.3，新逐答案/CAS 审核见9.2 |
 
@@ -38,7 +40,7 @@
 
 #### 现行输入与完成规则
 
-四类方式各自使用冻结的输入/结果契约；时序窗口输入为严格递增的毫秒时间轴与对应数值列，结果为 `schemaVersion=2.0.0` 的 `windows`。站点日 ZIP 是该插件的输入适配来源，旧日标签/异常点/区间 annotations 契约不再作为当前窗口任务接口。历史领域草案见 [能耗说明](07-energy-requirements.md)，不能按旧示例调用新插件。
+四类方式各自使用冻结的输入/结果契约；时序窗口输入为严格递增的毫秒时间轴与对应数值列，结果为 `schemaVersion=1.0.0` 的 `windows`，包含 DAY／POINT／INTERVAL、判定说明和置信度。站点日 ZIP 是该插件的输入适配来源，旧日标签/异常点/区间 annotations 契约不再作为当前窗口任务接口。历史领域草案见 [能耗说明](07-energy-requirements.md)，不能按旧示例调用新插件。
 
 原生记录任务由平台记录适配器处理，图像方式使用图片输入。四个大类均可在标注设置中配置 `editorConfig.completion.allowEmpty`；完成规则由冻结规范的该字段与插件共同校验，默认不允许空结果；草稿允许未完成，整包提交仍要求所有成员明确完成。参考结果不初始化本轮草稿。人工席位提交后需求方可立即审核，无需等其他席位结束。
 
@@ -53,7 +55,7 @@
 - 新 POST 写操作带 Idempotency-Key；相同操作/调用者/键/内容重放同资源，同键不同内容 409。草稿 PUT 用 baseRevision，不同时强制幂等键。
 - 服务必须逐请求检查项目、样本、轮次和作者。管理员没有通用 owner 数据绕过。文件、下载同样授权。
 - 新处理发布、审核和成果接口都在项目范围，不要求 AI 样本先加入人工包。人工提交以单个 assignment 的领取包为完整性单位，同一发布计划的其他包不阻塞该包提交。
-- 候选、草稿、已提交、已审核是不同状态。AI confidence 由可信 Worker 提供，人工/owner 不能通过请求体伪装模型分数。
+- 候选、草稿、已提交、已审核是不同状态。AI 输出外层 confidence 由可信 Worker 提供；能耗结果内部 confidence 是标注员或模型填写的判定置信度，不表示实际准确率。
 - 默认 401 才引导重新登录；403 显示权限/启用提示，409 提示刷新或处理冲突，不能全部当作登录失效。
 
 ## 2. 身份、项目和权限（已有）
@@ -288,7 +290,7 @@ packageSize 默认10，执行模式默认纯人工、人工人数默认1。发�
 
 ## 5. 人工草稿与整包提交（已有）
 
-支持图片 `image-classification-v1`、`image-multilabel-v1`，时序 `time-series-window-v2`，结构化 `structured-entity-result-v1`，半结构化 `semi-structured-relation-result-v1`，按冻结插件分派；不接受原始 Label Studio 私有 JSON。时序窗口结果使用 `schemaVersion` 和 `windows[]`，每个窗口包含唯一 `id`、时间轴上的 `startTime`/`endTime`（毫秒）及规范内的 `labelId`。结构化结果保存实体抽取结果，半结构化结果保存关系及其端点。草稿可选传 inputHash，若与冻结样本不符409 INPUT_HASH_MISMATCH；草稿读取返回 inputHash。
+支持图片 `image-classification-v1`、`image-multilabel-v1`，时序 `energy-time-series-v1`，结构化 `structured-entity-result-v1`，半结构化 `semi-structured-relation-result-v1`，按冻结插件分派；不接受原始 Label Studio 私有 JSON。时序窗口结果使用 `schemaVersion` 和 `windows[]`，每个窗口包含唯一 `id`、时间轴上的 `startTime`/`endTime`（毫秒）及规范内的 `labelId`。结构化结果保存实体抽取结果，半结构化结果保存关系及其端点。草稿可选传 inputHash，若与冻结样本不符409 INPUT_HASH_MISMATCH；草稿读取返回 inputHash。
 
 PUT /assignments/{assignmentId}/drafts/{sampleId}：
 
@@ -647,7 +649,7 @@ POST `/projects/{id}/exports`，owner + 幂等键：
 
 GET `/exports/{id}/download` 每次重新检查 owner，返回真正 `application/zip` 二进制和附件文件名，私有 no-store；未成功409 EXPORT_NOT_READY、7天过期410 EXPORT_EXPIRED、他人404。过期归档不再下载，数据回收需另定保留策略。元数据含 ZIP sha256，downloadUrl 只在成功时非空；它不是公开授权 URL。
 
-图像插件新增 `JSONL`（`results.jsonl`），时序窗口插件新增 `time-series-window-csv-zip`（`windows.csv`）。图片分类专用格式输出 `results.csv`，通用 JSON/精简 JSON/CSV 与时序、结构化、半结构化格式由各自插件提供。每条导出保留样本、来源规范、结果、标注人、审核人及更新时间等可用追溯字段，CSV 文本单元格防公式注入。跨规范按 `specifications/{specVersionId}/` 分组，避免同标签 ID 在不同版本中含义不同；每组独立采用对应标签定义。
+图像插件新增 `JSONL`（`results.jsonl`），时序窗口插件新增 `energy-time-series-csv-zip`（`windows.csv`）。图片分类专用格式输出 `results.csv`，通用 JSON/精简 JSON/CSV 与时序、结构化、半结构化格式由各自插件提供。每条导出保留样本、来源规范、结果、标注人、审核人及更新时间等可用追溯字段，CSV 文本单元格防公式注入。跨规范按 `specifications/{specVersionId}/` 分组，避免同标签 ID 在不同版本中含义不同；每组独立采用对应标签定义。
 
 manifest 包含 schemaVersion/exportId/projectId/format/finalSnapshotIds/sampleCount/files[path,sha256,sizeBytes]、specifications、finalSnapshots、exportedBy、createdAt。包含原文件时增加 originals 与 originalFiles 清单。已固定成果及其导出不因后续取消确认或修订改变。新建导出的 manifest 使用 schemaVersion 1.1.0，增加 exportContract、dataVersions、labelVersions、pluginVersions、modelVersions；公共时间区分 submittedAt、reviewedAt、exportedAt，兼容保留 updated_at。字段定义、时间单位和原文件范围见[成果导出契约](11-export-contract.md)。
 
@@ -688,9 +690,9 @@ AI链路：上传READY→选择样本（不用包）→agents→ai-executions→
 
 ## 15. 注册模板与结构化输入（首轮已实现）
 
-GET `/task-templates`：启用身份，data 为后端注册的标注方式插件数组；字段包括 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。四类任务分别使用整图单标签分类、时序窗口、结构化实体抽取、半结构化关系标注。图像和时序方式还返回 categoryId/categoryVersion；记录方式的所属类别也由其插件绑定声明。后端保留 `image-classification@1.0.0` 与 `image-multilabel@1.0.0` 注册；当前前端项目创建界面只展示整图单标签分类，整图多标签插件及编辑器代码保留但不向用户提供新建选项。时序方式为 `time-series-window@2.0.0`。旧通用时序和站点日能耗标注方式不再注册，旧绑定项目虽由 V43 归档且数据库记录仍保留，但应用无法再按旧插件契约读取其结果；站点日 ZIP 仍由时序窗口输入适配器导入。此接口返回可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
+GET `/task-templates`：启用身份，data 为后端注册的标注方式插件数组；字段包括 templateId/templateVersion/taskType/inputFormat/resultFormat/inputSchemaId/resultSchemaId/editorKey/enabled。四类任务分别使用整图单标签分类、时序窗口、结构化实体抽取、半结构化关系标注。图像和时序方式还返回 categoryId/categoryVersion；记录方式的所属类别也由其插件绑定声明。后端保留 `image-classification@1.0.0` 与 `image-multilabel@1.0.0` 注册；当前前端项目创建界面只展示整图单标签分类，整图多标签插件及编辑器代码保留但不向用户提供新建选项。时序方式为 `energy-time-series@1.0.0`。旧通用时序和站点日能耗标注方式不再注册，旧绑定项目虽由 V43 归档且数据库记录仍保留，但应用无法再按旧插件契约读取其结果；站点日 ZIP 仍由时序窗口输入适配器导入。此接口返回可信注册声明，不返回远程代码、凭据或磁盘路径。未知 taskType/插件版本返回 422。
 
-GET `/task-categories`：启用身份，data 为独立注册的数据大类插件数组；字段 categoryId/categoryVersion/name/inputFormat/inputSchemaId/enabled。当前类别为 `image@1.0.0`、`time-series@2.0.0`、`structured@1.0.0`、`semi-structured@1.0.0`。创建项目时前端同时核对大类与具体标注方式的版本及输入契约。
+GET `/task-categories`：启用身份，data 为独立注册的数据大类插件数组；字段 categoryId/categoryVersion/name/inputFormat/inputSchemaId/enabled。当前类别为 `image@1.0.0`、`time-series@1.0.0`、`structured@1.0.0`、`semi-structured@1.0.0`。创建项目时前端同时核对大类与具体标注方式的版本及输入契约。
 
 创建项目与规范可传 templateId/templateVersion；旧图片请求省略仍兼容。规范只增版本，保存模板、输入/结果 schema ID 和注册描述 schemaDigest；旧图片规范回填标识，历史摘要可为空。草稿、人工完整提交、按提交 MODIFY、通用 OWNER 修订及 AI 成功输出均调用同一规范校验器。
 
@@ -720,7 +722,7 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 
 `GET /aggregation-algorithms?taskType=...` 返回已注册结果集成策略描述。策略按 algorithmId、任务类型和结果格式精确匹配；当前没有注册结果集成策略。新策略的证据存入现有 `aggregation_item.votes` 字段，响应结构兼容现有作业与条目接口。
 
-`creationAvailable` 表示当前项目创建界面是否开放此契约。新项目可选择图像、时序、结构化和半结构化大类下已启用的具体标注方式。时序窗口方式绑定 `time-series-window@2.0.0`，使用 `time-series-window-v2`；结构化实体抽取和半结构化关系标注各自使用独立编辑器与结果契约。旧的通用时序和站点日能耗任务插件不再保留兼容注册项。
+`creationAvailable` 表示当前项目创建界面是否开放此契约。新项目可选择图像、时序、结构化和半结构化大类下已启用的具体标注方式。时序窗口方式绑定 `energy-time-series@1.0.0`，使用 `energy-time-series-v1`；结构化实体抽取和半结构化关系标注各自使用独立编辑器与结果契约。旧的通用时序和站点日能耗任务插件不再保留兼容注册项。
 
 项目详情新增 `templateId`、`templateVersion`；创建项目传入这两个字段后，由 V24 持久绑定。导入批次也在创建时固定版本。V28 冻结成果审核来源，V29 支持同一发布组并行发布；V30 将标注员提供方版本固定到提交、AI 执行和成果快照，V31 允许同一 AI 轮次包含多个独立 Agent 执行，V32 支持人工与 AI 共用一轮。历史规范和成果只有在对应插件版本仍安装时才能由应用读取与校验；本项目已删除旧时序标注插件，因此绑定旧 `time-series` 或 `energy-station-day` 标注插件的历史数据仍在数据库中，但当前应用不提供读取、编辑或转换能力。修改规范不覆盖旧版本。不兼容输入 schema 的升级返回 `PLUGIN_INPUT_MIGRATION_REQUIRED`。
 
@@ -748,14 +750,13 @@ assignment specification 含模板/schema 标识；Worker claim 也返回绑定�
 - `POST /projects/{projectId}/imports`：新增 `previewBeforeImport`（默认 false，前端新上传传 true）；四类数据先保存 input_resource，经 `/projects/{projectId}/imports/{batchId}/tasks` 明确选择后生成 sample，避免上传即全量导入。
 
 ### 四类数据导入预览与选择（2026-12-12）
-> 当前时序前端仅开放甲方站点日能耗包，自动读取站点、日期和 24 小时能耗。下述通用 CSV 映射与时序 JSON 接口保留兼容，但不在本期用户界面开放；已有数据不删除。
+> 当前时序仅支持能耗数据集 ZIP，自动读取站点、日期、24小时能耗及历史统计；通用 CSV 映射和时序 JSON 导入已移除。旧任务经 V50退出使用，历史原始记录保留。
 
-- 新前端统一传 `previewBeforeImport=true`。站点日能耗 ZIP 和平台时序 JSON 先完成输入校验，再登记待选曲线；此时 `validSampleCount=0`，`resourceCount` 表示解析项数量。省略此标记的已有客户端继续直接导入，不修改已生成样本。
-- `GET /projects/{projectId}/input-resources`：时序候选项的 `metadata.inputFormat=time-series-window-input-v2`，包含 `displayName`、`pointCount`、`startTime`、`endTime`。曲线与普通 CSV 文件分别展示；曲线数量不等于原始文件数。
+- 新前端统一传 `previewBeforeImport=true`。能耗数据集 ZIP 先完成输入校验，再登记待选曲线；此时 `validSampleCount=0`，`resourceCount` 表示解析项数量。省略此标记的已有客户端继续直接导入，不修改已生成样本。
+- `GET /projects/{projectId}/input-resources`：时序候选项的 `metadata.inputFormat=energy-time-series-input-v1`，包含 `displayName`、`pointCount`、`startTime`、`endTime`。列表仅展示已解析站点日，原始CSV不作为可选样本；候选数量不等于文件数。
 - `GET /projects/{projectId}/input-resources/{resourceId}/time-series-preview`：项目 owner 授权读取待选曲线，返回公共 `data` 包装的时序输入；他人或其他项目资源返回 404，非时序资源返回 422。预览不生成 sample。
 - `POST /projects/{projectId}/imports/{batchId}/tasks`：时序选择体为 `{"tasks":[{"inputResourceId":"<待选曲线UUID>"}]}`，带 `Idempotency-Key`。服务端校验项目、批次、输入格式与时间轴后生成样本，保留源路径、来源编号、数据版本及输入摘要。返回 `createdTaskCount`、`mappedTaskCount`；再次选择已生成项不重复新增，前端明确提示新增与跳过数量。
 - 普通 CSV 使用 `task-mapping` 配置时间列、单一数值列及分组列；预览批次先生成待选曲线，响应增加 `previewTaskCount`，`createdTaskCount=0`。用户继续展开曲线并选择，再生成最终样本；旧客户端的非预览批次仍直接生成。
-- 时序 CSV 映射预览响应另返回 `previewResourceIds`（本次映射对应的全部曲线编号，包含已存在项）和 `csvMapping`。`csvMapping` 包含 `config`、`previewResourceIds`、`sourceSha256`，同时保存到原 CSV 的 `metadata.csvMapping`；配置成功后才更新，失败保留原配置。前端据此恢复字段和选择文件对应曲线，仍只通过 `/imports/{batchId}/tasks` 提交曲线编号。V48 仅开放 `input_resource.metadata` 的列更新权限，不修改原文件或已有样本。
 - 手动勾选任意曲线即可生成，无需先勾底部确认框。底部仍显示“我已核对文件、字段和样例”，在待选曲线列表中承担全选／取消全选，并显示半选状态；未选择、只读或操作中不能生成。
 
 - 结构化 CSV／XLSX／Parquet 与半结构化 JSON／JSONL／XML／YAML 在预览批次中不立即生成样本；每条成功解析的记录成为待选资源，格式分别为 `structured-record-input-v1`、`semi-structured-document-input-v1`。原文件继续以 `original-record-file-v1` 留存，不能把原文件资源作为样本选择。错误行仍进入批次错误报告，不影响其他有效记录的选择。

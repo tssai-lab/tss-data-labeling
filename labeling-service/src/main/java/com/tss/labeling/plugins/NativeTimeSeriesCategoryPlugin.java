@@ -23,12 +23,12 @@ public class NativeTimeSeriesCategoryPlugin implements TaskCategoryPlugin {
     }
 
     @Override public Descriptor descriptor() {
-        return new Descriptor("time-series", "2.0.0", "时序标注", "time-series-window-input-v2",
-                "time-series-window-input@2.0.0", true);
+        return new Descriptor("time-series", "1.0.0", "时序标注", "energy-time-series-input-v1",
+                "energy-time-series-input@1.0.0", true);
     }
 
     @Override public ArchiveParser.ParsedArchive parseArchive(UUID batch, String taskType) throws IOException {
-        return parser.parse(batch, taskType, descriptor().inputFormat());
+        throw error(422, "INVALID_ENERGY_INPUT", "请通过能耗站点日插件导入数据集ZIP");
     }
 
     @Override public JsonNode readInput(UUID project, UUID sample, String authorizedSamplePath) {

@@ -103,12 +103,12 @@ public class ArchiveParser {
                                 String source=path+"#task-"+index++;
                                 UUID id=UUID.nameUUIDFromBytes((batch+"\n"+source).getBytes(StandardCharsets.UTF_8));
                                 Path target=storage.sampleDirectory(batch).resolve(id+".bin");
-                                if ("time-series-window-input-v2".equals(inputFormat))
+                                if ("energy-time-series-input-v1".equals(inputFormat))
                                     nativeInputs.writeTimeSeriesWindowTask(target, task);
                                 else nativeInputs.writeTask(target,task);
                                 long bytes=Files.size(target);
                                 samples.add(new ParsedSample(id,source,batch+"/samples/"+id+".bin",ImportStorage.sha256(target),
-                                        "application/json", "time-series-window-input-v2".equals(inputFormat)
+                                        "application/json", "energy-time-series-input-v1".equals(inputFormat)
                                                 ? nativeInputs.timeSeriesWindowMetadata(task, bytes) : nativeInputs.metadata(task,bytes,inputFormat)));
                             }
                         } catch(IOException exception) { throw new InvalidImage("INVALID_TASK_JSON",exception.getMessage()); }

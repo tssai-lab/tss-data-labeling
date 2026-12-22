@@ -66,9 +66,9 @@ class TaskPluginRegistryTest {
         assertEquals(3,registry.templates().size());
         var available=registry.templates().stream().filter(item->Boolean.TRUE.equals(item.get("creationAvailable"))).toList();
         assertEquals(Set.of("IMAGE_CLASSIFICATION","IMAGE_MULTILABEL","TIME_SERIES"),available.stream().map(item->item.get("taskType")).collect(java.util.stream.Collectors.toSet()));
-        assertEquals("time-series-window", available.stream().filter(item -> "TIME_SERIES".equals(item.get("taskType")))
+        assertEquals("energy-time-series", available.stream().filter(item -> "TIME_SERIES".equals(item.get("taskType")))
                 .findFirst().orElseThrow().get("templateId"));
-        assertNotNull(registry.forNewProject("TIME_SERIES","time-series-window","2.0.0"));
+        assertNotNull(registry.forNewProject("TIME_SERIES","energy-time-series","1.0.0"));
         assertThrows(RuntimeException.class,()->registry.resolve("TIME_SERIES","time-series","1.0.0"));
         assertThrows(RuntimeException.class,()->registry.forNewProject("COMPUTER_VISION","computer-vision","1.0.0"));
         assertThrows(RuntimeException.class,()->registry.resolve("COMPUTER_VISION","computer-vision","1.0.0"));
@@ -121,25 +121,30 @@ class TaskPluginRegistryTest {
     }
     @Test void retiredTimeSeriesPluginsAreUnavailable() {
         var categories = new TaskCategoryRegistry(List.of(new NativeTimeSeriesCategoryPlugin(null, null, null)));
-        var current = new TimeSeriesWindowPlugin(categories, null, null, null);
+        var current = new EnergyStationDayPlugin(categories, null, null, null);
+        var retired = List.of("time-series-window@1.0.0", "time-series-window@2.0.0", "time-series-window@3.0.0");
         var registry = new TaskPluginRegistry(List.of(current), new TaskCapabilityRegistry(), categories);
+        for (String binding : retired) {
+            String[] parts = binding.split("@");
+            assertThrows(RuntimeException.class, () -> registry.resolve("TIME_SERIES", parts[0], parts[1]));
+        }
 
-        assertEquals(List.of("time-series-window"), registry.templates().stream()
+        assertEquals(List.of("energy-time-series"), registry.templates().stream()
                 .map(item -> item.get("templateId")).toList());
         assertThrows(RuntimeException.class, () -> registry.resolve("TIME_SERIES", "time-series", "1.0.0"));
         assertThrows(RuntimeException.class, () -> registry.resolve("TIMESERIES_ANNOTATION", "energy-station-day", "1.0.0"));
     }
     @Test void timeSeriesCategoryIsRegisteredIndependentlyAndKeepsFrozenTaskContract() {
         var categories = new TaskCategoryRegistry(List.of(new NativeTimeSeriesCategoryPlugin(null, null, null)));
-        var plugin = new TimeSeriesWindowPlugin(categories, null, null, null);
+        var plugin = new EnergyStationDayPlugin(categories, null, null, null);
         var registry = new TaskPluginRegistry(List.of(plugin), new TaskCapabilityRegistry(), categories);
         var entry = registry.templates().get(0);
         assertEquals("time-series", entry.get("categoryId"));
-        assertEquals("2.0.0", entry.get("categoryVersion"));
-        assertEquals("time-series-window-input@2.0.0", categories.templates().get(0).get("inputSchemaId"));
+        assertEquals("1.0.0", entry.get("categoryVersion"));
+        assertEquals("energy-time-series-input@1.0.0", categories.templates().get(0).get("inputSchemaId"));
         assertEquals(TaskTemplates.digest("TIME_SERIES"), entry.get("schemaDigest"));
-        assertEquals("time-series-window-v2", entry.get("resultFormat"));
-        assertThrows(RuntimeException.class, () -> new TimeSeriesWindowPlugin(imageCategories(), null, null, null));
+        assertEquals("energy-time-series-v1", entry.get("resultFormat"));
+        assertThrows(RuntimeException.class, () -> new EnergyStationDayPlugin(imageCategories(), null, null, null));
     }
     @Test void imageMultilabelValidatesIndependentResultContractAndExports() {
         var plugin = new ImageMultilabelPlugin(imageCategories());

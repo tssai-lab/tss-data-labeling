@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class AssistantService {
     private static final Set<String> SUPPORTED = Set.of(
-            "image-classification@1.0.0", "time-series-window@2.0.0",
+            "image-classification@1.0.0", "energy-time-series@1.0.0",
             "structured-entity-extraction@1.0.0", "semi-structured-relation-annotation@1.0.0");
     private static final int MAX_PENDING = 32;
     private static final int MAX_PER_ACTOR = 4;

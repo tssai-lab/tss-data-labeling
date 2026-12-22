@@ -181,7 +181,7 @@ updated_at = CURRENT_TIMESTAMP WHERE id = ?
             parsed = plugin.parseArchive(batch, project);
             plugin.validateImport(project, parsed);
             if ((Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL", "STRUCTURED", "SEMI_STRUCTURED").contains(taskType)
-                    || "time-series-window".equals(binding.get("template_id")))
+                    || "energy-time-series".equals(binding.get("template_id")))
                     && Boolean.TRUE.equals(db.queryForObject("SELECT preview_before_import FROM import_batch WHERE id=?", Boolean.class, batch))) {
                 var files = new ArrayList<>(parsed.resources());
                 files.addAll(parsed.samples());

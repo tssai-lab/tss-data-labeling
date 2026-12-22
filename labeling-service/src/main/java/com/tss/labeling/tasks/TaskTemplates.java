@@ -39,18 +39,18 @@ public final class TaskTemplates {
                 editor = "image-multilabel-editor";
             }
             case "TIME_SERIES" -> {
-                id = "time-series-window";
-                input = "time-series-window-input-v2";
-                result = "time-series-window-v2";
-                inputSchema = "time-series-window-input@2.0.0";
-                resultSchema = "time-series-window-result@2.0.0";
+                id = "energy-time-series";
+                input = "energy-time-series-input-v1";
+                result = "energy-time-series-v1";
+                inputSchema = "energy-time-series-input@1.0.0";
+                resultSchema = "energy-time-series-result@1.0.0";
                 editor = "time-series-window-editor";
             }
             default -> throw error(422, "TEMPLATE_UNSUPPORTED", "未注册该任务类型的模板");
         }
         Map<String, Object> t = new LinkedHashMap<>();
         t.put("templateId", id);
-        t.put("templateVersion", "TIME_SERIES".equals(type) ? "2.0.0" : "1.0.0");
+        t.put("templateVersion", "1.0.0");
         t.put("taskType", type);
         t.put("inputFormat", input);
         t.put("resultFormat", result);

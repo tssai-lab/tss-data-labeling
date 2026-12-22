@@ -50,8 +50,8 @@ public class BuiltInPlugins {
                 new TaskPlugin.Capabilities(true, true, true, true, true));
     }
 
-    @Bean TaskPlugin timeSeriesWindowPlugin(TaskCategoryRegistry categories, WorkflowStore store,
-            TimeSeriesWindowImport energyImport, ImportStorage storage) {
-        return new TimeSeriesWindowPlugin(categories, store, energyImport, storage);
+    @Bean TaskPlugin energyStationDayPlugin(TaskCategoryRegistry categories, WorkflowStore store,
+            ImportStorage storage, EnergyStationDayImport fullImport) {
+        return new EnergyStationDayPlugin(categories, store, storage, fullImport);
     }
 }

@@ -59,7 +59,9 @@ class MigrationUpgradeTest {
             assertEquals("ARCHIVED",db.queryForObject("SELECT status FROM labeling.project WHERE id=?",String.class,legacyEnergy));
             assertEquals("time-series",db.queryForObject("SELECT template_id FROM labeling.project WHERE id=?",String.class,legacyTimeSeries));
             assertEquals("energy-station-day",db.queryForObject("SELECT template_id FROM labeling.project WHERE id=?",String.class,legacyEnergy));
-            assertNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",Object.class,legacyEnergy));
+            assertNotNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",Object.class,legacyEnergy));
+            assertNotNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",Object.class,legacyTimeSeries));
+            assertEquals(1, db.queryForObject("SELECT count(*) FROM labeling.business_template WHERE task_type='TIME_SERIES' AND enabled AND template_id='energy-time-series' AND template_version='1.0.0'",Integer.class));
             assertNotNull(db.queryForObject("SELECT deleted_at FROM labeling.project WHERE id=?",java.sql.Timestamp.class,retiredProject));
             assertEquals("1.0.0",db.queryForObject("SELECT template_version FROM labeling.import_batch WHERE id=?",String.class,batch));
             assertEquals(before,db.queryForMap("SELECT result::text AS result,result_id FROM labeling.submission_item WHERE submission_id=?",submission));
