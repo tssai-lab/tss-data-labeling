@@ -5,8 +5,8 @@ import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-compone
 const text = (node) => (node?.props?.children || []).map((child) =>
   typeof child === 'object' ? text(child) : child).join('');
 const savedWindows = [
-  { id: 'first', startTime: 0, endTime: 1000, labelId: 'normal' },
-  { id: 'second', startTime: 1000, endTime: 2000, labelId: 'normal' },
+  { id: 'first', kind: 'INTERVAL', startTime: 0, endTime: 1000, labelId: 'normal' },
+  { id: 'second', kind: 'INTERVAL', startTime: 1000, endTime: 2000, labelId: 'normal' },
 ];
 
 async function setup() {
@@ -19,7 +19,7 @@ async function setup() {
   const primitives = {
     Alert: 'Alert', Button: 'Button', Card: 'Card', Drawer: 'Drawer',
     Empty: 'Empty', Input: { Search: 'Search', TextArea: 'TextArea' },
-    Modal: { confirm() {} }, Select: 'Select', Space: 'Space', Spin: 'Spin', Tag: 'Tag',
+    InputNumber: 'InputNumber', Modal: { confirm() {} }, Select: 'Select', Space: 'Space', Spin: 'Spin', Tag: 'Tag',
     Typography: { Text: 'Text', Title: 'Title', Paragraph: 'Paragraph' },
   };
   const host = renderHooks(new URL('./NativeAssignment.tsx', import.meta.url), {}, {
@@ -41,12 +41,12 @@ async function setup() {
         }
         return {
           projectId: 'energy', status: 'IN_PROGRESS', specification: {
-            editorKey: 'time-series-window-editor', templateVersion: '2.0.0',
-            resultFormat: 'time-series-window-v2', labels: [{ id: 'normal', name: '正常' }],
+            editorKey: 'time-series-window-editor', templateVersion: '1.0.0',
+            resultFormat: 'energy-time-series-v1', labels: [{ id: 'normal', name: '正常' }],
           },
           items: [
             { sampleId: 'one', draftRevision: 1, displayName: '站点日一',
-              result: { schemaVersion: '2.0.0', windows: savedWindows } },
+              result: { schemaVersion: '1.0.0', windows: savedWindows } },
             { sampleId: 'two', draftRevision: 0, displayName: '站点日二' },
           ],
         };
@@ -73,8 +73,9 @@ async function setup() {
         '@/services/annotationId.mjs': { annotationId: () => `new-${++id}` },
         '@/services/labeling': {
           describeLabelingError: (error) => error.message,
-          labelingJson: async () => ({ series: { time: [0, 1000, 2000], value: [1, 3, 2] } }),
+          labelingJson: async () => ({ series: { time: Array.from({ length: 24 }, (_, i) => i * 3600000), value: Array(24).fill(1) } }),
         },
+        './EnergyReferencePanel': { default: () => null },
         './useSaveNotification': { useSaveNotification: () => ({ saved() {} }) },
       }, { window: { confirm: (message) => { prompts.push(message); return permit; } } });
     } else Object.assign(child.props, node.props);
@@ -88,7 +89,7 @@ async function setup() {
     };
     const event = (clientX) => ({ currentTarget, clientX, button: 0, isPrimary: true, pointerId: 1 });
     child.nodes('svg')[0].props.onPointerDown(event(68));
-    child.nodes('svg')[0].props.onPointerUp(event(876)); child.render();
+    child.nodes('svg')[0].props.onPointerUp(event(68 + 808 * 3 / 24)); child.render();
     child.nodes('Button').find((node) => text(node) === '添加窗口').props.onClick();
   }
   return {

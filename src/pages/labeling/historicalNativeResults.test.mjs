@@ -5,19 +5,19 @@ import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-compone
 const text = (node) => (node?.props?.children || []).map((child) =>
   typeof child === 'object' ? text(child) : child).join('');
 const primitives = {
-  Alert: 'Alert', Button: 'Button', Card: 'Card', Empty: 'Empty', Modal: 'Modal', Select: 'Select',
+  Alert: 'Alert', Button: 'Button', Card: 'Card', Empty: 'Empty', Input: { TextArea: 'TextArea' }, InputNumber: 'InputNumber', Modal: 'Modal', Select: 'Select',
   Space: 'Space', Spin: 'Spin', Table: 'Table', Tag: 'Tag',
   Typography: { Text: 'Text', Title: 'Title', Paragraph: 'Paragraph' },
 };
 const start = Date.parse('2026-09-26T00:00:00+08:00');
 const hour = 3_600_000;
 const results = [
-  { schemaVersion: '2.0.0', windows: [
-    { id: 'one', startTime: start + 3 * hour, endTime: start + 6 * hour, labelId: 'normal' },
-    { id: 'two', startTime: start + 15 * hour, endTime: start + 18 * hour, labelId: 'abnormal' },
+  { schemaVersion: '1.0.0', windows: [
+    { id: 'one', kind: 'INTERVAL', startTime: start + 3 * hour, endTime: start + 6 * hour, labelId: 'normal' },
+    { id: 'two', kind: 'INTERVAL', startTime: start + 15 * hour, endTime: start + 18 * hour, labelId: 'abnormal' },
   ] },
-  { schemaVersion: '2.0.0', windows: [
-    { id: 'other', startTime: start + 4 * hour, endTime: start + 7 * hour, labelId: 'abnormal' },
+  { schemaVersion: '1.0.0', windows: [
+    { id: 'other', kind: 'INTERVAL', startTime: start + 4 * hour, endTime: start + 7 * hour, labelId: 'abnormal' },
   ] },
 ];
 const labels = [{ id: 'normal', name: '历史正常' }, { id: 'abnormal', name: '历史异常' }];
@@ -32,6 +32,7 @@ async function checkWindows(props, expected) {
     antd: primitives,
     '@/services/annotationId.mjs': { annotationId: () => 'unused' },
     '@/services/labeling': { labelingJson: async () => curve, describeLabelingError: (error) => error.message },
+    './EnergyReferencePanel': { default: () => null },
     './useSaveNotification': { useSaveNotification: () => ({ saved() {} }) },
   });
   try {
@@ -40,7 +41,7 @@ async function checkWindows(props, expected) {
     assert.equal(rectangles.length, expected.windows.length);
     rectangles.forEach((node, index) => {
       const window = expected.windows[index];
-      const width = (window.endTime - window.startTime) / (23 * hour) * 808;
+      const width = (window.endTime - window.startTime) / (24 * hour) * 808;
       assert.ok(Math.abs(node.props.width - width) < 1e-8);
     });
     for (const window of expected.windows) {
@@ -56,7 +57,7 @@ for (const wrapped of [false, true]) {
     const entries = results.map((result, index) => ({
       submissionId: `submission-${index}`, annotatorName: index ? 'admin01' : 'user02',
       submittedAt: '2026-12-13T00:00:00Z', versionNo: index + 1,
-      templateId: 'time-series-window', templateVersion: '2.0.0', labels,
+      templateId: 'energy-time-series', templateVersion: '1.0.0', labels,
       instructions: `历史说明${index}`, result: wrapped ? { result } : result,
     }));
     const before = JSON.stringify(entries);
@@ -117,7 +118,7 @@ for (const [templateId, mode] of [['structured-entity-extraction', 'entity'], ['
 
 for (const wrapped of [false, true]) {
   for (const [format, editorName] of [
-    ['time-series-window-v2', 'WindowEditor'],
+    ['energy-time-series-v1', 'WindowEditor'],
     ['structured-entity-result-v1', 'RecordEditor'],
     ['semi-structured-relation-result-v1', 'RecordEditor'],
   ]) {
@@ -137,7 +138,7 @@ for (const wrapped of [false, true]) {
             items: [{ sampleId: 'sample', action: 'MODIFY', result: envelope(modified) }],
           } : {
             submittedBy: 'worker', assignmentId: 'old-assignment', projectId: 'project',
-            specification: { labels, templateVersion: '2.0.0', resultSchemaId: 'record-v1', editorConfig: {} },
+            specification: { labels, templateVersion: '1.0.0', resultSchemaId: 'record-v1', editorConfig: {} },
             items: [{ sampleId: 'sample', sourcePath: 'ST-0400', resultFormat: format, result: envelope(original) }],
           },
         },

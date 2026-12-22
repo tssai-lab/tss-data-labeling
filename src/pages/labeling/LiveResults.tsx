@@ -718,7 +718,7 @@ export default function LiveResults({
                   specVersionId: spec.specVersionId,
                   sampleId: revisionRow.sampleId,
                   baseReviewRevision: revisionRow.reviewRevision,
-                  resultFormat: spec.resultFormat || 'time-series-window-v2',
+                  resultFormat: spec.resultFormat || 'energy-time-series-v1',
                   result,
                   reason: revisionReason.trim(),
                 };

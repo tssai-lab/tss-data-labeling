@@ -34,6 +34,26 @@ const publicPaths = new Set([
   '/labeling/help',
 ]);
 
+/** 首次打开及路由切换时，按当前平台更新浏览器页签名称。 */
+export function onRouteChange({
+  location,
+}: {
+  location: { pathname: string };
+}): void {
+  const labelingPaths = [
+    '/labeling',
+    '/label-projects',
+    '/manual-label-server',
+    '/manual-label',
+  ];
+  const isLabelingPage = labelingPaths.some(
+    (path) => location.pathname === path || location.pathname.startsWith(`${path}/`),
+  );
+  document.title = isLabelingPage
+    ? '东南大学数据标注平台'
+    : defaultSettings.title || '东南大学 AI 平台';
+}
+
 /** 后端 role_id → access.ts 使用的角色码 */
 function roleIdToAccessRole(roleId?: number): API.UserRole | undefined {
   if (roleId === 1) return 'super_admin';

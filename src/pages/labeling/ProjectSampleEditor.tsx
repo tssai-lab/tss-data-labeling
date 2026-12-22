@@ -141,13 +141,14 @@ export default function ProjectSampleEditor({
     );
   }
   const templateId = version.templateId || '';
-  if (!legacy && templateId === 'time-series-window')
+  if (!legacy && templateId === 'energy-time-series')
     return (
       <TimeSeriesWindowEditor
         path={`/projects/${project.projectId}/samples/${sampleId}/data`}
         result={nativeEditorResult(result)}
         allowEmpty={!!version.editorConfig?.completion?.allowEmpty}
-        resultSchemaVersion={version.templateVersion || '2.0.0'}
+        resultSchemaVersion={version.templateVersion || '1.0.0'}
+        energyRules={version.editorConfig?.energyRules}
         labels={version.labels}
         readOnly={!onSave}
         instructions={version.instructions}

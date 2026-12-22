@@ -5,6 +5,8 @@ import {
   Button,
   Card,
   Empty,
+  Input,
+  InputNumber,
   Select,
   Space,
   Spin,
@@ -15,6 +17,7 @@ import type { PointerEvent as ReactPointerEvent, ReactNode, SetStateAction } fro
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 import type { AssistantEditor } from './AnnotationAssistant';
+import EnergyReferencePanel, { type EnergyRules } from './EnergyReferencePanel';
 
 type SeriesTask = {
   id?: string;
@@ -24,6 +27,11 @@ type SeriesTask = {
     dateLocal?: string;
     timezone?: string;
     unit?: string;
+    dailyKwh?: number | null;
+    enterpriseKey?: string;
+    stationLevel?: string;
+    dayEnd?: number;
+    historySummary?: any;
     [key: string]: unknown;
   };
   meta?: { displayName?: string };
@@ -33,8 +41,9 @@ type TimeWindow = {
   startTime: number;
   endTime: number;
   labelId: string;
+  kind: 'DAY' | 'POINT' | 'INTERVAL';
 };
-export type WindowResult = { schemaVersion: string; windows: TimeWindow[] };
+export type WindowResult = { schemaVersion: string; windows: TimeWindow[]; notes?: string; confidence?: number | null };
 
 export default function TimeSeriesWindowEditor({
   path,
@@ -45,6 +54,7 @@ export default function TimeSeriesWindowEditor({
   previewOnly = false,
   allowEmpty = false,
   instructions,
+  energyRules,
   navigation,
   footerActions,
   renderAssistant,
@@ -59,6 +69,7 @@ export default function TimeSeriesWindowEditor({
   previewOnly?: boolean;
   allowEmpty?: boolean;
   instructions?: string;
+  energyRules?: EnergyRules;
   navigation?: ReactNode;
   footerActions?: ReactNode;
   renderAssistant?: (content: ReactNode, editor: AssistantEditor) => ReactNode;
@@ -69,7 +80,10 @@ export default function TimeSeriesWindowEditor({
   const [task, setTask] = useState<SeriesTask>();
   const [error, setError] = useState('');
   const [windows, setWindows] = useState<TimeWindow[]>(result?.windows || []);
-  const schemaVersion = resultSchemaVersion || result?.schemaVersion || '2.0.0';
+  const schemaVersion = resultSchemaVersion || result?.schemaVersion || '1.0.0';
+  const [annotationKind, setAnnotationKind] = useState<'DAY' | 'POINT' | 'INTERVAL'>('INTERVAL');
+  const [notes, setNotes] = useState(result?.notes || '');
+  const [confidence, setConfidence] = useState<number | null>(result?.confidence ?? null);
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
@@ -88,7 +102,8 @@ export default function TimeSeriesWindowEditor({
   const times = task?.data?.series?.time || [];
   const values = task?.data?.series?.value || [];
   const minTime = times[0] || 0;
-  const maxTime = times[times.length - 1] || 1;
+  const maxTime = times.length ? task?.data?.dayEnd || times[0] + 86_400_000 : times[times.length - 1] || 1;
+  const boundaries = times.length ? [...times, maxTime] : times;
   const range = Math.max(1, maxTime - minTime);
   const points = useMemo(
     () => values.map((value, index) => ({ time: times[index], value })),
@@ -109,22 +124,26 @@ export default function TimeSeriesWindowEditor({
         const time = next?.data?.series?.time;
         const value = next?.data?.series?.value;
         if (
+          schemaVersion !== '1.0.0' ||
           !Array.isArray(time) ||
           !Array.isArray(value) ||
           time.length !== value.length ||
-          time.length < 2
+          time.length !== 24
         )
-          throw new Error('样本不符合时序窗口输入格式');
+          throw new Error('样本不符合能耗时序第一版的24小时输入格式');
         setTask(next);
       })
       .catch((reason) => {
         if (!abort.signal.aborted) setError(describeLabelingError(reason));
       });
     return () => abort.abort();
-  }, [path]);
+  }, [path, schemaVersion]);
 
   useEffect(() => {
     setWindows(result?.windows || []);
+    setNotes(result?.notes || '');
+    setConfidence(result?.confidence ?? null);
+    setAnnotationKind('INTERVAL');
     // 切换样本或收到已保存结果时，重建当前编辑基线。
     editState.current.dirty = false;
     setSelection(undefined);
@@ -205,6 +224,7 @@ export default function TimeSeriesWindowEditor({
   const timeTicks = times.filter(
     (_, index) => index % tickStep === 0 || index === times.length - 1,
   );
+  if (times.length) timeTicks.push(maxTime);
   // 时间刻度按实际时间间隔定位；距离上一刻度过近时仅保留最后一个端点。
   if (
     timeTicks.length > 2 &&
@@ -226,18 +246,23 @@ export default function TimeSeriesWindowEditor({
     );
     const time = minTime + ratio * range;
     let left = 0;
-    let right = times.length - 1;
+    let right = boundaries.length - 1;
     while (left < right) {
       const middle = Math.floor((left + right) / 2);
-      if (times[middle] < time) left = middle + 1;
+      if (boundaries[middle] < time) left = middle + 1;
       else right = middle;
     }
-    return left > 0 && time - times[left - 1] <= times[left] - time
+    return left > 0 && time - boundaries[left - 1] <= boundaries[left] - time
       ? left - 1
       : left;
   };
   const updateSelection = (end: number): void => {
     if (!drag.current) return;
+    if (annotationKind === 'DAY') { setSelection([minTime, maxTime]); return; }
+    if (annotationKind === 'POINT') {
+      const point = Math.min(end, times[times.length - 1]);
+      setSelection([point, point]); return;
+    }
     const start = drag.current.start;
     setSelection(start <= end ? [start, end] : [end, start]);
   };
@@ -261,23 +286,34 @@ export default function TimeSeriesWindowEditor({
       throw new Error('时序建议与当前标注格式不符');
     }
     const suggested = result.windows as TimeWindow[];
-    const allowedTimes = new Set(times);
+    const allowedTimes = new Set(boundaries);
     const allowedLabels = new Set(labels.map(({ id }) => id));
     const ids = new Set<string>();
     for (const window of suggested) {
       if (!window || typeof window.id !== 'string' || !window.id.trim() || ids.has(window.id) ||
           !Number.isSafeInteger(window.startTime) || !Number.isSafeInteger(window.endTime) ||
-          window.startTime >= window.endTime || !allowedTimes.has(window.startTime) ||
+          (window.kind === 'POINT' ? window.startTime !== window.endTime : window.startTime >= window.endTime) || !allowedTimes.has(window.startTime) ||
           !allowedTimes.has(window.endTime) || !allowedLabels.has(window.labelId)) {
         throw new Error('建议包含无效的窗口时间或标签');
       }
+      if ((window.startTime === maxTime ||
+          !['DAY', 'POINT', 'INTERVAL'].includes(window.kind || '') ||
+          (window.kind === 'DAY' && (window.startTime !== minTime || window.endTime !== maxTime)) ||
+          (window.kind === 'INTERVAL' && window.startTime === minTime && window.endTime === maxTime)))
+        throw new Error('能耗建议的整日、单点或区间类型与时间边界不符');
       ids.add(window.id);
     }
     if (!suggested.length) return null;
+    if ((suggested.filter((window) => window.kind === 'DAY').length !== 1 ||
+        typeof result.notes !== 'string' || !result.notes.trim() || typeof result.confidence !== 'number' ||
+        !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1))
+      throw new Error('能耗建议须包含一个整日主标签、说明和有效置信度');
     return {
       description: suggested.length + ' 个时序窗口',
       apply: () => {
         updateWindows(suggested);
+        setNotes(result.notes as string);
+        setConfidence(result.confidence as number);
         setSelection(undefined);
         setError('');
       },
@@ -291,7 +327,7 @@ export default function TimeSeriesWindowEditor({
     if (
       !Number.isFinite(startTime) ||
       !Number.isFinite(endTime) ||
-      startTime >= endTime
+      (annotationKind === 'POINT' ? startTime !== endTime || startTime === maxTime : startTime >= endTime)
     ) {
       setError('请在曲线上选择有效的时间范围后再添加窗口');
       return;
@@ -301,11 +337,18 @@ export default function TimeSeriesWindowEditor({
       return;
     }
     try {
+      if (annotationKind === 'DAY' && windows.some((window) => window.kind === 'DAY')) {
+        setError('已经添加整日主标签，请先删除原标签再更换'); return;
+      }
+      if (annotationKind === 'INTERVAL' && startTime === minTime && endTime === maxTime) {
+        setError('全天范围请使用整日主标签'); return;
+      }
       const nextWindow: TimeWindow = {
         id: annotationId(),
         startTime,
         endTime,
         labelId: selectedLabel,
+        kind: annotationKind,
       };
       updateWindows((current) => [...current, nextWindow]);
       setSelection(undefined);
@@ -321,12 +364,16 @@ export default function TimeSeriesWindowEditor({
       setError('至少添加一个时间窗口后才能完成标注');
       return;
     }
+    if (done && (!notes.trim() || confidence === null ||
+        (windows.filter((window) => window.kind === 'DAY').length !== 1 && !(allowEmpty && windows.length === 0)))) {
+      setError('请添加一个整日主标签，并填写判定说明和置信度'); return;
+    }
     editState.current.version += 1;
     editState.current.saving = true;
     setSaving(true);
     setError('');
     try {
-      await onSave({ schemaVersion, windows }, done);
+      await onSave({ schemaVersion, windows, notes: notes.trim(), confidence }, done);
       editState.current.dirty = false;
       saveNotification.saved(done);
     } catch (reason) {
@@ -361,6 +408,7 @@ export default function TimeSeriesWindowEditor({
           !error && <Spin />
         ) : (
           <>
+            {<EnergyReferencePanel input={task.data || {}} rules={energyRules} />}
             <Space wrap style={{ marginBottom: 12 }}>
               <Tag>{times.length} 个时间点</Tag>
               <Tag>{formatTime(minTime, true)}</Tag>
@@ -415,11 +463,11 @@ export default function TimeSeriesWindowEditor({
                           editState.current.version += 1;
                           drag.current = {
                             pointerId: event.pointerId,
-                            start: times[index],
+                            start: boundaries[index],
                             previous: selection,
                           };
-                          setHoverIndex(index);
-                          setSelection([times[index], times[index]]);
+                          setHoverIndex(Math.min(index, times.length - 1));
+                          setSelection(annotationKind === 'DAY' ? [minTime, maxTime] : [boundaries[index], boundaries[index]]);
                           setDragging(true);
                           event.currentTarget.setPointerCapture(
                             event.pointerId,
@@ -434,8 +482,8 @@ export default function TimeSeriesWindowEditor({
                     )
                       return;
                     const index = indexAt(event);
-                    setHoverIndex(index);
-                    if (editable && !saving) updateSelection(times[index]);
+                    setHoverIndex(Math.min(index, times.length - 1));
+                    if (editable && !saving) updateSelection(boundaries[index]);
                   }}
                   onPointerLeave={() => {
                     if (!drag.current) setHoverIndex(undefined);
@@ -448,7 +496,7 @@ export default function TimeSeriesWindowEditor({
                             drag.current.pointerId !== event.pointerId
                           )
                             return;
-                          updateSelection(times[indexAt(event)]);
+                          updateSelection(boundaries[indexAt(event)]);
                           drag.current = undefined;
                           setDragging(false);
                           if (
@@ -653,13 +701,21 @@ export default function TimeSeriesWindowEditor({
                 {dragging ? '正在选择' : '已选时间范围'}：
                 {formatTime(selection[0], true)} —{' '}
                 {formatTime(selection[1], true)}
-                {selection[0] === selection[1]
+                {selection[0] === selection[1] && !(annotationKind === 'POINT')
                   ? '（请拖动到另一个时间点）'
                   : ''}
               </div>
             )}
             {!previewOnly && (
               <Space wrap style={{ marginTop: 12 }}>
+                {<>
+                  <Select aria-label="标注范围类型" disabled={!editable || saving || dragging} value={annotationKind}
+                    options={[{ value: 'DAY', label: '整日主标签' }, { value: 'POINT', label: '异常小时点' }, { value: 'INTERVAL', label: '异常区间' }]}
+                    onChange={(kind) => { setAnnotationKind(kind); setSelection(kind === 'DAY' ? [minTime, maxTime] : undefined); }} />
+                  <Button disabled={!editable || saving || dragging} onClick={() => {
+                    setAnnotationKind('DAY'); setSelection([minTime, maxTime]);
+                  }}>选择全天</Button>
+                </>}
                 <Select
                   aria-label="窗口标签"
                   disabled={!editable || saving}
@@ -678,7 +734,7 @@ export default function TimeSeriesWindowEditor({
                     saving ||
                     dragging ||
                     !selection ||
-                    selection[0] === selection[1] ||
+                    (selection[0] === selection[1] && !(annotationKind === 'POINT')) ||
                     !selectedLabel
                   }
                   onClick={addWindow}
@@ -701,6 +757,7 @@ export default function TimeSeriesWindowEditor({
                       }}
                     >
                       <span>
+                        {<Tag>{window.kind === 'DAY' ? '整日主标签' : window.kind === 'POINT' ? '异常小时点' : '异常区间'}</Tag>}
                         {formatTime(window.startTime, true)} —{' '}
                         {formatTime(window.endTime, true)}
                       </span>
@@ -730,6 +787,16 @@ export default function TimeSeriesWindowEditor({
                   description="还没有添加窗口"
                 />
               ))}
+            {!previewOnly && <section aria-label="能耗判定说明" style={{ marginTop: 16 }}>
+              <Typography.Paragraph strong>判定说明</Typography.Paragraph>
+              <Input.TextArea aria-label="能耗标注说明" value={notes} disabled={!editable || saving} maxLength={4000} rows={3}
+                placeholder="说明数值依据、生产背景或无法判断的原因"
+                onChange={(event) => { editState.current.dirty = true; editState.current.version += 1; setNotes(event.target.value); }} />
+              <Space style={{ marginTop: 8 }}>置信度（0—1）
+                <InputNumber aria-label="能耗标注置信度" min={0} max={1} step={0.05} value={confidence} disabled={!editable || saving}
+                  onChange={(value) => { editState.current.dirty = true; editState.current.version += 1; setConfidence(value); }} />
+              </Space>
+            </section>}
             {editable && (
               <Space style={{ marginTop: 16 }}>
                 <Button
@@ -764,7 +831,7 @@ export default function TimeSeriesWindowEditor({
     readEditor: () => ({
       blocked: disabled || editState.current.saving || Boolean(drag.current),
       editVersion: editState.current.version,
-      hasWork: editState.current.dirty || windows.length > 0,
+      hasWork: editState.current.dirty || windows.length > 0 || Boolean(notes.trim()),
     }),
     prepareSuggestion,
   });

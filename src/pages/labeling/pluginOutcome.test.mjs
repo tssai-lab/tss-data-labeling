@@ -94,7 +94,7 @@ test('historical export uses the selected frozen version while delivery records 
 
 
 test('new image JSONL and time-window CSV formats are selectable with clear names', async () => {
-  for (const [format, label] of [['JSONL', '分类结果 JSONL · ZIP'], ['time-series-window-csv-zip', '时序窗口 CSV · ZIP']]) {
+  for (const [format, label] of [['JSONL', '分类结果 JSONL · ZIP'], ['energy-time-series-csv-zip', '时序窗口 CSV · ZIP']]) {
     const { r, calls } = setup({ formats: [{ name: format, title: format, enabled: true }] });
     r.render(); await flushHooks(); r.render();
     const picker = r.nodes('Select').find((node) => node.props['aria-label'] === '导出格式');

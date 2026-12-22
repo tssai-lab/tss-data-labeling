@@ -13,10 +13,10 @@ test('native time-series completion advances only after server save', async () =
       describeLabelingError: (e) => e.message, operationKey: () => 'key', post: async () => ({}),
       labelingJson: async (_path, options) => {
         if (!options?.method) return { specification: {
-          schemaVersion: 'time-series-window-v2',
+          schemaVersion: 'energy-time-series-v1',
           editorKey: 'time-series-window-editor',
-          resultFormat: 'time-series-window-v2',
-          templateVersion: '2.0.0',
+          resultFormat: 'energy-time-series-v1',
+          templateVersion: '1.0.0',
           labels: [{ id: 'normal', name: '正常' }],
         }, items, status: 'OPEN' };
         if (fail) throw new Error('保存失败');

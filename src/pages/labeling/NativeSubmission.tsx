@@ -68,7 +68,7 @@ export default function NativeSubmission() {
     );
   }
   const firstFormat = submission?.items[0]?.resultFormat;
-  const timeSeriesResult = ['time-series-window-v1', 'time-series-window-v2'].includes(firstFormat);
+  const timeSeriesResult = firstFormat === 'energy-time-series-v1';
   const recordResult = ['structured-entity-result-v1', 'semi-structured-relation-result-v1'].includes(firstFormat);
   if (submission && !timeSeriesResult && !recordResult)
     return <LegacySubmission />;
@@ -191,15 +191,16 @@ export default function NativeSubmission() {
                 ]}
               />
             )}
-            {item && path && ['time-series-window-v1', 'time-series-window-v2'].includes(item.resultFormat) ? (
+            {item && path && item.resultFormat === 'energy-time-series-v1' ? (
               <TimeSeriesWindowEditor
                 key={`${sampleId}:${corrected}`}
                 path={path}
                 result={result}
                 resultSchemaVersion={
                   submission.specification?.templateVersion ||
-                  (item.resultFormat === 'time-series-window-v1' ? '1.0.0' : '2.0.0')
+                  '1.0.0'
                 }
+                energyRules={submission.specification?.editorConfig?.energyRules}
                 labels={submission.specification?.labels || []}
                 readOnly
               />

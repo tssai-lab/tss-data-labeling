@@ -31,7 +31,7 @@ export default function NativeSpecSettings(props: Props) {
     );
   }
 
-  if (templateId === 'time-series-window') {
+  if (templateId === 'energy-time-series') {
     return <TimeSeriesWindowSpecSettings {...props} />;
   }
 
@@ -44,7 +44,7 @@ export default function NativeSpecSettings(props: Props) {
   if (
     isLegacyProjectSpec(props.version, props.project.taskType) ||
     (!props.version &&
-      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL', 'TIME_SERIES', 'TIMESERIES_ANNOTATION'].includes(
+      ['IMAGE_CLASSIFICATION', 'IMAGE_MULTILABEL'].includes(
         props.project.taskType,
       ))
   ) {

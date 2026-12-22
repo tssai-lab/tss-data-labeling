@@ -71,10 +71,11 @@ export type ClassificationResult = {
   labelIds?: string[];
   schemaVersion?: string;
   annotations?: import('./labelingEnergy.mjs').EnergyAnnotation[];
-  windows?: { id: string; startTime: number; endTime: number; labelId: string }[];
+  windows?: { id: string; startTime: number; endTime: number; labelId: string; kind: 'DAY' | 'POINT' | 'INTERVAL' }[];
   entities?: { id: string; path: string; start: number; end: number; labelId: string }[];
   relations?: { from: string; to: string; labelId: string }[];
   notes?: string;
+  confidence?: number | null;
 };
 export type WorkSample = TaskBinding & {
   sampleId: string;
@@ -109,7 +110,9 @@ export type WorkPage = Page<WorkSample> &
       specVersionId: string;
       labels: Label[];
       instructions: string;
-      editorConfig?: { completion?: { allowEmpty?: boolean } };
+      editorConfig?: { completion?: { allowEmpty?: boolean }; energyRules?: {
+        lowDailyPercent: number; highDailyPercent: number; spikePercent: number; dropPercent: number;
+      } };
     };
   };
 export type Draft = {

@@ -242,11 +242,9 @@ export default function NativeDataPreparation({
   onGuard,
   version,
   reviews = [],
-  generalTimeSeriesImport = false,
 }: {
   version?: NativeSpec;
   reviews?: { sampleId: string; specVersionId: string; status: string }[];
-  generalTimeSeriesImport?: boolean;
   project: NativeProject;
   samples: NativeSample[];
   resources: InputResource[];
@@ -430,7 +428,7 @@ export default function NativeDataPreparation({
     (activeVersion?.editorConfig.templateId || project.templateId) ===
       'image-classification';
   const isTimeSeriesPlugin = categoryOf(project) === 'Time Series Analysis';
-  const energyOnlyTimeSeries = isTimeSeriesPlugin && !generalTimeSeriesImport;
+  const energyOnlyTimeSeries = isTimeSeriesPlugin;
   const isRecordPlugin = ['STRUCTURED', 'SEMI_STRUCTURED'].includes(project.taskType);
   const recordInputFormat = project.taskType === 'STRUCTURED'
     ? 'structured-record-input-v1'
@@ -440,7 +438,7 @@ export default function NativeDataPreparation({
     : [];
   const originalRecordResources = resources.filter((row) => row.metadata.inputFormat === 'original-record-file-v1');
   const timeSeriesResources = resources.filter(
-    (row) => row.metadata.inputFormat === 'time-series-window-input-v2'
+    (row) => row.metadata.inputFormat === 'energy-time-series-input-v1'
       && (!energyOnlyTimeSeries || (row.metadata.datasetVersion && row.metadata.sourceTaskId)),
   );
   const orderedRecordResources = useMemo(
@@ -465,8 +463,9 @@ export default function NativeDataPreparation({
     ? timeSeriesResources
     : imageResources;
   const selectableResourceIds = new Set(selectableResources.map((row) => row.resourceId));
+  const selectedResourceSet = new Set(selectedResources.map(String));
   const selectedImportResources = selectableResources.filter((row) =>
-    selectedResources.includes(row.resourceId),
+    selectedResourceSet.has(row.resourceId),
   );
   const displayedSelectedResourceIds = isTimeSeriesPlugin ? [
     ...selectedResources,
@@ -874,7 +873,7 @@ export default function NativeDataPreparation({
                     render: (value: string, resource: InputResource) => isTimeSeriesPlugin
                       ? resource.mediaType === 'text/csv'
                         ? csvCurveIds.get(resource.resourceId)?.length ? `CSV（${csvCurveIds.get(resource.resourceId)?.length} 条曲线）` : 'CSV（待配置）'
-                        : resource.metadata.inputFormat === 'time-series-window-input-v2' ? '时序曲线' : value
+                        : resource.metadata.inputFormat === 'energy-time-series-input-v1' ? '时序曲线' : value
                       : !isRecordPlugin ? value
                       : resource.metadata.inputFormat === 'original-record-file-v1' ? '原始文件'
                         : project.taskType === 'STRUCTURED' ? '表格记录' : '文档记录' },
@@ -1002,9 +1001,11 @@ export default function NativeDataPreparation({
                           />
                         )}
                         {resource.metadata.inputFormat ===
-                          'time-series-window-input-v2' && (
+                          'energy-time-series-input-v1' && (
                           <TimeSeriesWindowEditor
                             path={`/projects/${project.projectId}/input-resources/${resource.resourceId}/time-series-preview`}
+                            resultSchemaVersion={activeVersion?.templateVersion || project.templateVersion || '1.0.0'}
+                            energyRules={activeVersion?.editorConfig?.energyRules}
                             readOnly
                             previewOnly
                           />
@@ -1054,7 +1055,7 @@ export default function NativeDataPreparation({
                             />
                           </div>
                         ) : resource.metadata.inputFormat ===
-                          'time-series-window-input-v2' ? (
+                          'energy-time-series-input-v1' ? (
                           <Typography.Text type="secondary">
                             {resource.metadata.pointCount ?? '—'} 个时间点；
                             {formatPreviewTime(
@@ -1076,7 +1077,7 @@ export default function NativeDataPreparation({
                         resource.metadata.previewRows?.length ||
                         resource.mediaType.startsWith('image/') ||
                         resource.metadata.inputFormat ===
-                          'time-series-window-input-v2' ||
+                          'energy-time-series-input-v1' ||
                         (isRecordPlugin && resource.metadata.inputFormat === recordInputFormat),
                     ),
                 }}
