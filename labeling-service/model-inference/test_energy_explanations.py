@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from energy_station_day import LABEL_NAMES, reference, selected_result
+from energy_station_day import EnergyValidationError, LABEL_NAMES, reference, selected_result
 from worker import Worker
 
 
@@ -28,6 +28,45 @@ def answer(evidence: dict, code: str) -> dict:
 
 
 class EnergyExplanationTests(unittest.TestCase):
+    def test_point_and_interval_can_be_selected_without_daily_label(self) -> None:
+        for kind in ["POINT", "INTERVAL"]:
+            with self.subTest(kind=kind):
+                current = sample()
+                if kind == "POINT":
+                    current["series"]["value"][18] = 50.
+                else:
+                    current["series"]["value"][6:12] = [0.] * 6
+                evidence = reference(current, {}, labels())
+                event = next(item for item in evidence["candidates"] if item["kind"] == kind)
+                for day_selection in [{}, {"dayCandidateId": None}]:
+                    result = selected_result({**day_selection, "eventCandidateIds": [event["id"]], "confidence": .8}, evidence)
+                    self.assertEqual([item["kind"] for item in result["windows"]], [kind])
+                    self.assertIn("未选择整日主标签", result["notes"])
+                    self.assertIn("18:00" if kind == "POINT" else "[06:00,12:00)", result["notes"])
+                with self.assertRaises(EnergyValidationError) as failure:
+                    selected_result({"dayCandidateId": None, "eventCandidateIds": [], "confidence": .8}, evidence)
+                self.assertEqual(failure.exception.code, "MODEL_OUTPUT_EMPTY_ENERGY_SELECTION")
+
+    def test_worker_accepts_event_only_evidence_and_optional_day_schema(self) -> None:
+        worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
+        current = sample()
+        evidence = reference(current, {}, labels())
+        evidence["candidates"] = [{"id": "point-only", "code": "spike", "kind": "POINT",
+                                   "startTime": 18 * 3_600_000, "endTime": 18 * 3_600_000,
+                                   "labelId": "spike", "message": "小时候选", "evidence": {}}]
+        worker.call = Mock(return_value=current)
+        worker.report_stage = Mock()
+        worker.run_inference = Mock(return_value={"dayCandidateId": None,
+                                                  "eventCandidateIds": ["point-only"], "confidence": .8})
+        from unittest.mock import patch
+        with patch("worker.energy_station_day.reference", return_value=evidence):
+            result, _ = worker.annotate_energy_station_day("/sample", {}, {
+                "templateId": "energy-time-series", "templateVersion": "1.0.0",
+                "onlineModel": {"protocol": "openai-chat"}, "labels": labels()})
+        self.assertEqual(result["windows"][0]["kind"], "POINT")
+        schema = worker.run_inference.call_args.args[5]["response_format"]["schema"]
+        self.assertEqual(schema["properties"]["dayCandidateId"]["enum"], [None])
+
     def test_high_load_notes_use_real_thresholds_and_ignore_model_inventions(self) -> None:
         evidence = reference(sample(), {}, labels())
         chosen = answer(evidence, "high_load")

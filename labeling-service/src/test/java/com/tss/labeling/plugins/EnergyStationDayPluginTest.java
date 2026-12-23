@@ -71,6 +71,22 @@ class EnergyStationDayPluginTest {
                 "{\"schemaVersion\":\"1.0.0\",\"windows\":[]}"), false));
     }
 
+    @Test void acceptsPointOrIntervalWithoutDailyLabelForManualAndModelResults() throws Exception {
+        for (String kind : List.of("POINT", "INTERVAL")) {
+            var answer = (com.fasterxml.jackson.databind.node.ObjectNode)result();
+            var windows = (com.fasterxml.jackson.databind.node.ArrayNode)answer.path("windows");
+            windows.remove(0);
+            var event = (com.fasterxml.jackson.databind.node.ObjectNode)windows.get(0);
+            event.put("kind", kind);
+            if (kind.equals("INTERVAL")) event.put("endTime", 68400000L);
+            assertDoesNotThrow(() -> plugin().validateModelResult(spec, sample, Set.of("spike"), answer, true));
+            answer.remove("confidence");
+            assertDoesNotThrow(() -> plugin().validateResult(spec, sample, Set.of("spike"), answer, true));
+            windows.removeAll();
+            assertThrows(RuntimeException.class, () -> plugin().validateResult(spec, sample, Set.of("spike"), answer, true));
+        }
+    }
+
     @Test void modelResultsStillRequireConfidenceAndRejectInvalidValues() throws Exception {
         assertDoesNotThrow(() -> plugin().validateModelResult(spec, sample, Set.of("spike"), result(), true));
         var missing = (com.fasterxml.jackson.databind.node.ObjectNode)result();
@@ -166,6 +182,18 @@ class EnergyStationDayPluginTest {
                 new String(modelExport.bytes(), java.nio.charset.StandardCharsets.UTF_8),
                 org.apache.commons.csv.CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).build())) {
             assertEquals("0.8", csv.iterator().next().get("confidence"));
+        }
+        var pointOnly = (com.fasterxml.jackson.databind.node.ObjectNode)result();
+        ((com.fasterxml.jackson.databind.node.ArrayNode)pointOnly.path("windows")).remove(0);
+        row.put("result", pointOnly);
+        var pointExport = plugin.export("energy-time-series-csv-zip", List.of(row));
+        try (var csv = org.apache.commons.csv.CSVParser.parse(
+                new String(pointExport.bytes(), java.nio.charset.StandardCharsets.UTF_8),
+                org.apache.commons.csv.CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).build())) {
+            var record = csv.iterator().next();
+            assertEquals("", record.get("label"));
+            assertEquals("", record.get("label_name"));
+            assertTrue(record.get("label_detail").contains("POINT"));
         }
         Files.writeString(directory.resolve(sample + ".bin"), "{}");
         assertThrows(RuntimeException.class, () -> plugin.export("energy-time-series-csv-zip", List.of(row)));
