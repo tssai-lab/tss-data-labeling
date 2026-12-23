@@ -1,11 +1,50 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
+import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
 
 const text = (node) =>
   (node?.props?.children || [])
     .map((item) => (typeof item === 'object' ? text(item) : item))
     .join('');
+
+test('AI review cancels only the selected accepted candidate after a reason is entered', async () => {
+  const rows = [
+    { sample: { sampleId: 'accepted' }, status: '已确认', reviewable: true },
+    { sample: { sampleId: 'pending' }, status: '待核查', reviewable: true },
+  ];
+  const writes = [];
+  const props = { projectId: 'project', results: rows, onChange: async (result) => writes.push(result) };
+  const r = renderHooks(new URL('./AiDemoReview.tsx', import.meta.url), props, {
+    antd: {
+      App: { useApp: () => ({ message: { error: assert.fail } }) },
+      Button: 'Button', Card: 'Card', Input: { TextArea: 'TextArea' }, Modal: 'Modal',
+      Space: 'Space', Table: 'Table', Tag: 'Tag',
+      Typography: { Text: 'Text' },
+    },
+    './presentation': { pageSummary: () => '' },
+    './SpecSettingsUi': { DisabledAction: 'DisabledAction', HelpHint: 'HelpHint' },
+    './workspaceUi.less': { default: {} },
+    './RecordDataEditor': { default: 'RecordDataEditor' },
+    './useAiSampleImage': { aiSampleName: (sample) => sample.sampleId },
+    '@/services/labeling': { describeLabelingError: (error) => error.message },
+  });
+  r.render();
+  const status = () => r.nodes('Table')[0].props.columns.find(({ title }) => title === '核查状态');
+  assert.equal(text(status().render(rows[1].status, rows[1])), '待核查');
+  const cancel = status().render(rows[0].status, rows[0]).props.children.find((node) => node?.type === 'Button');
+  cancel.props.onClick();
+  r.render();
+  assert.equal(r.nodes('Modal')[0].props.okButtonProps.disabled, true);
+  r.nodes('TextArea')[0].props.onChange({ target: { value: ' 重新核查 ' } });
+  r.render();
+  r.nodes('Modal')[0].props.onOk();
+  await flushHooks();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0].status, '待核查');
+  assert.equal(writes[0][0].reason, '重新核查');
+  assert.equal(writes[0][1], rows[1]);
+  r.dispose();
+});
 
 test('AI review shows loaded candidates and only permits changes on writable projects', async () => {
   const writes = [];

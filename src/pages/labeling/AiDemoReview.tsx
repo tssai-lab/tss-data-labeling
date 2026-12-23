@@ -94,6 +94,7 @@ export default function AiDemoReview({
     results.some((row) => row.entityResult?.schemaVersion === 'semi-structured-relation-result@1.0.0');
   const [reason, setReason] = useState('');
   const [reworkOpen, setReworkOpen] = useState(false);
+  const [cancelSampleId, setCancelSampleId] = useState<string>();
   const [lower, setLower] = useState('0.5');
   const [upper, setUpper] = useState('0.8');
   const acceptedCount = results.filter((row) => row.status === '已确认').length;
@@ -112,9 +113,12 @@ export default function AiDemoReview({
   }, [results]);
   const disabledReason = readOnly ? '当前项目只读或正在处理其他操作。' : saving ? '正在保存核查结果，请稍候。'
     : !selectedResults.length ? '请先勾选可核查的候选结果。' : undefined;
-  async function markSelected(status: '已确认' | '需重标') {
-    if (readOnly || saveLock.current || !selectedResults.length || (status === '需重标' && !reason.trim())) return;
-    const ids = new Set(selectedResults.map((row) => row.sample.sampleId));
+  const cancelTarget = results.find((row) =>
+    row.sample.sampleId === cancelSampleId && row.reviewable && row.status === '已确认',
+  );
+  async function saveReview(status: '已确认' | '需重标' | '待核查', rows: DemoResult[]) {
+    if (readOnly || saveLock.current || !rows.length || (status !== '已确认' && !reason.trim())) return;
+    const ids = new Set(rows.map((row) => row.sample.sampleId));
     saveLock.current = true;
     savingListener.current?.(true);
     setSaving(true);
@@ -125,7 +129,7 @@ export default function AiDemoReview({
             ? {
                 ...row,
                 status,
-                reason: status === '需重标' ? reason.trim() : undefined,
+                reason: status === '已确认' ? undefined : reason.trim(),
               }
             : row,
         ),
@@ -134,6 +138,7 @@ export default function AiDemoReview({
       setSelectedIds([]);
       setReason('');
       setReworkOpen(false);
+      setCancelSampleId(undefined);
     } catch (error) {
       if (mounted.current) message.error(describeLabelingError(error));
     } finally {
@@ -156,7 +161,8 @@ export default function AiDemoReview({
         <span>模型结果</span>
         {modelSelector}
         <DisabledAction reason={disabledReason}><Button type="primary" disabled={!!disabledReason}
-          loading={saving && !reworkOpen} onClick={() => void markSelected('已确认')}>确认</Button></DisabledAction>
+          loading={saving && !reworkOpen && !cancelSampleId}
+          onClick={() => void saveReview('已确认', selectedResults)}>确认</Button></DisabledAction>
         <DisabledAction reason={disabledReason}><Button disabled={!!disabledReason}
           onClick={() => { setReason(''); setReworkOpen(true); }}>重标</Button></DisabledAction>
       </Space>}
@@ -251,9 +257,17 @@ export default function AiDemoReview({
           {
             title: '核查状态',
             dataIndex: 'status',
-            render: (value: DemoResult['status']) =>
+            render: (value: DemoResult['status'], row) =>
               value === '已确认' ? (
-                <Tag color="green">已确认</Tag>
+                <Space wrap>
+                  <Tag color="green">已确认</Tag>
+                  {row.reviewable && !readOnly && (
+                    <Button type="link" size="small" disabled={saving}
+                      onClick={() => { setReason(''); setCancelSampleId(row.sample.sampleId); }}>
+                      取消确认
+                    </Button>
+                  )}
+                </Space>
               ) : value === '需重标' ? (
                 <Tag color="orange">需重标</Tag>
               ) : value === '执行失败' ? (
@@ -264,13 +278,27 @@ export default function AiDemoReview({
           },
         ]}
       />
-      <Modal open={reworkOpen} title="重标原因" okText="确认重标" cancelText="取消"
+      <Modal open={reworkOpen || !!cancelSampleId}
+        title={cancelSampleId ? '取消该结果的确认？' : '重标原因'}
+        okText={cancelSampleId ? '取消确认' : '确认重标'} cancelText="返回"
         confirmLoading={saving} closable={!saving} maskClosable={!saving}
-        okButtonProps={{ disabled: readOnly || !reason.trim() || !selectedResults.length }}
+        okButtonProps={{ disabled: readOnly || !reason.trim() || (cancelSampleId ? !cancelTarget : !selectedResults.length) }}
         cancelButtonProps={{ disabled: saving }}
-        onCancel={() => { if (!saving) setReworkOpen(false); }}
-        onOk={() => void markSelected('需重标')}>
-        <Input.TextArea aria-label="重标原因" placeholder="请填写本次重标原因" autoSize={{ minRows: 3, maxRows: 6 }}
+        onCancel={() => {
+          if (saving) return;
+          setReworkOpen(false);
+          setCancelSampleId(undefined);
+        }}
+        onOk={() => {
+          if (cancelSampleId) {
+            if (cancelTarget) void saveReview('待核查', [cancelTarget]);
+          } else {
+            void saveReview('需重标', selectedResults);
+          }
+        }}>
+        {cancelSampleId && <p>样本将恢复待核查，可以重新确认。已固定的成果快照会保留。</p>}
+        <Input.TextArea aria-label={cancelSampleId ? '取消确认原因' : '重标原因'}
+          placeholder={cancelSampleId ? '请填写取消确认原因' : '请填写本次重标原因'} autoSize={{ minRows: 3, maxRows: 6 }}
           maxLength={300} showCount value={reason} disabled={saving}
           onChange={(event) => setReason(event.target.value)} />
       </Modal>
