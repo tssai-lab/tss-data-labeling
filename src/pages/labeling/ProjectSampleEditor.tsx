@@ -1,6 +1,6 @@
 import { nativeEditorResult } from './nativeEditorResult';
 import { Alert, Button, Spin } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   describeLabelingError,
   labelingBlob,
@@ -25,12 +25,14 @@ export default function ProjectSampleEditor({
   result,
   onSave,
   onGuard,
+  tableFooter,
   compact = false,
 }: {
   project: NativeProject;
   version: NativeSpec;
   sampleId: string;
   compact?: boolean;
+  tableFooter?: ReactNode;
   result?: any;
   onSave?: (result: any) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
@@ -152,6 +154,7 @@ export default function ProjectSampleEditor({
         labels={version.labels}
         readOnly={!onSave}
         instructions={version.instructions}
+        instructionsDisplay={compact ? 'collapsed' : 'plain'}
         onGuard={onGuard}
         onSave={onSave ? async (value) => onSave(value) : undefined}
       />
@@ -160,6 +163,7 @@ export default function ProjectSampleEditor({
     const structured = templateId === 'structured-entity-extraction';
     return <RecordDataEditor
       compact={compact}
+      tableFooter={tableFooter}
       path={`/projects/${project.projectId}/samples/${sampleId}/data`}
       mode={structured ? 'entity' : 'relation'}
       result={nativeEditorResult(result)}

@@ -1,4 +1,5 @@
-import { loadedPagination } from './presentation';
+import { completePagination } from './presentation';
+import { HelpHint } from './SpecSettingsUi';
 import { Alert, Button, Table } from 'antd';
 import { useEffect, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
@@ -29,7 +30,7 @@ function resultText(value: any, labels: Label[]): string {
 }
 function operationName(row: any): string {
   if (row.action === 'CANCEL_ACCEPT') return '取消确认';
-  const verb: Record<string, string> = { ACCEPT: '确认采用原结果', MODIFY: '修订并确认', REJECT: '标记待修正', CORRECTION: '标记待修正' };
+  const verb: Record<string, string> = { ACCEPT: '确认', MODIFY: '修改并确认', REJECT: '重标', CORRECTION: '重标' };
   return `${row.action === 'REVIEW_DECIDE' ? '整包：' : ''}${verb[row.afterAction] || (row.action === 'REVIEW_DECIDE' ? '核查记录' : '历史核查记录')}`;
 }
 
@@ -113,7 +114,8 @@ export default function ReviewAudit({
           (Date.parse(a.createdAt) - Date.parse(b.createdAt))
           || String(a.createdAt).localeCompare(String(b.createdAt))
           || String(a.auditId).localeCompare(String(b.auditId)))}
-        pagination={{ ...loadedPagination(rows.length, !!cursor), current: pageNumber, onChange: setPageNumber }}
+        pagination={{ ...completePagination(10), current: pageNumber, onChange: setPageNumber,
+          showTotal: (total) => `匹配 ${total} 条，第 ${pageNumber} / ${Math.max(1, Math.ceil(total / 10))} 页` }}
         scroll={{ x: 680 }}
         columns={[
           {
@@ -159,11 +161,10 @@ export default function ReviewAudit({
           ),
         }}
       />
-      {cursor && (
-        <Button disabled={busy || !!error} onClick={() => setPage(cursor)}>
-          加载更多记录
-        </Button>
-      )}
+      {cursor && <>
+        <Button disabled={busy || !!error} onClick={() => setPage(cursor)}>加载更多记录</Button>
+        <HelpHint text="仍有更多记录；当前匹配数与页数仅针对已读取的记录。" label="操作记录分页说明" />
+      </>}
     </details>
   );
 }

@@ -1,11 +1,13 @@
 import { annotationId } from '@/services/annotationId.mjs';
 import { useSaveNotification } from './useSaveNotification';
 import ui from './workspaceUi.less';
-import { Alert, Button, Card, Input, Select, Space, Spin, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Input, Modal, Select, Space, Spin, Tag, Typography } from 'antd';
 import type { ReactNode } from 'react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 import type { AssistantEditor } from './AnnotationAssistant';
+import InstructionNote from './InstructionNote';
+import { ColumnResizeHandle, textColumnWidth, useColumnWidths } from './ColumnResize';
 
 type Label = { id: string; name: string };
 type Entity = { id: string; path: string; start: number; end: number; labelId: string };
@@ -83,9 +85,11 @@ export default function RecordDataEditor({
   entityLabels = [],
   relationLabels = [],
   instructions,
+  instructionsDisplay,
   readOnly = false,
   allowEmpty = false,
   navigation,
+  tableFooter,
   footerActions,
   renderAssistant,
   onSave,
@@ -100,14 +104,17 @@ export default function RecordDataEditor({
   entityLabels?: readonly Label[];
   relationLabels?: readonly Label[];
   instructions?: string;
+  instructionsDisplay?: 'expanded' | 'collapsed' | 'plain';
   readOnly?: boolean;
   allowEmpty?: boolean;
   navigation?: ReactNode;
+  tableFooter?: ReactNode;
   footerActions?: ReactNode;
   renderAssistant?: (content: ReactNode, editor: AssistantEditor) => ReactNode;
   onSave?: (result: RecordResult, done: boolean) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
 }) {
+  const { columnWidth, resizeColumn } = useColumnWidths();
   const [input, setInput] = useState<any>();
   const [retryVersion, setRetryVersion] = useState(0);
   const [error, setError] = useState('');
@@ -136,7 +143,7 @@ export default function RecordDataEditor({
   const selectableFields = fields.filter((field) => typeof field.value === 'string');
   const defaultField = selectableFields.reduce<Field | undefined>((longest, field) =>
     !longest || (field.value as string).length > (longest.value as string).length ? field : longest, undefined);
-  const activeField = fields.find((field) => field.path === activeFieldPath) || defaultField || fields[0];
+  const activeField = readOnly ? undefined : fields.find((field) => field.path === activeFieldPath) || defaultField || fields[0];
   const displayFieldName = (fieldPath: string): string => mode === 'relation' ? fieldPath : fieldName(fieldPath);
   const relationEndpoints = new Set([
     ...selectableFields.map((field) => endpointValue('field', field.path)),
@@ -308,6 +315,12 @@ export default function RecordDataEditor({
     setRelationAttempted(false);
   };
   const selectField = (field: Field): void => {
+    if (readOnly) {
+      Modal.info({ title: displayFieldName(field.path), width: 680,
+        content: <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '60vh', overflowY: 'auto' }}>{fieldText(field.value)}</Typography.Paragraph>,
+      });
+      return;
+    }
     setActiveFieldPath(field.path);
     setSelection(undefined);
   };
@@ -327,21 +340,43 @@ export default function RecordDataEditor({
   if (error && !input) return <Alert showIcon type="error" message={error} action={<Button onClick={() => { setInput(undefined); setRetryVersion((value) => value + 1); }}>重试</Button>} />;
   if (!input) return <Spin tip="正在读取记录样本"><div style={{ height: 150 }} /></Spin>;
 
+  const fieldColumns = fields.map((field) => ({
+    key: `field:${field.path}`, label: displayFieldName(field.path),
+    width: columnWidth(`field:${field.path}`, textColumnWidth([displayFieldName(field.path), fieldText(field.value)], 104, 320)),
+  }));
+  const entityColumns = [
+    { key: 'entity:field', label: '字段', values: value.entities.map((entity) => displayFieldName(entity.path)) },
+    { key: 'entity:text', label: '实体文字', values: value.entities.map((entity) => {
+      const field = fields.find((item) => item.path === entity.path);
+      return typeof field?.value === 'string' ? field.value.slice(entity.start, entity.end) : '';
+    }) },
+    { key: 'entity:type', label: '实体类型', values: value.entities.map((entity) => entityLabels.find((label) => label.id === entity.labelId)?.name || entity.labelId) },
+    ...(!readOnly ? [{ key: 'entity:action', label: '操作', values: ['删除'] }] : []),
+  ].map((column) => ({ ...column, width: columnWidth(column.key, textColumnWidth([column.label, ...column.values])) }));
+  const documentColumns = [
+    { key: 'document:path', label: '字段路径', values: fields.map((field) => field.path) },
+    { key: 'document:value', label: '内容预览', values: fields.map((field) => fieldText(field.value)) },
+    { key: 'document:count', label: '实体数', values: [] },
+  ].map((column) => ({ ...column, width: columnWidth(column.key, textColumnWidth([column.label, ...column.values])) }));
+  const columnHeading = (column: { key: string; label: string; width: number }) => <>
+    {column.label}<ColumnResizeHandle label={column.label} width={column.width} onResize={(width) => resizeColumn(column.key, width)} />
+  </>;
+
   const content = (
     <Space className={`${ui.recordEditor} ${compact ? ui.compactRecordEditor : ''}`} direction="vertical" size={compact ? 'small' : 'middle'} style={{ width: '100%' }}>
       {navigation}
-      {instructions?.trim() && <Alert showIcon type="info" message="标注说明" description={instructions} />}
+      <InstructionNote text={instructions} display={instructionsDisplay || (compact ? 'collapsed' : 'expanded')} />
       {error && <Alert showIcon type="error" message={error} />}
       <Card size={compact ? 'small' : undefined} title={compact ? undefined : input.displayName || input.sourcePath || '记录样本'} extra={compact ? undefined : <Tag>{mode === 'entity' ? '实体抽取' : '关系标注'}</Tag>}>
           <div className={ui.structuredEntityEditor}>
             <div className={ui.recordSectionHeading}>
               <Typography.Text strong>{mode === 'entity' ? '当前行数据' : '文档字段'}</Typography.Text>
-              <Typography.Text type="secondary">{input.sourceRow != null ? `${mode === 'entity' ? `来源第 ${input.sourceRow} 行` : `记录序号 ${input.sourceRow}`} · ` : ''}点击字段查看完整内容</Typography.Text>
             </div>
             {mode === 'entity' ? <div className={ui.recordTableScroll} tabIndex={0} role="region" aria-label="当前行字段表格">
-              <table className={ui.recordFieldTable}>
-                <thead><tr>{fields.map((field) => <th key={field.path} scope="col" className={activeField?.path === field.path ? ui.recordActiveColumn : undefined}>{fieldName(field.path)}</th>)}</tr></thead>
-                <tbody><tr>{fields.map((field) => <td key={field.path} className={activeField?.path === field.path ? ui.recordActiveColumn : undefined}>
+              <table className={ui.recordFieldTable} style={{ width: fieldColumns.reduce((sum, column) => sum + column.width, 0) }}>
+                <colgroup>{fieldColumns.map((column) => <col key={column.key} style={{ width: column.width }} />)}</colgroup>
+                <thead><tr>{fieldColumns.map((column, index) => <th key={column.key} scope="col" className={!readOnly && activeField?.path === fields[index].path ? ui.recordActiveColumn : undefined}>{columnHeading(column)}</th>)}</tr></thead>
+                <tbody><tr>{fields.map((field) => <td key={field.path} className={!readOnly && activeField?.path === field.path ? ui.recordActiveColumn : undefined}>
                   <button type="button" className={ui.recordFieldCell} aria-label={`查看字段 ${fieldName(field.path)}`} aria-pressed={activeField?.path === field.path} onClick={() => selectField(field)}>
                     <span>{fieldText(field.value) || '（空字符串）'}</span>
                     {!!value.entities.filter((entity) => entity.path === field.path).length && <small>{value.entities.filter((entity) => entity.path === field.path).length} 个实体</small>}
@@ -349,8 +384,9 @@ export default function RecordDataEditor({
                 </td>)}</tr></tbody>
               </table>
             </div> : <div className={`${ui.recordTableScroll} ${ui.documentFieldScroll}`} tabIndex={0} role="region" aria-label="文档字段列表">
-              <table className={ui.documentFieldTable}>
-                <thead><tr><th scope="col">字段路径</th><th scope="col">内容预览</th><th scope="col">实体数</th></tr></thead>
+              <table className={ui.documentFieldTable} style={{ width: documentColumns.reduce((sum, column) => sum + column.width, 0) }}>
+                <colgroup>{documentColumns.map((column) => <col key={column.key} style={{ width: column.width }} />)}</colgroup>
+                <thead><tr>{documentColumns.map((column) => <th key={column.key} scope="col">{columnHeading(column)}</th>)}</tr></thead>
                 <tbody>{fields.map((field) => <tr key={field.path} className={activeField?.path === field.path ? ui.documentActiveRow : undefined}>
                   <td><button type="button" className={ui.recordFieldLink} aria-label={`查看字段 ${field.path}`} aria-pressed={activeField?.path === field.path} onClick={() => selectField(field)}>{field.path}</button></td>
                   <td><button type="button" className={ui.documentFieldValue} title={fieldText(field.value)} aria-label={`查看字段内容 ${field.path}`} onClick={() => selectField(field)}>{fieldText(field.value) || '（空字符串）'}</button></td>
@@ -358,7 +394,7 @@ export default function RecordDataEditor({
                 </tr>)}</tbody>
               </table>
             </div>}
-            {activeField && <section ref={fieldDetail} className={ui.recordFieldDetail} aria-label="当前字段标注">
+            {!readOnly && activeField && <section ref={fieldDetail} className={ui.recordFieldDetail} aria-label="当前字段标注">
               <div className={ui.recordSectionHeading}>
                 <Typography.Text strong>{displayFieldName(activeField.path)}</Typography.Text>
                 <Typography.Text type="secondary">{readOnly ? '原始字段内容 · 只读参考' : '选中文字，再选择实体类型并标记'}</Typography.Text>
@@ -388,11 +424,12 @@ export default function RecordDataEditor({
               </> : <pre className={ui.recordNonTextValue}>{fieldText(activeField.value)}</pre>}
               {typeof activeField.value !== 'string' && <Typography.Text type="secondary">此字段为非文本值，仅供查看；请选择文本字段标注实体。</Typography.Text>}
             </section>}
-            <section aria-label="已标记实体">
-              <div className={ui.recordSectionHeading}><Typography.Text strong>已标记实体 · {value.entities.length}</Typography.Text></div>
-              {value.entities.length > 0 ? <div className={ui.recordTableScroll} tabIndex={0} role="region" aria-label="已标记实体列表">
-                <table className={ui.recordEntityTable}>
-                  <thead><tr><th scope="col">字段</th><th scope="col">实体文字</th><th scope="col">实体类型</th>{!readOnly && <th scope="col">操作</th>}</tr></thead>
+            <section aria-label="已标注实体">
+              <div className={ui.recordSectionHeading}><Typography.Text strong>已标注实体 · {value.entities.length}</Typography.Text></div>
+              {value.entities.length > 0 ? <div className={ui.recordTableScroll} tabIndex={0} role="region" aria-label="已标注实体列表">
+                <table className={ui.recordEntityTable} style={{ width: entityColumns.reduce((sum, column) => sum + column.width, 0) }}>
+                  <colgroup>{entityColumns.map((column) => <col key={column.key} style={{ width: column.width }} />)}</colgroup>
+                  <thead><tr>{entityColumns.map((column) => <th key={column.key} scope="col">{columnHeading(column)}</th>)}</tr></thead>
                   <tbody>{value.entities.map((entity) => {
                     const field = fields.find((item) => item.path === entity.path);
                     return <tr key={entity.id}>
@@ -407,6 +444,7 @@ export default function RecordDataEditor({
                 </table>
               </div> : <div className={ui.recordEntityEmpty}>{readOnly ? '本次结果未标记实体' : '尚未标记实体，请在上方字段内容中选中文字。'}</div>}
             </section>
+            {tableFooter && <div className={ui.recordTableFooter}>{tableFooter}</div>}
           </div>
       </Card>
       {mode === 'relation' && (
@@ -455,8 +493,9 @@ export default function RecordDataEditor({
       {!readOnly && onSave && <Space wrap>
         <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>
         <Button type="primary" disabled={saving || (!allowEmpty && mode === 'entity' && !value.entities.length) || (!allowEmpty && mode === 'relation' && !value.relations.length)} loading={saving} onClick={() => void save(true)}>标记完成并保存</Button>
+        {footerActions}
       </Space>}
-      {footerActions}
+      {(readOnly || !onSave) && footerActions}
     </Space>
   );
   if (!renderAssistant) return content;

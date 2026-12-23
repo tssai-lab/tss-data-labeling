@@ -1,3 +1,4 @@
+import InstructionNote from './InstructionNote';
 import { annotationId } from '@/services/annotationId.mjs';
 import { useSaveNotification } from './useSaveNotification';
 import {
@@ -55,6 +56,7 @@ export default function TimeSeriesWindowEditor({
   previewOnly = false,
   allowEmpty = false,
   instructions,
+  instructionsDisplay,
   energyRules,
   navigation,
   footerActions,
@@ -70,6 +72,7 @@ export default function TimeSeriesWindowEditor({
   previewOnly?: boolean;
   allowEmpty?: boolean;
   instructions?: string;
+  instructionsDisplay?: 'expanded' | 'collapsed' | 'plain';
   energyRules?: EnergyRules;
   navigation?: ReactNode;
   footerActions?: ReactNode;
@@ -387,9 +390,7 @@ export default function TimeSeriesWindowEditor({
           (previewOnly ? '时序曲线预览' : '时序窗口标注')
         }
       >
-        {instructions && (
-          <Typography.Paragraph>{instructions}</Typography.Paragraph>
-        )}
+        <InstructionNote text={instructions} display={instructionsDisplay || 'plain'} />
         {error && (
           <Alert
             type="error"
