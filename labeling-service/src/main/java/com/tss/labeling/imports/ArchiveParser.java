@@ -82,7 +82,7 @@ public class ArchiveParser {
                     if (length != entry.getSize() || crc.getValue() != entry.getCrc()) throw rejected("INVALID_ARCHIVE", "压缩包条目长度或 CRC 校验失败");
                     String lower = path.toLowerCase(Locale.ROOT);
                     ImageFormats imageFormat = ImageFormats.fromPath(path);
-                    if (imageFormat != null && imageFormat.requiresPreview()) {
+                    if (imageFormat != null && (imageFormat.requiresPreview() || length > ImportStorage.LARGE_IMAGE_PREVIEW_THRESHOLD)) {
                         var result = ImageArchiveReader.read(temp, path, batch, imageFormat, settings, storage,
                                 settings.maxEntries() - samples.size() - resources.size(), settings.maxExpandedBytes() - expanded);
                         expanded += result.extraBytes();
@@ -151,13 +151,23 @@ public class ArchiveParser {
             var reader = readers.next();
             try {
                 if (!format.equalsIgnoreCase(reader.getFormatName())) throw new InvalidImage("INVALID_IMAGE", "扩展名与图片实际格式不一致");
+                if ("JPEG".equalsIgnoreCase(format) && !ImageArchiveReader.hasJpegEoiMarker(file))
+                    throw new InvalidImage("INVALID_IMAGE", "图片内容不完整或已截断，无法完整解码");
+                boolean[] truncatedWarning = { false };
+                reader.addIIOReadWarningListener((sourceReader, warning) -> {
+                    if (warning != null) {
+                        String lower = warning.toLowerCase(Locale.ROOT);
+                        if (lower.contains("premature") || lower.contains("truncat") || lower.contains("corrupt"))
+                            truncatedWarning[0] = true;
+                    }
+                });
                 reader.setInput(input, true, true);
                 int width = reader.getWidth(0), height = reader.getHeight(0);
                 if (width <= 0 || height <= 0 || (long) width * height > settings.maxPixels()) {
                     throw new InvalidImage("IMAGE_TOO_LARGE", "图片像素超过配置上限");
                 }
                 var image = reader.read(0);
-                if (image == null) throw new InvalidImage("INVALID_IMAGE", "图片无法解码");
+                if (image == null || truncatedWarning[0]) throw new InvalidImage("INVALID_IMAGE", "图片内容不完整或已截断，无法完整解码");
                 image.flush();
                 return Map.of("width", width, "height", height, "sizeBytes", length);
             } finally { reader.dispose(); }

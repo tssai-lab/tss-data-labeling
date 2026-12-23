@@ -99,7 +99,7 @@ final class ImageArchiveReader {
 
     private static InvalidImage invalid(String message) { return new InvalidImage("INVALID_IMAGE", message); }
 
-    private static boolean hasJpegEoiMarker(Path file) throws IOException {
+    static boolean hasJpegEoiMarker(Path file) throws IOException {
         long size = Files.size(file);
         if (size < 4) return false;
         int tailLen = (int) Math.min(size, 64);
