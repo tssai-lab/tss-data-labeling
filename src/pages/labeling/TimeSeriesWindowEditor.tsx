@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { describeLabelingError, labelingJson } from '@/services/labeling';
 import type { AssistantEditor } from './AnnotationAssistant';
 import EnergyReferencePanel, { type EnergyRules } from './EnergyReferencePanel';
+import { energyDataIssues } from './energyDataIssues';
 
 type SeriesTask = {
   id?: string;
@@ -121,16 +122,9 @@ export default function TimeSeriesWindowEditor({
           meta: context.meta,
           data: context.data || (context.series ? context : undefined),
         }) as SeriesTask;
-        const time = next?.data?.series?.time;
-        const value = next?.data?.series?.value;
-        if (
-          schemaVersion !== '1.0.0' ||
-          !Array.isArray(time) ||
-          !Array.isArray(value) ||
-          time.length !== value.length ||
-          time.length !== 24
-        )
-          throw new Error('样本不符合能耗时序第一版的24小时输入格式');
+        if (schemaVersion !== '1.0.0') throw new Error('样本不是当前能耗时序第一版，无法使用本编辑器标注。');
+        const issue = energyDataIssues(next?.data || {}).find((item) => item.severity === 'error');
+        if (issue) throw new Error(`${issue.message}${issue.detail}`);
         setTask(next);
       })
       .catch((reason) => {
