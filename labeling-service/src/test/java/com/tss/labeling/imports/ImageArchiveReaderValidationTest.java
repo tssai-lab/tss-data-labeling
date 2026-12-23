@@ -83,4 +83,32 @@ class ImageArchiveReaderValidationTest {
         assertEquals("image/png", largeDisplay.mediaType());
         assertEquals(compressedPreview.length, largeDisplay.size());
     }
+
+    @Test
+    void archiveParserRejectsTruncatedJpgInZip(@TempDir Path tempDir) throws Exception {
+        Path storageRoot = tempDir.resolve("storage");
+        var importSettings = settings(storageRoot);
+        var storage = new ImportStorage(importSettings);
+        var parser = new ArchiveParser(importSettings, storage, new NativeInputParser(new com.fasterxml.jackson.databind.ObjectMapper()));
+        UUID batch = UUID.randomUUID();
+        byte[] fullJpeg = createValidJpegBytes();
+        byte[] truncatedJpeg = Arrays.copyOf(fullJpeg, fullJpeg.length / 2);
+
+        Path archivePath = storage.archive(batch);
+        try (var zos = new java.util.zip.ZipOutputStream(Files.newOutputStream(archivePath))) {
+            zos.putNextEntry(new java.util.zip.ZipEntry("ok.jpg"));
+            zos.write(fullJpeg);
+            zos.closeEntry();
+            zos.putNextEntry(new java.util.zip.ZipEntry("truncated.jpg"));
+            zos.write(truncatedJpeg);
+            zos.closeEntry();
+        }
+
+        var parsed = parser.parse(batch, "IMAGE_CLASSIFICATION", "image");
+        assertEquals(1, parsed.samples().size());
+        assertEquals("ok.jpg", parsed.samples().get(0).sourcePath());
+        assertEquals(1, parsed.errorCount());
+        assertEquals("truncated.jpg", parsed.errors().get(0).sourcePath());
+        assertEquals("INVALID_IMAGE", parsed.errors().get(0).code());
+    }
 }
