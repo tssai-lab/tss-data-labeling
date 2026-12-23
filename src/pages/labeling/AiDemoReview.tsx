@@ -196,6 +196,9 @@ export default function AiDemoReview({
       savingListener.current?.(false);
     }
   }
+  function closeRevision() {
+    if (!saveLock.current && revisionGuard.current()) setRevision(undefined);
+  }
   return (
     <Card
       className={`${ui.aiExecutionCard} ${ui.aiDemoResultsCard}`}
@@ -353,9 +356,11 @@ export default function AiDemoReview({
           onChange={(event) => setReason(event.target.value)} />
       </Modal>
       {revision && revisionRow && project && specification && (
-        <Modal open width={960} footer={null} closable={!saving} maskClosable={false}
+        <Modal open width={960}
+          footer={revision.editing ? <Button disabled={saving} onClick={closeRevision}>取消修改</Button> : null}
+          closable={!saving} maskClosable={false}
           title={revision.editing ? '修改 AI 候选' : '查看修订结果'}
-          onCancel={() => { if (!saving && revisionGuard.current()) setRevision(undefined); }}>
+          onCancel={closeRevision}>
           {revision.editing && (
             <Input.TextArea aria-label="修订原因" placeholder="请填写修订原因" rows={2}
               maxLength={500} showCount value={reason} disabled={saving}
