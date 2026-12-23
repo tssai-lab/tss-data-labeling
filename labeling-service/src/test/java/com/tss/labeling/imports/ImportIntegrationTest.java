@@ -2192,8 +2192,11 @@ class ImportIntegrationTest {
                 .path("finalSnapshotId").asText();
         JsonNode formats = resultGet("/final-snapshots/" + snapshot + "/plugin-export-formats", "owner", 200);
         assertTrue(formats.path("formats").toString().contains("energy-time-series-jsonl-zip"));
+        Path storedPath = context.getBean(ImportStorage.class).sample(UUID.fromString(batch), UUID.fromString(sample));
+        byte[] stored = Files.readAllBytes(storedPath);
         JsonNode export = taskPost("/projects/" + project + "/exports", "owner", UUID.randomUUID().toString(),
-                Map.of("format", "energy-time-series-jsonl-zip", "finalSnapshotIds", List.of(snapshot)), 202);
+                Map.of("format", "energy-time-series-jsonl-zip", "includeOriginals", true,
+                        "finalSnapshotIds", List.of(snapshot)), 202);
         context.getBean(com.tss.labeling.review.ExportWorker.class).runOnce();
         assertEquals("SUCCEEDED", resultGet("/exports/" + export.path("exportId").asText(), "owner", 200)
                 .path("status").asText());
@@ -2207,10 +2210,26 @@ class ImportIntegrationTest {
                 exportedFiles.put(entry.getName(), zip.readAllBytes());
         }
         assertTrue(exportedFiles.containsKey("results.jsonl"));
+        assertEquals(1L, new String(exportedFiles.get("results.jsonl"), StandardCharsets.UTF_8).lines().count());
+        assertTrue(new String(exportedFiles.get("manifest.json"), StandardCharsets.UTF_8).contains("\r\n  \""));
         JsonNode manifest = json.readTree(exportedFiles.get("manifest.json"));
         assertEquals(1, manifest.path("sampleCount").asInt());
         assertEquals(sha(exportedFiles.get("results.jsonl")), manifest.path("files").get(0).path("sha256").asText());
         JsonNode exportedResult = json.readTree(exportedFiles.get("results.jsonl"));
+        String originalPath = "originals/" + sample + ".json";
+        byte[] copy = exportedFiles.get(originalPath);
+        assertNotNull(copy);
+        assertTrue(new String(copy, StandardCharsets.UTF_8).contains("\r\n  \"series\""));
+        assertEquals(json.readTree(stored), json.readTree(copy));
+        assertArrayEquals(stored, Files.readAllBytes(storedPath));
+        assertEquals(sha(stored), exportedResult.path("inputHash").asText());
+        assertEquals(sha(stored), manifest.at("/dataVersions/0/samples/0/inputHash").asText());
+        for (String section : List.of("files", "originalFiles")) {
+            JsonNode file = java.util.stream.StreamSupport.stream(manifest.path(section).spliterator(), false)
+                    .filter(item -> originalPath.equals(item.path("path").asText())).findFirst().orElseThrow();
+            assertEquals(sha(copy), file.path("sha256").asText());
+            assertEquals(copy.length, file.path("sizeBytes").asLong());
+        }
         assertEquals("spike", exportedResult.at("/result/windows/0/labelId").asText());
         assertEquals("1.0.0", exportedResult.at("/result/schemaVersion").asText());
         assertEquals("整日与异常小时的判定说明", exportedResult.at("/result/notes").asText());
@@ -2231,6 +2250,7 @@ class ImportIntegrationTest {
         try (var csvZip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(csvArchive))) {
             boolean found = false;
             for (var entry = csvZip.getNextEntry(); entry != null; entry = csvZip.getNextEntry()) {
+                assertFalse(entry.getName().startsWith("originals/"));
                 if ("windows.csv".equals(entry.getName())) {
                     String csv = new String(csvZip.readAllBytes(), StandardCharsets.UTF_8);
                     assertTrue(csv.contains("unix-milliseconds"));
