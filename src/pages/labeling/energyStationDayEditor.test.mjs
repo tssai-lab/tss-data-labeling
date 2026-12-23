@@ -101,6 +101,26 @@ test('AI建议仍校验模型置信度，人工采纳后只保存标注与说明
   } finally { r.dispose(); }
 });
 
+for (const kind of ['POINT', 'INTERVAL']) {
+  test(`仅有${kind}的AI建议可采纳并完成，不要求整日主标签`, async () => {
+    let editor;
+    const { runtime: r, writes } = setup({ renderAssistant: (content, value) => { editor = value; return content; } });
+    try {
+      r.render(); await flushHooks(); r.render();
+      const result = { schemaVersion: '1.0.0', notes: '仅确认该时段的标注', confidence: .8,
+        windows: [{ id: 'event', kind, startTime: start + 6 * hour,
+          endTime: start + (kind === 'POINT' ? 6 : 9) * hour, labelId: 'normal' }] };
+      editor.prepareSuggestion(result).apply(); r.render();
+      r.nodes('Button').find((node) => text(node) === '标注完成并保存').props.onClick();
+      await flushHooks(); r.render();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].done, true);
+      assert.equal(writes[0].result.windows[0].kind, kind);
+      assert.equal(Object.hasOwn(writes[0].result, 'confidence'), false);
+    } finally { r.dispose(); }
+  });
+}
+
 test('人工重新保存旧结果不沿用隐藏的置信度，判定说明仍为必填', async () => {
   const { runtime: r, writes } = setup({ result: { schemaVersion: '1.0.0', confidence: .8,
     windows: [{ id: 'daily', kind: 'DAY', startTime: start, endTime: start + 24 * hour, labelId: 'normal' }] } });

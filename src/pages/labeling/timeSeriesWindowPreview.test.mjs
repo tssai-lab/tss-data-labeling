@@ -170,7 +170,12 @@ for (const [from, to] of [[3, 10], [10, 3]]) {
       assert.equal(saved[0].done, false);
       button('标注完成并保存').props.onClick(); await flushHooks(); r.render();
       assert.equal(saved.length, 1);
-      assert.ok(r.nodes('Alert').some((node) => String(node.props.message).includes('整日主标签')));
+      assert.ok(r.nodes('Alert').some((node) => String(node.props.message).includes('填写判定说明')));
+      r.nodes('TextArea')[0].props.onChange({ target: { value: '仅标注该异常区间' } }); r.render();
+      button('标注完成并保存').props.onClick(); await flushHooks(); r.render();
+      assert.equal(saved.length, 2);
+      assert.equal(saved[1].done, true);
+      assert.equal(saved[1].value.windows[0].kind, 'INTERVAL');
     } finally { r.dispose(); }
   });
 }
