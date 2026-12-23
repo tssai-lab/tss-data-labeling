@@ -1888,6 +1888,24 @@ class ImportIntegrationTest {
                 UUID.randomUUID().toString(),
                 body,
                 404);
+
+        String reviewPath = "/projects/" + f.project + "/sample-reviews";
+        String acceptedSample = samples.get(0).path("sampleId").asText();
+        var cancellation = new java.util.HashMap<String, Object>(Map.of(
+                "sampleId", acceptedSample, "specVersionId", f.spec,
+                "action", "CANCEL_ACCEPT", "sourceKind", "AI",
+                "executionId", retry.path("executionId").asText(), "reason", "重新核查"));
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), Map.of("items", List.of(cancellation)), 409);
+        cancellation.put("executionId", id);
+        var cancelBody = Map.of("items", List.of(cancellation));
+        String cancelKey = UUID.randomUUID().toString();
+        var cancelled = taskPost(reviewPath, "owner", cancelKey, cancelBody, 200);
+        assertEquals(cancelled, taskPost(reviewPath, "owner", cancelKey, cancelBody, 200));
+        assertEquals("PENDING", resultGet(reviewPath, "owner", 200).at("/items/0/status").asText());
+        assertEquals(answers, resultGet("/ai-executions/" + id + "/results", "owner", 200).path("items"));
+        cancellation.put("action", "ACCEPT");
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), Map.of("items", List.of(cancellation)), 200);
+        assertEquals("ACCEPTED", resultGet(reviewPath, "owner", 200).at("/items/0/status").asText());
     }
 
     @Test
