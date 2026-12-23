@@ -52,12 +52,31 @@ class DeployWorkflowTests(unittest.TestCase):
                 with self.subTest(step=step['name']):
                     parsed = subprocess.run(['bash', '-n'], input=step['run'], text=True, capture_output=True, timeout=10)
                     self.assertEqual(0, parsed.returncode, parsed.stderr)
+        upload_script = Path(__file__).with_name('upload_release.sh')
+        parsed = subprocess.run(['bash', '-n', str(upload_script)], text=True, capture_output=True, timeout=10)
+        self.assertEqual(0, parsed.returncode, parsed.stderr)
         steps = self.workflow['jobs']['deploy']['steps']
         latest = next(step['run'] for step in steps if step.get('name') == '确认部署版本仍是分支最新提交')
         self.assertIn('test "$current_sha" = "$GITHUB_SHA"', latest)
         activate = next(step['run'] for step in steps if step.get('name') == '校验并部署标注服务')
         self.assertIn('sha256sum "$artifact"', activate)
         self.assertIn('< labeling-service/deploy-release.sh', activate)
+
+    def test_stream_upload_is_wired_before_activation_and_keeps_host_verification(self) -> None:
+        steps = self.workflow['jobs']['deploy']['steps']
+        configure = next(step['run'] for step in steps if step.get('name') == '配置 SSH')
+        self.assertIn('StrictHostKeyChecking yes', configure)
+        self.assertIn('IdentitiesOnly yes', configure)
+        upload = next(step['run'] for step in steps if step.get('name') == '上传标注服务发布包')
+        self.assertIn('test -w /var/tmp', upload)
+        self.assertIn('df -i /var/tmp', upload)
+        self.assertIn('bash labeling-service/scripts/upload_release.sh "$artifact" "$remote_bundle" 300s', upload)
+        self.assertIn('bash labeling-service/scripts/upload_release.sh labeling-service/scripts/release_bundle.py "$remote_tool" 60s', upload)
+        self.assertNotIn('scp ', upload)
+        upload_index = next(i for i, step in enumerate(steps) if step.get('name') == '上传标注服务发布包')
+        activation_index = next(i for i, step in enumerate(steps) if step.get('name') == '校验并部署标注服务')
+        self.assertLess(upload_index, activation_index)
+        self.assertNotIn('if', steps[activation_index], '激活步骤应沿用默认的前置成功条件')
 
 
 if __name__ == '__main__':
