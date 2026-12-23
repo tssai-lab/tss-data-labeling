@@ -94,6 +94,11 @@ mode 为 image 时设置视觉 projector；mode 为 pcb 时配置检测权重和
 图像分类和能耗时序共用项目「标注说明」作为判断标准。Worker 从批次绑定的规范版本
 读取 `specInstructions`，发布时填写的本轮说明作为补充。旧规范没有说明时仍可使用本轮说明或 Worker 默认说明。
 
+站点日能耗模型仅返回 `dayCandidateId`、`eventCandidateIds` 和 `confidence`；最终 `notes`
+由 Worker 根据已计算的日值比例、P99尖峰阈值、P5跌落阈值及观测事实生成。
+自定义AI提示词也携带完整参考依据和候选。旧模型返回的自由文本说明不写入结果，
+历史说明不会自动改写，更新 Worker 后需重新执行对应样本。
+
 服务器 Qwen Worker 可在 options 中设置 runtimeUrl，连接同机回环地址上的
 llama-server。模型权重与视觉投影由 llama-server 读取。服务器预览使用
 Qwen3-VL-2B-Instruct 的 GGUF 运行时验证了真实图像分类和能耗时序候选回写。
@@ -102,7 +107,7 @@ PCB YOLO 在发布者对照图回写了缺陷框，VisA 目标图片的检出覆
 
 ### 随标注后端自动发布
 
-推送 `labeling-service/model-inference/worker.py`、`prelabel.py`、`online_model.py` 或 `energy_evidence.py` 到 `backend` 后，后端发布包会携带这些运行文件，并重启已启用的 systemd Worker 实例。Worker 使用发布版本对应的 `/opt/tss-labeling-service/current/venv`；发布包也提供 `tss-labeling-model-worker@.service` 模板。
+推送 `labeling-service/model-inference/worker.py`、`prelabel.py`、`online_model.py`、`energy_evidence.py` 或 `energy_station_day.py` 到 `backend` 后，后端发布包会携带这些运行文件，并重启已启用的 systemd Worker 实例。Worker 使用发布版本对应的 `/opt/tss-labeling-service/current/venv`；发布包也提供 `tss-labeling-model-worker@.service` 模板。
 
 首次启用时，在服务器创建实例配置和密钥文件，例如：
 
