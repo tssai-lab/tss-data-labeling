@@ -38,6 +38,7 @@ import ArchiveImportPanel from './ArchiveImportPanel';
 import styles from './index.less';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import SampleQuotaHint from './SampleQuotaHint';
+import LoadingFeedback from './LoadingFeedback';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import { getProjectSampleStatus } from './sampleReviewStatus.mjs';
@@ -235,6 +236,7 @@ export default function NativeDataPreparation({
   project,
   samples,
   resources,
+  loadingProgress,
   refresh,
   onMappingComplete,
   run,
@@ -248,6 +250,7 @@ export default function NativeDataPreparation({
   project: NativeProject;
   samples: NativeSample[];
   resources: InputResource[];
+  loadingProgress?: { samples: number; resources: number };
   refresh: () => void;
   onMappingComplete: () => void;
   run: (action: () => Promise<void>) => Promise<void>;
@@ -756,6 +759,11 @@ export default function NativeDataPreparation({
             />
           </section>
           <div id="parsed-files-preview" hidden={!previewExpanded}>
+            {loadingProgress && (
+              <LoadingFeedback title="正在加载样本与解析记录">
+                已读取 {loadingProgress.samples} 个样本 · {loadingProgress.resources} 条解析记录。完成后会自动更新列表，请勿重复上传。
+              </LoadingFeedback>
+            )}
             <Card
               className={styles.importFilesCard}
               title="文件解析预览"

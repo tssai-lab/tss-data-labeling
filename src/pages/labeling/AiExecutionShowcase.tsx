@@ -7,7 +7,7 @@ import {
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Space, Table, Tag } from 'antd';
+import { Alert, Button, Space, Table, Tag, Typography } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import type { AiStageProgress } from '@/services/labelingOwner';
@@ -641,7 +641,7 @@ export default function AiExecutionShowcase({
                 ? 'AI 正在处理样本，候选结果将在这里逐步出现。'
                 : '本轮暂无候选结果。',
             }}
-            scroll={{ x: 650 }}
+            scroll={{ x: isTimeSeries ? 1280 : 650 }}
             rowClassName={(row) =>
               row.sample.sampleId === focused?.sampleId ? ui.focusedRow : ''
             }
@@ -671,6 +671,25 @@ export default function AiExecutionShowcase({
                   return renderRecordCandidates(row, 'table');
                 },
               },
+              ...(isTimeSeries ? [{
+                title: '判定说明',
+                key: 'notes',
+                width: 360,
+                render: (_value: unknown, row: DemoResult) => {
+                  if (row.status === '执行失败') return '—';
+                  const notes = row.windowResult?.notes?.trim() || row.rationale?.trim();
+                  if (!notes) return '暂无判定说明';
+                  return (
+                    <Typography.Paragraph
+                      className={ui.tableRationale}
+                      ellipsis={{ rows: 3, expandable: 'collapsible',
+                        symbol: (expanded: boolean) => expanded ? '收起' : '展开' }}
+                    >
+                      {notes}
+                    </Typography.Paragraph>
+                  );
+                },
+              }] : []),
               {
                 title: '候选置信度',
                 width: 240,

@@ -18,6 +18,7 @@ function setup(options = {}) {
       Space: 'Space', Spin: 'Spin', Tag: 'Tag', Input: { TextArea: 'TextArea' }, InputNumber: 'InputNumber',
       Typography: { Text: 'Text', Paragraph: 'Paragraph' } },
     './EnergyReferencePanel': { default: 'EnergyReferencePanel' },
+    './InstructionNote': { default: 'InstructionNote' },
     './useSaveNotification': { useSaveNotification: () => ({ saved() {} }) },
     '@/services/annotationId.mjs': { annotationId: () => `window-${++id}` },
     '@/services/labeling': { describeLabelingError: (error) => error.message,

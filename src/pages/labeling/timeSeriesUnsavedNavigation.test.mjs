@@ -76,6 +76,7 @@ async function setup() {
           labelingJson: async () => ({ series: { time: Array.from({ length: 24 }, (_, i) => i * 3600000), value: Array(24).fill(1) } }),
         },
         './EnergyReferencePanel': { default: () => null },
+        './InstructionNote': { default: 'InstructionNote' },
         './useSaveNotification': { useSaveNotification: () => ({ saved() {} }) },
       }, { window: { confirm: (message) => { prompts.push(message); return permit; } } });
     } else Object.assign(child.props, node.props);

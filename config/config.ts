@@ -26,7 +26,10 @@ const config: ReturnType<typeof defineConfig> = defineConfig({
   define: {
     'process.env.LABELING_PLATFORM_URL':
       process.env.LABELING_PLATFORM_URL ||
-      'http://47.111.225.144:8001/#/labeling',
+      // 开发入口使用当前站点，点击门户卡片后继续加载本地前端。
+      (process.env.NODE_ENV === 'production'
+        ? 'http://47.111.225.144:8001/#/labeling'
+        : REACT_APP_HISTORY_MODE === 'browser' ? '/labeling' : '/#/labeling'),
     'process.env.TRAINING_PLATFORM_URL':
       process.env.TRAINING_PLATFORM_URL || 'http://47.111.225.144/#/dashboard',
     'process.env.LABELING_GAP_MOCK':
