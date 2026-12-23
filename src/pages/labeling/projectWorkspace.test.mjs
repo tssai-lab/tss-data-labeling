@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import { renderHooks, flushHooks } from '../../../scripts/qa/render-hook-component.mjs';
 import { taskCategoryPlugins, taskTemplates } from '../../services/labelingTemplates.mjs';
 
-function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue = [] } = {}) {
+function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue = [], collect } = {}) {
   const location = { pathname: root ? '/labeling' : '/labeling/projects/historical', search: '?panel=publish' };
   const spec = { specVersionId: 'frozen', versionNo: 1, schemaVersion: 'image-classification-v1', labels: [{ id: 'normal', name: '正常' }], instructions: '冻结规范', editorConfig: null };
   const project = { projectId: 'historical', name: '历史项目', taskType, status: 'OPEN', specVersions: [spec] };
@@ -27,12 +27,60 @@ function workspace(taskType = 'IMAGE_CLASSIFICATION', { root = false, catalogue 
     '@umijs/max': { Link: 'Link', useLocation: () => location, useParams: () => ({ projectId: root ? undefined : project.projectId }), history: { block: () => () => {}, push(path) { location.search = path.slice(path.indexOf('?')); } } },
     './index.less': { default: {} },
     '@/services/labeling': { labelingJson: async (path) => { requested.push(path); return path === '/task-templates' ? catalogue : path === '/task-categories' ? taskCategoryPlugins.map((category) => ({ ...category, enabled: true })) : path.startsWith('/ai-executions/') ? execution : project; }, describeLabelingError: (error) => error.message, operationKey: () => 'fixture-key', post: async (path, body) => { requested.push({ path, body }); return path.endsWith('/prelabel-runs') ? execution : project; } },
-    '@/services/nativeLabeling': { collectPages: async (path) => { requested.push(path); return path.endsWith('/input-samples') ? [sample] : []; } },
+    '@/services/nativeLabeling': { collectPages: async (path, signal, onProgress) => {
+      requested.push(path);
+      if (collect) return collect(path, signal, onProgress);
+      return path.endsWith('/input-samples') ? [sample] : [];
+    } },
+    './LoadingFeedback': { default: 'LoadingFeedback' },
   };
   for (const name of ['ProjectFlowNavigation', 'NativeDataPreparation', 'NativeOutcome', 'NativePublish', 'ParallelPublish', 'NativeReview', 'NativeAi', 'ProjectAiExecution', 'NativeSpecSettings', 'StatusBadge', 'WorkspaceLayout', 'ProjectManagement', 'ProjectBreadcrumbs', 'SectionPageHeader', 'SearchHighlight', 'ProjectHeader']) dependencies[`./${name}`] = { default: name };
   const runtime = renderHooks(new URL('./ServerWorkspace.tsx', import.meta.url), {}, dependencies, { setTimeout, clearTimeout });
   return { runtime, requested, project, spec, sample, location, stageProgress };
 }
+
+test('大项目加载期间显示真实读取数量，完成后移除提示，刷新时重新计数', async () => {
+  let reportProgress;
+  let finishResources;
+  const { runtime: r, location } = workspace('TIME_SERIES', { collect: async (path, signal, onProgress) => {
+    if (path.endsWith('/input-resources')) {
+      reportProgress = onProgress;
+      return new Promise((resolve) => { finishResources = resolve; });
+    }
+    onProgress?.(0);
+    return [];
+  } });
+  location.search = '?panel=data';
+  const text = (node) => typeof node === 'string' || typeof node === 'number'
+    ? String(node) : (node?.props?.children || []).map(text).join('');
+  try {
+    r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('LoadingFeedback').length, 1);
+    reportProgress(100); r.render();
+    assert.match(text(r.nodes('LoadingFeedback')[0]), /100 条解析记录/);
+    reportProgress(200); r.render();
+    assert.match(text(r.nodes('LoadingFeedback')[0]), /200 条解析记录/);
+    finishResources([]); await flushHooks(); r.render();
+    assert.equal(r.nodes('LoadingFeedback').length, 0);
+    const data = r.nodes('NativeDataPreparation')[0];
+    assert.equal(data.props.loadingProgress, undefined);
+    data.props.refresh(); r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('NativeDataPreparation')[0].props.loadingProgress.resources, 0);
+    reportProgress(100); r.render();
+    assert.equal(r.nodes('NativeDataPreparation')[0].props.loadingProgress.resources, 100);
+    finishResources([]); await flushHooks(); r.render();
+    assert.equal(r.nodes('LoadingFeedback').length, 0);
+  } finally { r.dispose(); }
+});
+
+test('项目读取失败后移除等待提示并展示错误', async () => {
+  const { runtime: r } = workspace('TIME_SERIES', { collect: async () => { throw new Error('样本读取失败'); } });
+  try {
+    r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('LoadingFeedback').length, 0);
+    assert.ok(r.nodes('Alert').some((node) => node.props.message === '样本读取失败'));
+  } finally { r.dispose(); }
+});
 
 test('historical and native projects use the same workflow panels and load every data source', async () => {
   for (const taskType of ['IMAGE_CLASSIFICATION', 'TIMESERIES_ANNOTATION']) {

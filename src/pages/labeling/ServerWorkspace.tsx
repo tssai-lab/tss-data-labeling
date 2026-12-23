@@ -12,7 +12,6 @@ import {
   Modal,
   Select,
   Space,
-  Spin,
   Table,
   Tag,
   Typography,
@@ -61,6 +60,7 @@ import ProjectHeader from './ProjectHeader';
 import ProjectManagement from './ProjectManagement';
 import StatusBadge from './StatusBadge';
 import WorkspaceLayout from './WorkspaceLayout';
+import LoadingFeedback from './LoadingFeedback';
 
 const receiptKey = (projectId: string) => `labeling-prelabel:${projectId}`;
 
@@ -126,6 +126,7 @@ export default function ServerWorkspace() {
     [tab, setTab] = useState('data'),
     [specId, setSpecId] = useState(''),
     [rework, setRework] = useState<ReworkScope>();
+  const [loadProgress, setLoadProgress] = useState({ samples: 0, resources: 0, readingData: false });
   const [publishSelection, setPublishSelection] = useState<string[]>([]);
   const [publicationRecord, setPublicationRecord] = useState<{ groupId: string; versionNo: number }>();
   const [reviewSource, setReviewSource] = useState<'AI' | 'HUMAN'>();
@@ -165,6 +166,7 @@ export default function ServerWorkspace() {
     const abort = new AbortController();
     setError('');
     setLoading(true);
+    setLoadProgress({ samples: 0, resources: 0, readingData: false });
     void (async () => {
       if (!projectId) {
         const [values, types, categories] = await Promise.all([
@@ -187,14 +189,22 @@ export default function ServerWorkspace() {
         `/projects/${projectId}`,
         { signal: abort.signal },
       );
+      if (abort.signal.aborted) return;
+      setLoadProgress({ samples: 0, resources: 0, readingData: true });
       const values = await Promise.all([
         collectPages<NativeSample>(
           `/projects/${projectId}/input-samples`,
           abort.signal,
+          (samples) => {
+            if (!abort.signal.aborted) setLoadProgress((value) => ({ ...value, samples }));
+          },
         ),
         collectPages<InputResource>(
           `/projects/${projectId}/input-resources`,
           abort.signal,
+          (resources) => {
+            if (!abort.signal.aborted) setLoadProgress((value) => ({ ...value, resources }));
+          },
         ),
         collectPages<any>(
           `/projects/${projectId}/sample-reviews`,
@@ -366,10 +376,19 @@ export default function ServerWorkspace() {
           />
         )}
         {error && <Alert type="error" showIcon message={error} />}
+        {loading && (
+          <LoadingFeedback key={`${projectId || 'projects'}:${reload}`} title={projectId ? '正在加载项目数据' : '正在加载项目列表'}>
+            {projectId && loadProgress.readingData ? (
+              <Typography.Text>
+                已读取 {loadProgress.samples} 个样本 · {loadProgress.resources} 条解析记录。正在读取其余数据及审核、成果信息，完成后会自动显示。
+              </Typography.Text>
+            ) : (
+              <Typography.Text>正在读取项目信息，请稍候。</Typography.Text>
+            )}
+          </LoadingFeedback>
+        )}
         {loading && !current ? (
-          <Spin tip="正在读取项目">
-            <div style={{ minHeight: 180 }} />
-          </Spin>
+          <div style={{ minHeight: 180 }} />
         ) : !projectId ? (
           <>
             <Card
@@ -770,6 +789,7 @@ export default function ServerWorkspace() {
                 project={current}
                 samples={samples}
                 resources={resources}
+                loadingProgress={loading ? loadProgress : undefined}
                 refresh={refresh}
                 run={run}
                 busy={busy}

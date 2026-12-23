@@ -41,6 +41,7 @@ function setup(options = {}, data = {}, confirm = () => true) {
         ...energyData, ...data }),
     },
     './EnergyReferencePanel': { default: () => null },
+    './InstructionNote': { default: 'InstructionNote' },
     './useSaveNotification': { useSaveNotification: () => ({ saved() {} }) },
   }, { window: { confirm } });
   return { r, saved };

@@ -11,6 +11,7 @@ import {
 import type { Batch } from '@/services/labeling';
 import { validateEnergyArchive } from '@/services/energyImportArchive.mjs';
 import styles from './index.less';
+import LoadingFeedback from './LoadingFeedback';
 
 const labels: Record<string, string> = {
   IDLE: '待选择文件',
@@ -247,22 +248,29 @@ export default function ArchiveImportPanel({
       {state.stage === 'HASHING' && (
         <Progress percent={state.hashProgress} aria-label="文件校验进度" />
       )}
-      {['UPLOADING', 'VERIFYING'].includes(state.stage) && (
+      {state.stage === 'UPLOADING' && (
         <Progress percent={state.uploadProgress || 0} aria-label="上传进度" />
+      )}
+      {['HASHING', 'UPLOADING', 'VERIFYING', 'PROCESSING'].includes(state.stage) && (
+        <LoadingFeedback key={`${batch?.batchId || scope}:${state.stage}`} title={labels[state.stage]}>
+          {state.stage === 'HASHING' && '正在检查文件完整性，大文件需要更多时间，请保持页面打开。'}
+          {state.stage === 'UPLOADING' && '正在传输数据，上传进度按实际已传输的文件大小更新。'}
+          {state.stage === 'VERIFYING' && '文件已上传，正在校验并提交后台解析，请勿重复上传。'}
+          {state.stage === 'PROCESSING' && '文件已上传，后台正在解析数据。完成后会自动加载解析结果，请勿重复上传。'}
+        </LoadingFeedback>
       )}
       {batch && (
         <>
           <div className={styles.archiveBatchInfo}>
           已接收 {(batch.receivedBytes / 1024 / 1024).toFixed(2)} /{' '}
           {(batch.sizeBytes / 1024 / 1024).toFixed(2)} MiB ·{' '}
-          {nativeTasks
+          {batch.status === 'PROCESSING'
+            ? '解析数量将在完成后显示'
+            : nativeTasks
             ? `已解析${category === 'Computer Vision' ? '文件' : '项'} ${batch.resourceCount || 0} · 已生成样本 ${batch.validSampleCount || 0}`
             : `已解析有效样本 ${batch.validSampleCount || 0}`} · 已记录错误{' '}
           {batch.errorCount || 0}
           </div>
-          {batch.status === 'PROCESSING' && (
-            <Alert message="文件已上传，正在解析。解析完成前不能用于发布。" />
-          )}
           {batch.status === 'READY' && (
             <Space>
               <Tag color="green">数据可用</Tag>

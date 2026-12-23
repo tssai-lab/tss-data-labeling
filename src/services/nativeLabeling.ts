@@ -139,6 +139,7 @@ export const categoryOf = (project: {
 export async function collectPages<T>(
   path: string,
   signal?: AbortSignal,
+  onProgress?: (loadedCount: number) => void,
 ): Promise<T[]> {
   const records: T[] = [];
   let cursor: string | null = null;
@@ -152,6 +153,7 @@ export async function collectPages<T>(
       { signal },
     );
     records.push(...page.items);
+    if (!signal?.aborted) onProgress?.(records.length);
     cursor = page.nextCursor;
   } while (cursor);
   return records;
