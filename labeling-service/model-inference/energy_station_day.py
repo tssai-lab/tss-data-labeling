@@ -174,6 +174,7 @@ def reference(sample: dict[str, Any], configuration: dict[str, Any],
             "dailyTotalAvailable": finite(total) and total >= 0,
             "checks": checks,
             "observations": {
+                "dayStart": times[0],
                 "dailyKwh": total if finite(total) else None,
                 "hourlySum": sum(values) if all(finite(value) for value in values) else None,
                 "missingHours": [hour for hour, value in enumerate(values) if value is None],
@@ -261,13 +262,16 @@ def rule_notes(evidence: dict[str, Any]) -> list[str]:
 
 def result_notes(evidence: dict[str, Any], selected: list[dict[str, Any]]) -> str:
     """将所选标签、确定性数值依据及业务限制一起保存为最终说明。"""
-    daily = selected[0]
-    lines = [f"整日主标签：{LABEL_TITLES[daily['code']]}。{daily['message']}。", *rule_notes(evidence)]
-    if len(selected) > 1:
+    daily = next((item for item in selected if item["kind"] == "DAY"), None)
+    lines = ([f"整日主标签：{LABEL_TITLES[daily['code']]}。{daily['message']}。"] if daily else
+             ["本次仅标注异常点或区间，未选择整日主标签，不据此认定整日正常。"])
+    lines.extend(rule_notes(evidence))
+    selected_events = [item for item in selected if item["kind"] != "DAY"]
+    if selected_events:
         events = []
-        for item in selected[1:]:
-            start = (item["startTime"] - daily["startTime"]) // 3_600_000
-            end = (item["endTime"] - daily["startTime"]) // 3_600_000
+        for item in selected_events:
+            start = (item["startTime"] - evidence["observations"]["dayStart"]) // 3_600_000
+            end = (item["endTime"] - evidence["observations"]["dayStart"]) // 3_600_000
             span = f"{start:02d}:00" if item["kind"] == "POINT" else f"[{start:02d}:00,{end:02d}:00)"
             events.append(f"{LABEL_TITLES[item['code']]}{span}")
         lines.append("本次附加标注：" + "；".join(events) + "。")
@@ -300,7 +304,7 @@ def selected_result(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[st
     candidates = {candidate["id"]: candidate for candidate in evidence["candidates"]}
     daily = answer.get("dayCandidateId")
     events = answer.get("eventCandidateIds", [])
-    if not isinstance(daily, str) or daily not in candidates or candidates[daily]["kind"] != "DAY":
+    if daily is not None and (not isinstance(daily, str) or daily not in candidates or candidates[daily]["kind"] != "DAY"):
         raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_DAY")
     if not isinstance(events, list) or any(not isinstance(item, str) for item in events):
         raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_EVENTS")
@@ -308,11 +312,14 @@ def selected_result(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[st
         raise EnergyValidationError("MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS")
     if any(item not in candidates or candidates[item]["kind"] == "DAY" for item in events):
         raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_EVENTS")
+    selected_ids = ([daily] if daily is not None else []) + events
+    if not selected_ids:
+        raise EnergyValidationError("MODEL_OUTPUT_EMPTY_ENERGY_SELECTION")
     confidence = answer.get("confidence")
     if not finite(confidence) or not 0 <= confidence <= 1:
         raise EnergyValidationError("MODEL_OUTPUT_INVALID_CONFIDENCE")
     windows = [{key: candidates[item][key] for key in ["id", "kind", "startTime", "endTime", "labelId"]}
-               for item in [daily, *events]]
+               for item in selected_ids]
     # 兼容旧服务仍返回notes，但不把未经核验的自由文本写入最终结果。
-    notes = result_notes(evidence, [candidates[item] for item in [daily, *events]])
+    notes = result_notes(evidence, [candidates[item] for item in selected_ids])
     return {"schemaVersion": "1.0.0", "windows": windows, "notes": notes, "confidence": confidence}

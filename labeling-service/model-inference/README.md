@@ -96,6 +96,7 @@ mode 为 image 时设置视觉 projector；mode 为 pcb 时配置检测权重和
 
 站点日能耗模型仅返回 `dayCandidateId`、`eventCandidateIds` 和 `confidence`；最终 `notes`
 由 Worker 根据已计算的日值比例、P99尖峰阈值、P5跌落阈值及观测事实生成。
+整日标签可不选，此时 `dayCandidateId` 为 `null`，允许仅返回异常点或区间候选；至少选择一个候选。
 自定义AI提示词也携带完整参考依据和候选。旧模型返回的自由文本说明不写入结果，
 历史说明不会自动改写，更新 Worker 后需重新执行对应样本。
 

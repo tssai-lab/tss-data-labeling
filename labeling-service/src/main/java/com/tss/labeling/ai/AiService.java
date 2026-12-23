@@ -886,7 +886,8 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "MODEL_ENERGY_RULES_INVALID" -> "尚未调用模型：冻结规范的能耗参考比例无效或高低阈值顺序错误，请修正配置后重新发布。";
             case "MODEL_ENERGY_LABEL_CONFIG_INVALID" -> "尚未调用模型：冻结规范的标签列表为空或标签定义格式无效，请检查标签配置。";
             case "MODEL_ENERGY_DAILY_TOTAL_INVALID" -> "尚未调用模型：当日总能耗未提供或无效，高／低负荷缺少当日总量依据，且未生成其他整日候选。请检查日表。";
-            case "MODEL_OUTPUT_INVALID_ENERGY_DAY" -> "模型返回的整日候选编号缺失、未知或指向了异常点／区间，未能生成合法整日主标签。";
+            case "MODEL_OUTPUT_INVALID_ENERGY_DAY" -> "模型返回的整日候选编号未知或指向了异常点／区间；不选择整日标签时应返回null。";
+            case "MODEL_OUTPUT_EMPTY_ENERGY_SELECTION" -> "模型未选择任何整日、异常点或区间候选，请人工核查或重新执行。";
             case "MODEL_OUTPUT_INVALID_ENERGY_EVENTS" -> "模型返回的异常点／区间候选列表格式错误，或引用了不存在的候选。";
             case "MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS" -> "模型重复选择了同一个异常点／区间候选，结果未通过校验。";
             case "MODEL_OUTPUT_INVALID_ENERGY_NOTES" -> "模型未返回有效判定说明，或说明超过4000字符，结果未通过校验。";
