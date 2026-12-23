@@ -298,10 +298,10 @@ export default function TimeSeriesWindowEditor({
       ids.add(window.id);
     }
     if (!suggested.length) return null;
-    if ((suggested.filter((window) => window.kind === 'DAY').length !== 1 ||
+    if ((suggested.filter((window) => window.kind === 'DAY').length > 1 ||
         typeof result.notes !== 'string' || !result.notes.trim() || typeof result.confidence !== 'number' ||
         !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1))
-      throw new Error('能耗建议须包含一个整日主标签、说明和有效置信度');
+      throw new Error('能耗建议最多包含一个整日主标签，并须包含说明和有效置信度');
     return {
       description: suggested.length + ' 个时序窗口',
       apply: () => {
@@ -357,9 +357,8 @@ export default function TimeSeriesWindowEditor({
       setError('至少添加一个时间窗口后才能完成标注');
       return;
     }
-    if (done && (!notes.trim() ||
-        (windows.filter((window) => window.kind === 'DAY').length !== 1 && !(allowEmpty && windows.length === 0)))) {
-      setError('请添加一个整日主标签，并填写判定说明'); return;
+    if (done && !notes.trim()) {
+      setError('请填写判定说明'); return;
     }
     editState.current.version += 1;
     editState.current.saving = true;
