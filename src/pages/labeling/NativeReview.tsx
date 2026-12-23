@@ -50,6 +50,7 @@ export default function NativeReview({
   confidenceDescription,
   samples,
   onAiResultsChange,
+  onAiRevise,
   aiSources = [],
   selectedAiSource,
   onSelectAiSource,
@@ -61,6 +62,7 @@ export default function NativeReview({
   aiSpecification?: NativeSpec;
   confidenceDescription?: string;
   onAiResultsChange: (results: DemoResult[]) => Promise<void>;
+  onAiRevise?: (row: DemoResult, result: Record<string, unknown>, reason: string, key: string) => Promise<void>;
   aiSources?: { value: string; label: string }[];
   selectedAiSource?: string;
   onSelectAiSource?: (id: string) => void;
@@ -362,6 +364,9 @@ export default function NativeReview({
             results={aiResults}
             specification={aiSpecification}
             onChange={onAiResultsChange}
+            project={project}
+            onRevise={onAiRevise}
+            onGuard={(fn) => { guard.current = fn; }}
             readOnly={locked || busy}
             onSavingChange={(value) => { aiSavingRef.current = value; if (reviewMounted.current) setAiSaving(value); }}
           />

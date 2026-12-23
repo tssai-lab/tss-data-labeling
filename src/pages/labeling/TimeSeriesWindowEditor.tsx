@@ -61,6 +61,7 @@ export default function TimeSeriesWindowEditor({
   footerActions,
   renderAssistant,
   onSave,
+  confirmRevision = false,
   onGuard,
 }: {
   path: string;
@@ -77,6 +78,7 @@ export default function TimeSeriesWindowEditor({
   footerActions?: ReactNode;
   renderAssistant?: (content: ReactNode, editor: AssistantEditor) => ReactNode;
   onSave?: (value: WindowResult, done: boolean) => Promise<void>;
+  confirmRevision?: boolean;
   onGuard?: (guard: () => boolean) => void;
 }) {
   const editable = !readOnly && !previewOnly;
@@ -785,13 +787,13 @@ export default function TimeSeriesWindowEditor({
             </section>}
             {editable && (
               <Space style={{ marginTop: 16 }}>
-                <Button
+                {!confirmRevision && <Button
                   disabled={saving || dragging}
                   loading={saving}
                   onClick={() => void save(false)}
                 >
                   保存草稿
-                </Button>
+                </Button>}
                 <Button
                   type="primary"
                   disabled={
@@ -800,7 +802,7 @@ export default function TimeSeriesWindowEditor({
                   loading={saving}
                   onClick={() => void save(true)}
                 >
-                  标注完成并保存
+                  {confirmRevision ? '修改并确认' : '标注完成并保存'}
                 </Button>
                 {footerActions}
               </Space>

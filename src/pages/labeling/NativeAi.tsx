@@ -26,6 +26,9 @@ export type DemoResult = {
   reason?: string;
   rationale?: string;
   resultId?: string;
+  annotationResult?: Record<string, unknown>;
+  revisedResult?: Record<string, unknown>;
+  reviewRevision?: number;
   windowResult?: WindowResult;
   entityResult?: RecordResult;
   sample: NativeSample;

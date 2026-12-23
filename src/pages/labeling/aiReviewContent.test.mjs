@@ -4,17 +4,12 @@ import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-compone
 
 const text = (node) =>
   (node?.props?.children || [])
+    .filter((item) => typeof item !== 'boolean')
     .map((item) => (typeof item === 'object' ? text(item) : item))
     .join('');
 
-test('AI review cancels only the selected accepted candidate after a reason is entered', async () => {
-  const rows = [
-    { sample: { sampleId: 'accepted' }, status: '已确认', reviewable: true },
-    { sample: { sampleId: 'pending' }, status: '待核查', reviewable: true },
-  ];
-  const writes = [];
-  const props = { projectId: 'project', results: rows, onChange: async (result) => writes.push(result) };
-  const r = renderHooks(new URL('./AiDemoReview.tsx', import.meta.url), props, {
+const renderAiReview = (props) =>
+  renderHooks(new URL('./AiDemoReview.tsx', import.meta.url), props, {
     antd: {
       App: { useApp: () => ({ message: { error: assert.fail } }) },
       Button: 'Button', Card: 'Card', Input: { TextArea: 'TextArea' }, Modal: 'Modal',
@@ -25,14 +20,34 @@ test('AI review cancels only the selected accepted candidate after a reason is e
     './SpecSettingsUi': { DisabledAction: 'DisabledAction', HelpHint: 'HelpHint' },
     './workspaceUi.less': { default: {} },
     './RecordDataEditor': { default: 'RecordDataEditor' },
+    './ProjectSampleEditor': { default: 'ProjectSampleEditor' },
     './useAiSampleImage': { aiSampleName: (sample) => sample.sampleId },
-    '@/services/labeling': { describeLabelingError: (error) => error.message },
+    '@/services/labeling': { describeLabelingError: (error) => error.message, operationKey: () => 'key' },
   });
+
+test('AI review cancels selected accepted candidates from the toolbar after a reason is entered', async () => {
+  const rows = [
+    { sample: { sampleId: 'accepted' }, status: '已确认', reviewable: true },
+    { sample: { sampleId: 'pending' }, status: '待核查', reviewable: true },
+    { sample: { sampleId: 'accepted-2' }, status: '已确认', reviewable: true },
+    { sample: { sampleId: 'accepted-3' }, status: '已确认', reviewable: true },
+  ];
+  const writes = [];
+  const r = renderAiReview({ projectId: 'project', results: rows, onChange: async (result) => writes.push(result) });
   r.render();
-  const status = () => r.nodes('Table')[0].props.columns.find(({ title }) => title === '核查状态');
-  assert.equal(text(status().render(rows[1].status, rows[1])), '待核查');
-  const cancel = status().render(rows[0].status, rows[0]).props.children.find((node) => node?.type === 'Button');
-  cancel.props.onClick();
+  const toolbar = () => r.nodes('Card')[0].props.extra.props.children
+    .map((node) => node?.props?.children?.[0]).filter((node) => node?.type === 'Button');
+  assert.deepEqual(toolbar().map(text), ['确认', '取消确认', '重标']);
+  const selection = () => r.nodes('Table')[0].props.rowSelection;
+  assert.equal(selection().getCheckboxProps(rows[0]).disabled, false);
+  assert.equal(toolbar()[1].props.disabled, true);
+  selection().onChange(['accepted', 'pending']);
+  r.render();
+  assert.ok(toolbar().every((button) => button.props.disabled));
+  selection().onChange(['accepted', 'accepted-2']);
+  r.render();
+  assert.equal(toolbar()[1].props.disabled, false);
+  toolbar()[1].props.onClick();
   r.render();
   assert.equal(r.nodes('Modal')[0].props.okButtonProps.disabled, true);
   r.nodes('TextArea')[0].props.onChange({ target: { value: ' 重新核查 ' } });
@@ -43,6 +58,51 @@ test('AI review cancels only the selected accepted candidate after a reason is e
   assert.equal(writes[0][0].status, '待核查');
   assert.equal(writes[0][0].reason, '重新核查');
   assert.equal(writes[0][1], rows[1]);
+  assert.equal(writes[0][2].status, '待核查');
+  assert.equal(writes[0][3], rows[3]);
+  r.dispose();
+});
+
+test('AI revision starts from the original candidate and confirms edits with a reason', async () => {
+  const row = { sample: { sampleId: 'record' }, status: '待核查', reviewable: true,
+    resultId: 'candidate', annotationResult: { labelId: 'normal' }, reviewRevision: 2 };
+  const writes = [];
+  const r = renderAiReview({
+    projectId: 'project', project: { projectId: 'project', taskType: 'IMAGE_CLASSIFICATION' },
+    specification: { specVersionId: 'spec', schemaVersion: '1' }, showImages: true,
+    results: [row], onRevise: async (...args) => writes.push(args),
+  });
+  r.render();
+  const status = r.nodes('Table')[0].props.columns.find(({ title }) => title === '核查状态');
+  const openRevision = status.render(row.status, row).props.children.find((node) => node?.type === 'Button').props.onClick;
+  openRevision();
+  r.render();
+  const editor = () => r.nodes('ProjectSampleEditor')[0].props;
+  const cancelRevision = () => r.nodes('Modal').find((node) => node.props.title === '修改 AI 候选').props.footer;
+  assert.equal(text(cancelRevision()), '取消修改');
+  editor().onGuard(() => false);
+  cancelRevision().props.onClick();
+  r.render();
+  assert.equal(r.nodes('ProjectSampleEditor').length, 1);
+  editor().onGuard(() => true);
+  cancelRevision().props.onClick();
+  r.render();
+  assert.equal(r.nodes('ProjectSampleEditor').length, 0);
+  assert.equal(writes.length, 0);
+  openRevision();
+  r.render();
+  const result = { labelId: 'other' };
+  assert.equal(editor().result, row.annotationResult);
+  assert.equal(editor().confirmRevision, true);
+  await assert.rejects(editor().onSave(result), /修订原因/);
+  r.nodes('TextArea').find((node) => node.props['aria-label'] === '修订原因')
+    .props.onChange({ target: { value: '纠正分类' } });
+  r.render();
+  await editor().onSave(result);
+  assert.deepEqual(writes, [[row, result, '纠正分类', 'key']]);
+  assert.equal(row.annotationResult.labelId, 'normal');
+  r.render();
+  assert.equal(r.nodes('ProjectSampleEditor').length, 0);
   r.dispose();
 });
 

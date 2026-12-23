@@ -45,7 +45,7 @@ import {
 } from '@/services/projectCompatibility.mjs';
 import { labelingDateTime as formatDisplayDateTime } from './presentation';
 import styles from './index.less';
-import { projectAiResults, type ProjectAiOutput, type ProjectAiSession } from '@/services/projectAiExecution';
+import { projectAiResults, type ProjectAiOutput, type ProjectAiSession, type SavedReview } from '@/services/projectAiExecution';
 import ProjectAiExecution from './ProjectAiExecution';
 import NativeDataPreparation from './NativeDataPreparation';
 import NativeOutcome from './NativeOutcome';
@@ -272,23 +272,15 @@ export default function ServerWorkspace() {
         if (abort.signal.aborted) return;
         const terminal = finishedExecutions.has(execution.status);
         const saved = terminal
-          ? await collectPages<{
-              sampleId: string;
-              specVersionId: string;
-              executionId: string | null;
-              status: string;
-              reason?: string;
-            }>(
+          ? await collectPages<SavedReview>(
               `/projects/${encodeURIComponent(execution.projectId)}/sample-reviews`,
               abort.signal,
             )
           : [];
         if (abort.signal.aborted) return;
         const results = projectAiResults(records, scopeSamples, scopeVersion, saved.filter(
-          (row) => row.specVersionId === execution.specVersionId
-            && row.executionId === execution.executionId
-            && ['ACCEPTED', 'NEEDS_REVISION'].includes(row.status),
-        ));
+          (row) => row.specVersionId === execution.specVersionId,
+        ), execution.executionId);
         setAiSession((session) =>
           session && session.execution.executionId === activeExecutionId
             ? { ...session, execution, results }
@@ -968,9 +960,34 @@ export default function ServerWorkspace() {
                   setAiSession((session) =>
                     session?.execution.executionId ===
                     aiSession.execution.executionId
-                      ? { ...session, results }
+                      ? { ...session, results: results.map((row) =>
+                        before.get(row.sample.sampleId) === row.status ? row : {
+                          ...row,
+                          reviewRevision: (row.reviewRevision ?? 0) + 1,
+                          revisedResult: undefined,
+                        }) }
                       : session,
                   );
+                  refresh();
+                }}
+                onAiRevise={async (row, result, reason, key) => {
+                  if (!aiSession || aiSession.projectId !== current.projectId || !row.resultId)
+                    throw new Error('AI 候选已变化，请刷新后重试');
+                  const sessionId = aiSession.execution.executionId;
+                  const saved = await ownerApi.revise(current.projectId, row.resultId, {
+                    sampleId: row.sample.sampleId,
+                    specVersionId: aiSession.version.specVersionId,
+                    baseReviewRevision: row.reviewRevision ?? 0,
+                    result,
+                    reason,
+                    confirm: true,
+                  }, key);
+                  setAiSession((session) => session?.execution.executionId === sessionId
+                    ? { ...session, results: session.results.map((item) =>
+                      item.sample.sampleId === row.sample.sampleId
+                        ? { ...item, status: '已确认', reason, revisedResult: result, reviewRevision: saved.reviewRevision }
+                        : item) }
+                    : session);
                   refresh();
                 }}
                 project={current}
