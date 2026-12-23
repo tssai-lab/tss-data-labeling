@@ -180,6 +180,22 @@ class EnergyExplanationTests(unittest.TestCase):
                 self.assertTrue(contract["reference"]["candidates"])
                 self.assertEqual(contract["guidelines"], "按已保存规范复核候选")
                 self.assertEqual(contract["roundInstructions"], "本轮补充说明")
+                self.assertEqual(contract["outputSchema"], schema)
+                self.assertEqual(contract["completionRule"]["eventCandidateIds"], [])
+                self.assertEqual(contract["outputExamples"][0]["eventCandidateIds"], [])
+                self.assertIn("异常点/区间候选列表为空时必须返回[]", contract["completionRule"]["instructions"])
+
+    def test_empty_event_candidates_require_empty_array_and_reject_wrong_ids_or_types(self) -> None:
+        evidence = reference(sample(), {}, labels())
+        chosen = answer(evidence, "high_load")
+        self.assertFalse(any(item["kind"] != "DAY" for item in evidence["candidates"]))
+        result = selected_result(chosen, evidence)
+        self.assertEqual(len(result["windows"]), 1)
+        self.assertTrue(result["notes"].strip())
+        for value in [None, "[]", "无", {}, [None], ["high_load"], [chosen["dayCandidateId"]]]:
+            with self.subTest(value=value), self.assertRaises(EnergyValidationError) as failure:
+                selected_result({**chosen, "eventCandidateIds": value}, evidence)
+            self.assertEqual(failure.exception.code, "MODEL_OUTPUT_INVALID_ENERGY_EVENTS")
 
     def test_assistant_suggestion_uses_the_same_verified_notes_as_batch_worker(self) -> None:
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
