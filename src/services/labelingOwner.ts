@@ -135,7 +135,7 @@ export type ReviewAudit = {
 export type SampleReviewInput = {
   sampleId: string;
   specVersionId: string;
-  action: 'ACCEPT' | 'NEEDS_REVISION';
+  action: 'ACCEPT' | 'NEEDS_REVISION' | 'CANCEL_ACCEPT';
   sourceKind?: 'HUMAN' | 'AI';
   submissionId?: string;
   executionId?: string;

@@ -942,8 +942,9 @@ export default function ServerWorkspace() {
                     .filter(
                       (row) =>
                         row.reviewable &&
-                        before.get(row.sample.sampleId) === '待核查' &&
-                        (row.status === '已确认' || row.status === '需重标'),
+                        ((before.get(row.sample.sampleId) === '待核查' &&
+                          (row.status === '已确认' || row.status === '需重标')) ||
+                          (before.get(row.sample.sampleId) === '已确认' && row.status === '待核查')),
                     )
                     .map((row) => ({
                       sampleId: row.sample.sampleId,
@@ -951,7 +952,9 @@ export default function ServerWorkspace() {
                       action:
                         row.status === '已确认'
                           ? ('ACCEPT' as const)
-                          : ('NEEDS_REVISION' as const),
+                          : row.status === '待核查'
+                            ? ('CANCEL_ACCEPT' as const)
+                            : ('NEEDS_REVISION' as const),
                       sourceKind: 'AI' as const,
                       executionId: aiSession.execution.executionId,
                       reason: row.reason,
