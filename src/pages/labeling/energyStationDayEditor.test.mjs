@@ -27,7 +27,7 @@ function setup(options = {}) {
   return { runtime, writes, guard: () => guard() };
 }
 
-test('全天覆盖次日零点，说明与置信度一起保存，单点异常可以独立添加', async () => {
+test('人工标注不填写或提交置信度，全天与单点异常和说明正常保存', async () => {
   const { runtime: r, writes } = setup();
   try {
     r.render(); await flushHooks(); r.render();
@@ -45,7 +45,7 @@ test('全天覆盖次日零点，说明与置信度一起保存，单点异常�
     assert.equal(button('添加窗口').props.disabled, false);
     button('添加窗口').props.onClick(); r.render();
     r.nodes('TextArea')[0].props.onChange({ target: { value: '当天和18时的判定依据' } });
-    r.nodes('InputNumber')[0].props.onChange(.8); r.render();
+    assert.equal(r.nodes('InputNumber').length, 0); r.render();
     button('标注完成并保存').props.onClick(); await flushHooks(); r.render();
     assert.equal(writes.length, 1);
     const saved = JSON.parse(JSON.stringify(writes[0]));
@@ -56,7 +56,7 @@ test('全天覆盖次日零点，说明与置信度一起保存，单点异常�
     assert.equal(saved.result.windows[1].startTime, start + 18 * hour);
     assert.equal(saved.result.windows[1].endTime, start + 18 * hour);
     assert.equal(saved.result.notes, '当天和18时的判定依据');
-    assert.equal(saved.result.confidence, .8);
+    assert.equal(Object.hasOwn(saved.result, 'confidence'), false);
   } finally { r.dispose(); }
 });
 
@@ -77,13 +77,16 @@ test('只修改说明也触发未保存保护，已有整日标签不能重复�
   } finally { r.dispose(); }
 });
 
-test('AI建议保留说明与置信度，拒绝23小时整日和次日零点的单点', async () => {
+test('AI建议仍校验模型置信度，人工采纳后只保存标注与说明', async () => {
   let editor;
   const { runtime: r, writes } = setup({ renderAssistant: (content, value) => { editor = value; return content; } });
   const result = { schemaVersion: '1.0.0', notes: '数值参考需要业务确认', confidence: .7,
     windows: [{ id: 'prediction', kind: 'DAY', startTime: start, endTime: start + 24 * hour, labelId: 'normal' }] };
   try {
     r.render(); await flushHooks(); r.render();
+    const { confidence, ...withoutConfidence } = result;
+    assert.throws(() => editor.prepareSuggestion(withoutConfidence), /置信度/);
+    assert.throws(() => editor.prepareSuggestion({ ...result, confidence: 1.1 }), /置信度/);
     assert.throws(() => editor.prepareSuggestion({ ...result,
       windows: [{ ...result.windows[0], endTime: start + 23 * hour }] }), /边界/);
     assert.throws(() => editor.prepareSuggestion({ ...result,
@@ -92,7 +95,25 @@ test('AI建议保留说明与置信度，拒绝23小时整日和次日零点的�
     r.nodes('Button').find((node) => text(node) === '保存草稿').props.onClick();
     await flushHooks(); r.render();
     assert.equal(writes[0].result.notes, result.notes);
-    assert.equal(writes[0].result.confidence, .7);
+    assert.equal(Object.hasOwn(writes[0].result, 'confidence'), false);
     assert.equal(writes[0].result.windows[0].kind, 'DAY');
+  } finally { r.dispose(); }
+});
+
+test('人工重新保存旧结果不沿用隐藏的置信度，判定说明仍为必填', async () => {
+  const { runtime: r, writes } = setup({ result: { schemaVersion: '1.0.0', confidence: .8,
+    windows: [{ id: 'daily', kind: 'DAY', startTime: start, endTime: start + 24 * hour, labelId: 'normal' }] } });
+  try {
+    r.render(); await flushHooks(); r.render();
+    assert.equal(r.nodes('InputNumber').length, 0);
+    const done = () => r.nodes('Button').find((node) => text(node) === '标注完成并保存');
+    done().props.onClick(); await flushHooks(); r.render();
+    assert.equal(writes.length, 0);
+    assert.ok(r.nodes('Alert').some((node) => /填写判定说明/.test(node.props.message)));
+    r.nodes('TextArea')[0].props.onChange({ target: { value: '根据当天曲线人工核对' } }); r.render();
+    done().props.onClick(); await flushHooks(); r.render();
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].done, true);
+    assert.equal(Object.hasOwn(writes[0].result, 'confidence'), false);
   } finally { r.dispose(); }
 });

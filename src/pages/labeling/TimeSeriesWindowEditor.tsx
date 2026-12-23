@@ -7,7 +7,6 @@ import {
   Card,
   Empty,
   Input,
-  InputNumber,
   Select,
   Space,
   Spin,
@@ -87,7 +86,6 @@ export default function TimeSeriesWindowEditor({
   const schemaVersion = resultSchemaVersion || result?.schemaVersion || '1.0.0';
   const [annotationKind, setAnnotationKind] = useState<'DAY' | 'POINT' | 'INTERVAL'>('INTERVAL');
   const [notes, setNotes] = useState(result?.notes || '');
-  const [confidence, setConfidence] = useState<number | null>(result?.confidence ?? null);
   const [selectedLabel, setSelectedLabel] = useState(labels[0]?.id || '');
   const [selection, setSelection] = useState<[number, number]>();
   const [saving, setSaving] = useState(false);
@@ -139,7 +137,6 @@ export default function TimeSeriesWindowEditor({
   useEffect(() => {
     setWindows(result?.windows || []);
     setNotes(result?.notes || '');
-    setConfidence(result?.confidence ?? null);
     setAnnotationKind('INTERVAL');
     // 切换样本或收到已保存结果时，重建当前编辑基线。
     editState.current.dirty = false;
@@ -310,7 +307,6 @@ export default function TimeSeriesWindowEditor({
       apply: () => {
         updateWindows(suggested);
         setNotes(result.notes as string);
-        setConfidence(result.confidence as number);
         setSelection(undefined);
         setError('');
       },
@@ -361,16 +357,16 @@ export default function TimeSeriesWindowEditor({
       setError('至少添加一个时间窗口后才能完成标注');
       return;
     }
-    if (done && (!notes.trim() || confidence === null ||
+    if (done && (!notes.trim() ||
         (windows.filter((window) => window.kind === 'DAY').length !== 1 && !(allowEmpty && windows.length === 0)))) {
-      setError('请添加一个整日主标签，并填写判定说明和置信度'); return;
+      setError('请添加一个整日主标签，并填写判定说明'); return;
     }
     editState.current.version += 1;
     editState.current.saving = true;
     setSaving(true);
     setError('');
     try {
-      await onSave({ schemaVersion, windows, notes: notes.trim(), confidence }, done);
+      await onSave({ schemaVersion, windows, notes: notes.trim() }, done);
       editState.current.dirty = false;
       saveNotification.saved(done);
     } catch (reason) {
@@ -787,10 +783,6 @@ export default function TimeSeriesWindowEditor({
               <Input.TextArea aria-label="能耗标注说明" value={notes} disabled={!editable || saving} maxLength={4000} rows={3}
                 placeholder="说明数值依据、生产背景或无法判断的原因"
                 onChange={(event) => { editState.current.dirty = true; editState.current.version += 1; setNotes(event.target.value); }} />
-              <Space style={{ marginTop: 8 }}>置信度（0—1）
-                <InputNumber aria-label="能耗标注置信度" min={0} max={1} step={0.05} value={confidence} disabled={!editable || saving}
-                  onChange={(value) => { editState.current.dirty = true; editState.current.version += 1; setConfidence(value); }} />
-              </Space>
             </section>}
             {editable && (
               <Space style={{ marginTop: 16 }}>

@@ -100,7 +100,7 @@ test('正式标注仍可拖选、添加窗口、保存草稿并标记完成', as
     r.nodes('Select')[0].props.onChange('DAY'); r.render();
     button('添加窗口').props.onClick(); r.render();
     r.nodes('TextArea')[0].props.onChange({ target: { value: '日主标签判定依据' } });
-    r.nodes('InputNumber')[0].props.onChange(.8); r.render();
+    assert.equal(r.nodes('InputNumber').length, 0); r.render();
     button('标注完成并保存').props.onClick(); await flushHooks(); r.render();
     assert.equal(saved[1].done, true);
   } finally { r.dispose(); }
@@ -233,7 +233,7 @@ test('仍按允许空结果规则控制完成按钮', async () => {
     r.props.allowEmpty = true; r.render();
     assert.equal(complete().props.disabled, false);
     r.nodes('TextArea')[0].props.onChange({ target: { value: '允许空结果验收' } });
-    r.nodes('InputNumber')[0].props.onChange(.8); r.render();
+    assert.equal(r.nodes('InputNumber').length, 0); r.render();
     complete().props.onClick(); await flushHooks(); r.render();
     assert.equal(saved[0].done, true);
     assert.equal(saved[0].value.windows.length, 0);
