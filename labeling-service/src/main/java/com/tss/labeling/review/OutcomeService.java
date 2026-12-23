@@ -366,7 +366,12 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
         one("SELECT id FROM sample WHERE id=? AND project_id=?", item.sampleId(), project);
         one("SELECT id FROM spec_version WHERE id=? AND project_id=?", item.specVersionId(), project);
         String action = item.action();
-        if (!List.of("ACCEPT","NEEDS_REVISION").contains(action)) throw error(422,"INVALID_REQUEST","动作仅支持 ACCEPT 或 NEEDS_REVISION");
+        if ("CANCEL_ACCEPT".equals(action)) {
+            cancelAiAcceptance(actor, project, item);
+            return;
+        }
+        if (!List.of("ACCEPT","NEEDS_REVISION").contains(action))
+            throw error(422,"INVALID_REQUEST","动作仅支持 ACCEPT、NEEDS_REVISION 或 CANCEL_ACCEPT");
         Long oldRev = db.query(
                         "SELECT revision FROM sample_review WHERE project_id=? AND sample_id=? AND"
                                 + " spec_version_id=? FOR UPDATE",
@@ -414,6 +419,31 @@ INSERT INTO review_event(id,project_id,sample_id,spec_version_id,actor_id,action
 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 """, UUID.randomUUID(), project, item.sampleId(), item.specVersionId(), actor.actorId(), action,
                 sourceKind, submissionId, executionId, item.reason(), oldRev, oldRev + 1);
+    }
+
+    private void cancelAiAcceptance(ActorContext actor, UUID project, SampleReviewInput item) {
+        if (!"AI".equals(item.sourceKind()) || item.executionId() == null || item.submissionId() != null)
+            throw error(422, "INVALID_REQUEST", "取消确认需指定 AI 执行来源");
+        String reason = item.reason() == null ? "" : item.reason().strip();
+        if (reason.isEmpty() || reason.length() > 500)
+            throw error(422, "INVALID_REQUEST", "请填写取消确认原因（最多500字）");
+        var revisions = db.queryForList("""
+                UPDATE sample_review SET status='PENDING', source_kind=NULL, submission_id=NULL,
+                  execution_id=NULL, result_id=NULL, reviewed_by=?, reason=?,
+                  revision=revision+1, updated_at=CURRENT_TIMESTAMP
+                WHERE project_id=? AND sample_id=? AND spec_version_id=?
+                  AND status='ACCEPTED' AND source_kind='AI' AND execution_id=?
+                RETURNING revision
+                """, Long.class, actor.actorId(), reason, project, item.sampleId(), item.specVersionId(), item.executionId());
+        if (revisions.isEmpty())
+            throw error(409, "ACCEPTED_RESULT_CHANGED", "当前确认结果已变化，请刷新后操作");
+        long revision = revisions.get(0);
+        db.update("""
+                INSERT INTO review_event(id,project_id,sample_id,spec_version_id,actor_id,action,
+                  source_kind,execution_id,reason,before_revision,after_revision)
+                VALUES (?,?,?,?,?,'CANCEL_ACCEPT','AI',?,?,?,?)
+                """, UUID.randomUUID(), project, item.sampleId(), item.specVersionId(), actor.actorId(),
+                item.executionId(), reason, revision - 1, revision);
     }
 
     /** 校验来源归属与规范一致，返回冻结的结果内容。 */
