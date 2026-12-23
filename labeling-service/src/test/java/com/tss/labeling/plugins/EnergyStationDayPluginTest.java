@@ -78,6 +78,16 @@ class EnergyStationDayPluginTest {
                 "{\"energyRules\":{\"lowDailyPercent\":200,\"highDailyPercent\":100}}")));
     }
 
+    @Test void acceptsAllElevenGuideLabelsForManualAnnotation() throws Exception {
+        for (String label : List.of("normal", "idle_zero", "partial_zero", "low_load", "high_load",
+                "spike", "dip", "missing", "meter_fault", "shift_change", "holiday")) {
+            var answer = (com.fasterxml.jackson.databind.node.ObjectNode) result();
+            for (JsonNode window : answer.path("windows"))
+                ((com.fasterxml.jackson.databind.node.ObjectNode) window).put("labelId", label);
+            assertDoesNotThrow(() -> plugin().validateResult(spec, sample, Set.of(label), answer, true), label);
+        }
+    }
+
     @Test void csvExportsOneStationDayAndKeepsTypedWindowsAndNotes() throws Exception {
         var settings = new ImportSettings(temporary.toString(), 4194304, 2147483648L,
                 8589934592L, 67108864L, 100000, 40000000L, 1000, "UTF-8", true);

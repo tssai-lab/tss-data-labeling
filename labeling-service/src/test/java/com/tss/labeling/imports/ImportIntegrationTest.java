@@ -2044,6 +2044,50 @@ class ImportIntegrationTest {
         assertEquals("AI", frozen.at("/items/0/sourceKind").asText());
     }
 
+    @Test void energyFailureKeepsActualReasonInLiveResultsAndFrozenHistory() throws Exception {
+        String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
+                Map.of("name", "能耗失败原因", "taskType", "TIME_SERIES"), 201).path("projectId").asText();
+        var fields = new java.util.ArrayList<>(List.of("f1", "ST-failure", "enterprise", "device", "2026-11-01"));
+        for (int hour = 1; hour <= 24; hour++) fields.add(Integer.toString(hour));
+        fields.add("300"); fields.add("");
+        String batch = uploaded(project, energyArchive("failure-details-v1", String.join(",", fields)));
+        command(batch, "complete", UUID.randomUUID().toString()).andExpect(status().isAccepted());
+        processQueue();
+        String sample = resultGet("/imports/" + batch + "/samples", "owner", 200).at("/items/0/sampleId").asText();
+        String credential = UUID.randomUUID().toString();
+        String diagnosticAgent = agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("energy-time-series@1.0.0")));
+        String spec = taskPost("/projects/" + project + "/spec-versions", "owner", UUID.randomUUID().toString(),
+                Map.of("taskType", "TIME_SERIES", "schemaVersion", "energy-time-series-v1",
+                        "labels", List.of(Map.of("id", "normal", "name", "正常"))), 201).path("specVersionId").asText();
+        var created = taskPost("/projects/" + project + "/ai-executions", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "agentId", diagnosticAgent, "samples", List.of(Map.of("sampleId", sample))), 202);
+        String execution = created.path("executionId").asText();
+        var claimed = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200);
+        long generation = claimed.path("generation").asLong();
+        assertEquals(execution, claimed.path("executionId").asText());
+        var failure = Map.of("generation", generation, "status", "FAILED", "errorCode", "MODEL_ENERGY_HISTORY_INSUFFICIENT",
+                "errorMessage", "raw provider response must not leak");
+        String output = "/executions/" + execution + "/outputs/" + sample;
+        worker("PUT", output, credential, failure, 200);
+        Path originalInput = Path.of(STORAGE, batch, "samples", sample + ".bin");
+        byte[] originalBytes = Files.readAllBytes(originalInput);
+        try {
+            Files.writeString(originalInput, "temporarily unreadable input");
+            worker("PUT", output, credential, failure, 200);
+        } finally {
+            Files.write(originalInput, originalBytes);
+        }
+        var live = resultGet("/ai-executions/" + execution + "/results", "owner", 200).at("/items/0");
+        assertTrue(live.path("errorMessage").asText().contains("0/30天"));
+        assertTrue(live.path("errorMessage").asText().contains("尚未调用模型"));
+        assertFalse(live.toString().contains("raw provider"));
+        worker("POST", "/executions/" + execution + "/finish", credential, Map.of("generation", generation), 200);
+        db.update("UPDATE ai_item_output SET error_message=? WHERE execution_id=?", "changed transient record", UUID.fromString(execution));
+        var frozen = resultGet("/ai-executions/" + execution + "/results", "owner", 200).at("/items/0");
+        assertEquals(live.path("errorMessage"), frozen.path("errorMessage"));
+        assertEquals("MODEL_ENERGY_HISTORY_INSUFFICIENT", frozen.path("errorCode").asText());
+    }
+
     @Test void energyStationDayPreviewUsesTrustedResourcesAndAtomicDeduplication() throws Exception {
         String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
                 Map.of("name", "站点日选择生成", "taskType", "TIME_SERIES",

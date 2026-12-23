@@ -17,6 +17,14 @@ LABEL_NAMES = {
 }
 
 
+class EnergyValidationError(ValueError):
+    """使用固定错误码区分输入、规范和模型答案问题，不转发原始模型正文。"""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def finite(value: Any) -> bool:
     return type(value) in (int, float) and math.isfinite(value)
 
@@ -24,20 +32,31 @@ def finite(value: Any) -> bool:
 def reference(sample: dict[str, Any], configuration: dict[str, Any],
               labels: list[dict[str, str]]) -> dict[str, Any]:
     """使用当前样本及已冻结历史统计，生成有明确边界和数值依据的候选。"""
-    times = sample["series"]["time"]
-    values = sample["series"]["value"]
-    if (len(times) != 24 or len(values) != 24
-            or any(type(time) is not int or time != times[0] + index * 3_600_000
-                   for index, time in enumerate(times))
-            or any(value is not None and not finite(value) for value in values)):
-        raise ValueError("能耗站点日需要24个连续小时及有限数值或缺测值")
+    if not isinstance(sample, dict):
+        raise EnergyValidationError("MODEL_ENERGY_SERIES_MISSING")
+    series = sample.get("series")
+    if not isinstance(series, dict) or not isinstance(series.get("time"), list) or not isinstance(series.get("value"), list):
+        raise EnergyValidationError("MODEL_ENERGY_SERIES_MISSING")
+    times, values = series["time"], series["value"]
+    if len(times) != 24 or len(values) != 24:
+        raise EnergyValidationError("MODEL_ENERGY_POINT_COUNT_INVALID")
+    if any(type(time) is not int or time != times[0] + index * 3_600_000 for index, time in enumerate(times)):
+        raise EnergyValidationError("MODEL_ENERGY_TIME_AXIS_INVALID")
+    if any(value is not None and not finite(value) for value in values):
+        raise EnergyValidationError("MODEL_ENERGY_VALUE_INVALID")
+    if not isinstance(configuration, dict) or not isinstance(configuration.get("energyRules", {}), dict):
+        raise EnergyValidationError("MODEL_ENERGY_RULES_INVALID")
+    if not isinstance(labels, list) or not labels or any(not isinstance(label, dict)
+            or not isinstance(label.get("id"), str) or not label["id"]
+            or not isinstance(label.get("name"), str) for label in labels):
+        raise EnergyValidationError("MODEL_ENERGY_LABEL_CONFIG_INVALID")
     rules = {**DEFAULT_RULES, **configuration.get("energyRules", {})}
     for key in DEFAULT_RULES:
         if not finite(rules[key]) or not 0 <= rules[key] <= 10000:
-            raise ValueError("能耗参考比例无效")
+            raise EnergyValidationError("MODEL_ENERGY_RULES_INVALID")
     if (rules["lowDailyPercent"] >= rules["highDailyPercent"]
             or rules["dropPercent"] > 100 or rules["spikePercent"] < 100):
-        raise ValueError("能耗参考比例顺序无效")
+        raise EnergyValidationError("MODEL_ENERGY_RULES_INVALID")
     mapping = {}
     for code, aliases in LABEL_NAMES.items():
         matches = [label["id"] for label in labels if label["id"] == code or label["name"] in aliases]
@@ -116,6 +135,7 @@ def reference(sample: dict[str, Any], configuration: dict[str, Any],
         unavailable.append("低/高负荷：缺少完整30日有效日值基线，或基线为0")
     hourly_ready = history.get("hourlyDays") == 30 and all(finite(history.get(key)) and history[key] >= 0
                                                          for key in ["hourlyP5", "hourlyP99"])
+    hourly_ready = hourly_ready and history["hourlyP5"] <= history["hourlyP99"]
     if hourly_ready:
         for code, field, rule in [("spike", "hourlyP99", "spikePercent"), ("dip", "hourlyP5", "dropPercent")]:
             threshold = Decimal(str(history[field])) * Decimal(str(rules[rule])) / 100
@@ -134,7 +154,23 @@ def reference(sample: dict[str, Any], configuration: dict[str, Any],
     unavailable.append("班次/节假日：需要实际班次和节假日依据，不能仅凭当前曲线自动认定")
     return {"ruleVersion": "energy-guide-rules@1.0.0", "suggestedOnly": True,
             "rules": {key: rules[key] for key in DEFAULT_RULES}, "history": history,
+            "dailyTotalAvailable": finite(total) and total >= 0,
+            "unconfiguredLabels": sorted(triggered - mapping.keys()),
             "candidates": candidates, "unavailable": unavailable}
+
+
+def missing_day_reason(evidence: dict[str, Any]) -> str:
+    """仅在没有整日候选时调用，优先指出已命中规则却未配置标签的情况。"""
+    if evidence.get("unconfiguredLabels"):
+        return "MODEL_ENERGY_LABELS_UNCONFIGURED"
+    if evidence.get("dailyTotalAvailable") is False:
+        return "MODEL_ENERGY_DAILY_TOTAL_INVALID"
+    history = evidence.get("history") or {}
+    if history.get("dailyDays", 0) != 30 or history.get("hourlyDays", 0) != 30:
+        return "MODEL_ENERGY_HISTORY_INSUFFICIENT"
+    if history.get("dailyMedian") == 0:
+        return "MODEL_ENERGY_ZERO_BASELINE"
+    return "MODEL_ENERGY_BASELINE_INVALID"
 
 
 def selected_result(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
@@ -143,14 +179,18 @@ def selected_result(answer: dict[str, Any], evidence: dict[str, Any]) -> dict[st
     daily = answer.get("dayCandidateId")
     events = answer.get("eventCandidateIds", [])
     if not isinstance(daily, str) or daily not in candidates or candidates[daily]["kind"] != "DAY":
-        raise ValueError("AI未选择有效的整日主标签候选")
-    if (not isinstance(events, list) or any(not isinstance(item, str) for item in events)
-            or len(events) != len(set(events))
-            or any(item not in candidates or candidates[item]["kind"] == "DAY" for item in events)):
-        raise ValueError("AI选择了未知或重复的异常点/区间")
+        raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_DAY")
+    if not isinstance(events, list) or any(not isinstance(item, str) for item in events):
+        raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_EVENTS")
+    if len(events) != len(set(events)):
+        raise EnergyValidationError("MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS")
+    if any(item not in candidates or candidates[item]["kind"] == "DAY" for item in events):
+        raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_EVENTS")
     notes, confidence = answer.get("notes"), answer.get("confidence")
-    if not isinstance(notes, str) or not notes.strip() or len(notes) > 4000 or not finite(confidence) or not 0 <= confidence <= 1:
-        raise ValueError("AI必须返回判定说明及0至1的置信度")
+    if not isinstance(notes, str) or not notes.strip() or len(notes) > 4000:
+        raise EnergyValidationError("MODEL_OUTPUT_INVALID_ENERGY_NOTES")
+    if not finite(confidence) or not 0 <= confidence <= 1:
+        raise EnergyValidationError("MODEL_OUTPUT_INVALID_CONFIDENCE")
     windows = [{key: candidates[item][key] for key in ["id", "kind", "startTime", "endTime", "labelId"]}
                for item in [daily, *events]]
     return {"schemaVersion": "1.0.0", "windows": windows, "notes": notes.strip(), "confidence": confidence}

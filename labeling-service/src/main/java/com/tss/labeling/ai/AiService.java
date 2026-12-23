@@ -423,7 +423,9 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
             Object storedError = item.remove("storedError");
             if ("FAILED".equals(item.get("status"))) {
                 ProviderError provider = readProviderError(storedError);
-                item.put("errorMessage", provider == null
+                var energy = EnergyFailureDiagnostic.read(json, storedError);
+                String energyMessage = energy == null ? null : energy.message(Objects.toString(item.get("errorCode"), ""));
+                item.put("errorMessage", energyMessage != null ? energyMessage : provider == null
                         ? describeWorkerError(Objects.toString(item.get("errorCode"), ""))
                         : describeProviderError(provider));
                 if (provider != null) item.put("providerError", provider);
@@ -671,7 +673,6 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
             if (input.result() != null || input.confidence() != null)
                 throw error(422,"INVALID_REQUEST","失败结果不能包含标注内容或置信度");
             validateFailureFields(input.errorCode(), input.errorMessage());
-            failureMessage = storeProviderError(e.get("online_model") == null ? null : input.providerError());
         } else {
             throw error(422,"INVALID_REQUEST","输出状态仅支持 SUCCEEDED 或 FAILED");
         }
@@ -681,6 +682,13 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
 SELECT status, result::text AS result, confidence, error_code, error_message
 FROM ai_item_output WHERE execution_id=? AND sample_id=?
 """, id, sampleId);
+        if ("FAILED".equals(input.status())) {
+            // 重复上报沿用首次固定的诊断，不因文件临时不可读或数据状态变化改写原因。
+            failureMessage = !"PENDING".equals(current.get("status"))
+                    && EnergyFailureDiagnostic.CODES.contains(input.errorCode())
+                    && Objects.equals(input.errorCode(), current.get("error_code"))
+                    ? Objects.toString(current.get("error_message"), null) : storeSampleFailure(e, sampleId, input);
+        }
         if (!"PENDING".equals(current.get("status"))) {
             Double currentConfidence = current.get("confidence") == null
                     ? null : ((Number) current.get("confidence")).doubleValue();
@@ -800,6 +808,27 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         return safe == null ? GENERIC_AI_ERROR : write(safe);
     }
 
+    private String storeSampleFailure(Map<String, Object> execution, UUID sample, OutputInput input) {
+        if (EnergyFailureDiagnostic.CODES.contains(input.errorCode())) {
+            var spec = one("SELECT * FROM spec_version WHERE id=?", execution.get("spec_version_id"));
+            if ("energy-time-series".equals(spec.get("template_id"))) {
+                try {
+                    var data = plugins.frozen(spec).readInput((UUID) execution.get("project_id"), sample, "");
+                    return write(EnergyFailureDiagnostic.capture(data));
+                } catch (RuntimeException unavailable) {
+                    // 样本文件已不可读时保留错误码，不能编造历史数量或存储原始异常正文。
+                    return GENERIC_AI_ERROR;
+                }
+            }
+        }
+        return storeProviderError(execution.get("online_model") == null ? null : input.providerError());
+    }
+
+    private String freezeStoredFailure(Object stored) {
+        var energy = EnergyFailureDiagnostic.read(json, stored);
+        return energy == null ? storeProviderError(readProviderError(stored)) : write(energy);
+    }
+
     private ProviderError readProviderError(Object stored) {
         if (!(stored instanceof String text) || text.length() > 256 || !text.startsWith("{")) return null;
         try {
@@ -831,8 +860,36 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
         return false;
     }
 
-    private static String describeWorkerError(String code) {
+    static String describeWorkerError(String code) {
         return switch (code) {
+            case "MODEL_TIMEOUT" -> "模型服务响应超时，请稍后重试；本次未保存标注结果。";
+            case "MODEL_RATE_LIMITED" -> "模型服务限制了请求频率或配额（限流），请检查配额并降低并发后重试。";
+            case "MODEL_AUTH_FAILED" -> "模型服务拒绝了身份验证或访问权限，请检查模型凭据和授权。";
+            case "MODEL_CREDENTIAL_MISSING", "MODEL_CREDENTIAL_UNAVAILABLE" -> "模型凭据未配置或暂时不可读取，请联系管理员检查配置。";
+            case "MODEL_CONFIGURATION_INVALID" -> "模型配置不完整或与当前标注方式不匹配，请检查模型配置。";
+            case "MODEL_ENDPOINT_NOT_ALLOWED" -> "模型服务地址不符合允许的访问配置，请联系管理员核对地址。";
+            case "MODEL_PROTOCOL_UNSUPPORTED" -> "当前Worker不支持该模型的调用协议。";
+            case "TEMPLATE_UNSUPPORTED" -> "当前Worker未实现这份冻结标注方式的算法，请检查插件版本和Worker部署版本。";
+            case "MODEL_INFERENCE_FAILED" -> "Worker处理样本时发生内部错误，此记录未保存更细的原因；请联系管理员核对Worker日志，不能据此判断为模型回答错误。";
+            case "MODEL_UNAVAILABLE" -> "模型服务暂时不可达或返回服务端错误，请检查服务状态和网络后重试。";
+            case "MODEL_REQUEST_REJECTED" -> "模型服务拒绝了请求；如未保存服务商错误详情，请核对模型配置后重试。";
+            case "MODEL_INPUT_INVALID" -> "样本输入字段缺失或格式无效，当前样本未能发送给模型。";
+            case "MODEL_RESULT_INCOMPATIBLE" -> "模型结果未通过当前冻结标注规范的服务端校验，没有保存为有效候选。";
+            case "MODEL_ENERGY_HISTORY_INSUFFICIENT" -> "尚未调用模型：前30天历史不足，且未生成其他整日候选；此记录未保存具体历史天数。请查看样本的历史覆盖信息。";
+            case "MODEL_ENERGY_ZERO_BASELINE" -> "尚未调用模型：前30天历史日能耗中位数为0，当前高／低负荷比例规则无法使用，且没有其他整日候选。";
+            case "MODEL_ENERGY_BASELINE_INVALID" -> "尚未调用模型：历史日值中位数或小时分位数缺失／无效，未形成整日候选。";
+            case "MODEL_ENERGY_LABELS_UNCONFIGURED" -> "尚未调用模型：数值规则已经命中，但冻结标注规范缺少或重复定义了对应标签，无法生成整日候选。请检查标签配置。";
+            case "MODEL_ENERGY_SERIES_MISSING" -> "尚未调用模型：样本缺少能耗时间轴或数值列表，请检查导入内容。";
+            case "MODEL_ENERGY_POINT_COUNT_INVALID" -> "尚未调用模型：时间轴或数值列表不是24个小时槽位，请检查缺少或多出的小时记录。";
+            case "MODEL_ENERGY_TIME_AXIS_INVALID" -> "尚未调用模型：时间戳不是连续且递增的24个整小时，请检查重复、乱序或间隔错误。";
+            case "MODEL_ENERGY_VALUE_INVALID" -> "尚未调用模型：能耗列表包含非数值或无效数值；缺测应保存为null，不能使用字符串或无穷值。";
+            case "MODEL_ENERGY_RULES_INVALID" -> "尚未调用模型：冻结规范的能耗参考比例无效或高低阈值顺序错误，请修正配置后重新发布。";
+            case "MODEL_ENERGY_LABEL_CONFIG_INVALID" -> "尚未调用模型：冻结规范的标签列表为空或标签定义格式无效，请检查标签配置。";
+            case "MODEL_ENERGY_DAILY_TOTAL_INVALID" -> "尚未调用模型：当日总能耗未提供或无效，高／低负荷缺少当日总量依据，且未生成其他整日候选。请检查日表。";
+            case "MODEL_OUTPUT_INVALID_ENERGY_DAY" -> "模型返回的整日候选编号缺失、未知或指向了异常点／区间，未能生成合法整日主标签。";
+            case "MODEL_OUTPUT_INVALID_ENERGY_EVENTS" -> "模型返回的异常点／区间候选列表格式错误，或引用了不存在的候选。";
+            case "MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS" -> "模型重复选择了同一个异常点／区间候选，结果未通过校验。";
+            case "MODEL_OUTPUT_INVALID_ENERGY_NOTES" -> "模型未返回有效判定说明，或说明超过4000字符，结果未通过校验。";
             case "MODEL_RESPONSE_INVALID_JSON" -> "模型服务返回的响应无法解析为 JSON。";
             case "MODEL_RESPONSE_NO_ANSWER" -> "模型响应没有可读取的答案正文。";
             case "MODEL_OUTPUT_INVALID_JSON" -> "模型的答案正文无法解析为 JSON。";
@@ -840,8 +897,8 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "MODEL_OUTPUT_MISSING_LABEL_ID" -> "模型的答案缺少分类标签字段 labelId。";
             case "MODEL_OUTPUT_MISSING_FIELDS" -> "模型的答案缺少当前标注格式要求的字段。";
             case "MODEL_OUTPUT_UNEXPECTED_FIELDS" -> "模型的答案包含当前标注格式未允许的字段。";
-            case "MODEL_OUTPUT_INVALID_CONFIDENCE" -> "模型返回的置信度应为 0 到 1 的数值或 null。";
-            case "MODEL_INSUFFICIENT_ENERGY_EVIDENCE" -> "当前样本缺少可用的整日判定依据，或规范未配置对应标签，请补充历史和业务依据后人工核查。";
+            case "MODEL_OUTPUT_INVALID_CONFIDENCE" -> "模型返回的置信度无效；数值须在0到1之间，并遵循当前标注方式的必填要求。";
+            case "MODEL_INSUFFICIENT_ENERGY_EVIDENCE" -> "未生成可用整日候选。此历史记录未区分历史不足、零基线或标签配置问题，不能确定具体原因；请打开样本核对参考数据。";
             case "MODEL_OUTPUT_INVALID_ENERGY_RESULT" -> "AI未返回有效的整日标签、异常点/区间、说明或置信度。";
             case "MODEL_OUTPUT_INVALID_WINDOWS" -> "模型返回的时序窗口结构无效。";
             case "MODEL_OUTPUT_EMPTY_WINDOWS" -> "模型未返回时间窗口，当前规范要求至少标注一个窗口。";
@@ -868,7 +925,13 @@ WHERE execution_id=? AND sample_id=? AND status='PENDING'
             case "Arrearage", "AccountArrearage" -> "在线模型服务欠费，请检查账户余额。";
             case "InvalidApiKey", "IncorrectApiKey" -> "在线模型服务拒绝了 API Key，请检查凭据。";
             case "InvalidParameter" -> "在线模型服务拒绝了请求参数。";
-            default -> "在线模型服务返回错误。";
+            default -> switch (error.httpStatus()) {
+                case 401 -> "在线模型服务拒绝了身份验证，请检查凭据。";
+                case 403 -> "在线模型服务拒绝了访问，请检查模型授权。";
+                case 404 -> "在线模型服务未找到请求的资源，请核对模型及服务地址。";
+                case 429 -> "在线模型服务触发限流或配额限制，请检查额度并降低并发。";
+                default -> error.httpStatus() >= 500 ? "在线模型服务返回服务端错误，请稍后重试。" : "在线模型服务拒绝了请求。";
+            };
         };
         return message + " HTTP " + error.httpStatus() + (error.code() == null ? "" : " · " + error.code())
                 + (error.requestId() == null ? "" : " · 请求编号 " + error.requestId());
@@ -967,7 +1030,7 @@ WHERE r.status='OPEN' AND c.project_id=?
         for (var r : rows) {
             UUID resultId = "SUCCEEDED".equals(r.get("outcome")) ? UUID.randomUUID() : null;
             String errorMessage = "FAILED".equals(r.get("outcome"))
-                    ? storeProviderError(readProviderError(r.get("error_message"))) : null;
+                    ? freezeStoredFailure(r.get("error_message")) : null;
             db.update(
                     "INSERT INTO"
                         + " ai_result_snapshot_item(snapshot_id,execution_id,sample_id,outcome,result,confidence,error_code,result_id,error_message)"
