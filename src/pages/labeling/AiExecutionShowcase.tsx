@@ -7,7 +7,7 @@ import {
   RightOutlined,
   ScanOutlined,
 } from '@ant-design/icons';
-import { Button, Space, Table, Tag } from 'antd';
+import { Alert, Button, Space, Table, Tag } from 'antd';
 import type { CSSProperties } from 'react';
 import { useState } from 'react';
 import type { AiStageProgress } from '@/services/labelingOwner';
@@ -471,6 +471,10 @@ export default function AiExecutionShowcase({
                 </strong>
               )}
             </div>
+            {candidate?.status === '执行失败' && <Alert type="error" showIcon message="当前样本执行失败"
+              description={<div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {candidate.reason || '此记录未保存具体失败原因，请展开明细核对执行记录和错误码。'}
+              </div>} />}
             <div
               className={ui.confidenceRing}
               style={
@@ -494,7 +498,7 @@ export default function AiExecutionShowcase({
               {demonstration
                 ? '示例候选，仅供界面预览'
                 : candidate?.status === '执行失败'
-                  ? '该样本未生成候选，请在明细中查看'
+                  ? '失败原因见上方提示，明细保留对应样本记录'
                   : candidate
                     ? '候选已生成，等待需求方核查'
                     : '执行过程中将逐步显示候选结果'}
