@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from energy_station_day import reference, selected_result
+from energy_station_day import EnergyValidationError, missing_day_reason, reference, selected_result
 from worker import Worker, OnlineModelError
 
 
@@ -67,10 +67,66 @@ class EnergyStationDayTests(unittest.TestCase):
         worker.call = Mock(return_value=sample)
         worker.report_stage = Mock()
         worker.run_inference = Mock()
-        with self.assertRaises(OnlineModelError):
+        with self.assertRaises(OnlineModelError) as failure:
             worker.annotate_energy_station_day("/sample", {"generation": 1},
                     {"onlineModel": {"protocol": "openai-chat"}, "labels": self.labels()})
+        self.assertEqual(failure.exception.code, "MODEL_ENERGY_HISTORY_INSUFFICIENT")
         worker.run_inference.assert_not_called()
+
+    def test_zero_baseline_and_missing_label_have_distinct_failures(self) -> None:
+        sample = self.sample()
+        sample["historySummary"]["dailyMedian"] = 0
+        evidence = reference(sample, {}, self.labels())
+        self.assertFalse(evidence["candidates"])
+        self.assertEqual(missing_day_reason(evidence), "MODEL_ENERGY_ZERO_BASELINE")
+        zero = self.sample([0.] * 24)
+        zero["dailyKwh"] = 0
+        evidence = reference(zero, {}, [{"id": "normal", "name": "正常"}])
+        self.assertIn("idle_zero", evidence["unconfiguredLabels"])
+        self.assertEqual(missing_day_reason(evidence), "MODEL_ENERGY_LABELS_UNCONFIGURED")
+
+    def test_missing_daily_total_does_not_blame_a_valid_history_baseline(self) -> None:
+        sample = self.sample()
+        sample["dailyKwh"] = None
+        evidence = reference(sample, {}, self.labels())
+        self.assertFalse(evidence["candidates"])
+        self.assertEqual(missing_day_reason(evidence), "MODEL_ENERGY_DAILY_TOTAL_INVALID")
+        with self.assertRaises(EnergyValidationError) as failure:
+            reference(self.sample(), {"energyRules": []}, self.labels())
+        self.assertEqual(failure.exception.code, "MODEL_ENERGY_RULES_INVALID")
+        with self.assertRaises(EnergyValidationError) as failure:
+            reference(self.sample(), {}, [])
+        self.assertEqual(failure.exception.code, "MODEL_ENERGY_LABEL_CONFIG_INVALID")
+
+    def test_invalid_series_reports_the_actual_input_problem(self) -> None:
+        for case, expected in [("count", "MODEL_ENERGY_POINT_COUNT_INVALID"),
+                               ("time", "MODEL_ENERGY_TIME_AXIS_INVALID"),
+                               ("value", "MODEL_ENERGY_VALUE_INVALID"),
+                               ("series", "MODEL_ENERGY_SERIES_MISSING")]:
+            sample = self.sample()
+            if case == "count": sample["series"]["time"].pop()
+            elif case == "time": sample["series"]["time"][5] = 0
+            elif case == "value": sample["series"]["value"][5] = "bad"
+            else: sample.pop("series")
+            with self.subTest(case=case), self.assertRaises(EnergyValidationError) as failure:
+                reference(sample, {}, self.labels())
+            self.assertEqual(failure.exception.code, expected)
+
+    def test_invalid_answer_reports_day_events_notes_and_confidence_separately(self) -> None:
+        sample = self.sample([0.] * 24)
+        sample["dailyKwh"] = 0
+        evidence = reference(sample, {}, self.labels())
+        daily = next(item["id"] for item in evidence["candidates"] if item["kind"] == "DAY")
+        original = {"dayCandidateId": daily, "eventCandidateIds": [], "notes": "核查依据", "confidence": .8}
+        cases = [("dayCandidateId", "unknown", "MODEL_OUTPUT_INVALID_ENERGY_DAY"),
+                 ("eventCandidateIds", ["unknown"], "MODEL_OUTPUT_INVALID_ENERGY_EVENTS"),
+                 ("eventCandidateIds", ["x", "x"], "MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS"),
+                 ("notes", "", "MODEL_OUTPUT_INVALID_ENERGY_NOTES"),
+                 ("confidence", 2, "MODEL_OUTPUT_INVALID_CONFIDENCE")]
+        for field, value, code in cases:
+            with self.subTest(field=field, code=code), self.assertRaises(EnergyValidationError) as failure:
+                selected_result({**original, field: value}, evidence)
+            self.assertEqual(failure.exception.code, code)
 
     def test_retired_bindings_have_no_native_algorithm(self) -> None:
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})

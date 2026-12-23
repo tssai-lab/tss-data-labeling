@@ -38,7 +38,12 @@ public class NativeTaskPlugin implements TaskPlugin {
     public Set<String> exportFormats() { return Set.of(descriptor.id()+"-jsonl-zip"); }
     public ExportData export(String format,List<Map<String,Object>> rows) {
         if (!exportFormats().contains(format)) throw error(422,"UNSUPPORTED_EXPORT_FORMAT","插件不支持该导出格式");
-        var lines=new StringBuilder();for(var row:rows)lines.append(s.write(row)).append('\n');
-        return new ExportData("results.jsonl",lines.toString().getBytes(StandardCharsets.UTF_8));
+        // 按行编码，避免全量导出同时保留完整UTF-16字符串及UTF-8副本。
+        var lines = new ByteArrayOutputStream();
+        for (var row : rows) {
+            lines.writeBytes(s.write(row).getBytes(StandardCharsets.UTF_8));
+            lines.write('\n');
+        }
+        return new ExportData("results.jsonl", lines.toByteArray());
     }
 }

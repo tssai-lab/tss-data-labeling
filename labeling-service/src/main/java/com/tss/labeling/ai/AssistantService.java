@@ -190,6 +190,10 @@ public class AssistantService {
                     job.response.complete(store.json.createObjectNode().putNull("result"));
                     return;
                 }
+                if (EnergyFailureDiagnostic.CODES.contains(code)) {
+                    var data = inputs.assignment(request.actor(), request.assignment(), request.sample());
+                    throw error(422, code, EnergyFailureDiagnostic.capture(data).message(code));
+                }
                 throw modelError(code);
             }
             if (request.question() != null) {
@@ -245,13 +249,15 @@ public class AssistantService {
     }
 
     private static BusinessException modelError(String code) {
+        if (code.startsWith("MODEL_ENERGY_") && !AiService.describeWorkerError(code).equals(AiService.describeWorkerError("UNKNOWN")))
+            return error(422, code, AiService.describeWorkerError(code));
         return switch (code) {
             case "MODEL_TIMEOUT" -> error(504, "MODEL_TIMEOUT", "模型响应超时，请重试");
             case "MODEL_RATE_LIMITED" -> error(429, "MODEL_RATE_LIMITED", "模型请求较多，请稍后重试");
             case "MODEL_AUTH_FAILED", "MODEL_CREDENTIAL_UNAVAILABLE", "MODEL_CREDENTIAL_MISSING" ->
                     error(503, "ASSISTANT_MODEL_UNAVAILABLE", "模型凭据不可用，请联系管理员");
             case "MODEL_INPUT_INVALID" -> error(422, "MODEL_INPUT_INVALID", "当前样本无法发送给模型");
-            default -> error(502, "ASSISTANT_MODEL_FAILED", "模型未能完成请求，请重试");
+            default -> error(502, "ASSISTANT_MODEL_FAILED", AiService.describeWorkerError(code));
         };
     }
 }

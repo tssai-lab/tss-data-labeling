@@ -390,6 +390,9 @@ AI 也可在发布前通过 `POST /projects/{id}/package-plans` 固定到本轮�
 
 GET /ai-executions/{id}，owner：返回上述字段及 revision、successCount/failedCount/pendingCount/cancelledCount、errorSummary、resultSnapshotId（未终结为null）。`errorSummary` 为 `{failedCount, byCode:[{errorCode,count}]}`，不返回可能含敏感信息的逐条错误文本；详细失败原因在结果列表中按权限查看。SUCCEEDED/PARTIAL/FAILED/CANCELLED 为终态。批次终结时固定成功结果和失败清单；PARTIAL 的成功结果可以先交需求方处理，失败项由需求方之后决定重试、换 Agent 或转人工。批次终态只表示 AI 已交回，不表示需求方审核通过或整个任务完成。
 
+2026-12-23补充：逐样本FAILED的 `errorMessage` 为服务端生成的可读原因，`errorCode` 保留机器可识别分类。能耗输入预检查区分历史不足、零基线、当日总量缺失、标签配置及时间轴／数值结构错误；模型回答区分整日候选、异常候选、重复选择、说明及置信度。历史覆盖天数从授权样本读取后以受约束诊断字段保存在原 `error_message` 中，并复制到终态快照，不接受Worker任意错误正文作为前端提示。接口没有新增必填字段，既有HTTP服务商错误脱敏规则保留。旧的 `MODEL_INSUFFICIENT_ENERGY_EVIDENCE` 记录明确说明未保存细分原因，不重新猜测历史失败根因。详见[能耗时序说明](14-energy-time-series-v1.md)。
+
+
 `stageProgress` 包含已确认读取的 `sampleReadCount`、正在推理的 `inferenceRunningCount`、已完成推理的 `inferenceCompletedCount`、已校验入库的 `candidateCount`，以及是否已固定整轮结果快照的 `resultsSummarized`。读取与推理计数来自 Worker 上报，旧 Worker 或历史轮次可能缺少这两步的记录。已处理样本数仍可由 `sampleCount - pendingCount` 计算。
 
 GET /ai-executions/{id}/results?limit=20&cursor=...：响应含 `snapshotId`、`provisional`、`items`、`nextCursor`。运行中 `snapshotId=null`、`provisional=true`，每项 `resultId=null`、`reviewable=false`，结果仅供查看进度，不能作为审核候选。终结后 `snapshotId` 指向不可变 AI 结果快照，`provisional=false`；答案、置信度和失败信息均从快照读取。每个成功项有稳定 `resultId`、`reviewable=true`，失败或取消项 `resultId=null`、`reviewable=false`，且不包含标注答案；错误码保留，错误文本统一显示脱敏提示。结果 ID 在 V12 迁移中为既有成功快照回填，并对新快照持续生成；重试执行会有自己的快照和结果 ID。
