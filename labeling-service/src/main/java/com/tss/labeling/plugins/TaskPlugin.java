@@ -16,6 +16,9 @@ public interface TaskPlugin {
     default JsonNode freezeConfig(JsonNode config) { return config; }
     JsonNode readInput(UUID project, UUID sample, String authorizedSamplePath);
     void validateResult(UUID spec, UUID sample, Set<String> labels, JsonNode result, boolean done);
+    default void validateModelResult(UUID spec, UUID sample, Set<String> labels, JsonNode result, boolean done) {
+        validateResult(spec, sample, labels, result, done);
+    }
     Set<String> exportFormats();
     ExportData export(String format, List<Map<String, Object>> rows);
 

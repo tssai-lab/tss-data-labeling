@@ -664,7 +664,7 @@ JOIN round_item ri ON ri.sample_id=s.id WHERE ri.round_id=? AND s.id=?
         if ("SUCCEEDED".equals(input.status())) {
             if (input.errorCode() != null || input.errorMessage() != null || input.providerError() != null)
                 throw error(422,"INVALID_REQUEST","成功结果不能包含错误信息");
-            validator.validate(
+            validator.validateModel(
                     (UUID)e.get("spec_version_id"), sampleId, null, input.result(), true);
             Double confidence = input.confidence();
             if (confidence != null && (!Double.isFinite(confidence) || confidence < 0 || confidence > 1))
