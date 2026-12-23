@@ -1906,6 +1906,36 @@ class ImportIntegrationTest {
         cancellation.put("action", "ACCEPT");
         taskPost(reviewPath, "owner", UUID.randomUUID().toString(), Map.of("items", List.of(cancellation)), 200);
         assertEquals("ACCEPTED", resultGet(reviewPath, "owner", 200).at("/items/0/status").asText());
+
+        String revisionPath = "/projects/" + f.project + "/results/" + answers.get(0).path("resultId").asText() + "/revisions";
+        var revisionInput = new java.util.HashMap<String, Object>(Map.of(
+                "specVersionId", f.spec, "sampleId", acceptedSample, "baseReviewRevision", 3,
+                "result", Map.of("labelId", "other"), "reason", "纠正标签", "confirm", true));
+        taskPost(revisionPath, "owner", UUID.randomUUID().toString(), revisionInput, 409);
+        cancellation.put("action", "CANCEL_ACCEPT");
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), cancelBody, 200);
+        revisionInput.put("baseReviewRevision", 4);
+        String revisionKey = UUID.randomUUID().toString();
+        var revision = taskPost(revisionPath, "owner", revisionKey, revisionInput, 200);
+        assertEquals(revision, taskPost(revisionPath, "owner", revisionKey, revisionInput, 200));
+        var review = resultGet(reviewPath, "owner", 200).at("/items/0");
+        assertEquals("ACCEPTED", review.path("status").asText());
+        assertEquals("OWNER", review.path("sourceKind").asText());
+        assertEquals(id, review.path("revisionExecutionId").asText());
+        assertEquals("other", review.path("revisedResult").path("labelId").asText());
+        var snapshot = taskPost("/projects/" + f.project + "/final-snapshots", "owner",
+                UUID.randomUUID().toString(), Map.of("name", "AI 修订成果", "specVersionId", f.spec,
+                        "sampleIds", List.of(acceptedSample)), 201);
+        assertEquals(revision.path("resultId"), snapshot.at("/items/0/resultId"));
+        assertEquals("other", snapshot.at("/items/0/result/labelId").asText());
+        assertEquals(answers, resultGet("/ai-executions/" + id + "/results", "owner", 200).path("items"));
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), cancelBody, 200);
+        assertEquals("PENDING", resultGet(reviewPath, "owner", 200).at("/items/0/status").asText());
+        cancellation.put("action", "ACCEPT");
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), Map.of("items", List.of(cancellation)), 200);
+        assertEquals("AI", resultGet(reviewPath, "owner", 200).at("/items/0/sourceKind").asText());
+        assertEquals("other", resultGet("/final-snapshots/" + snapshot.path("finalSnapshotId").asText(),
+                "owner", 200).at("/items/0/result/labelId").asText());
     }
 
     @Test
