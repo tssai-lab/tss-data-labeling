@@ -205,7 +205,7 @@ public class AssistantService {
             }
             JsonNode result = output.path("result");
             if (!result.isObject()) throw error(502, "ASSISTANT_INVALID_RESULT", "模型未返回有效的标注建议");
-            validator.validate(request.spec(), request.sample(), null, result, true);
+            validator.validateModel(request.spec(), request.sample(), null, result, true);
             job.response.complete(store.json.createObjectNode().set("result", result));
         } catch (BusinessException failure) {
             job.response.completeExceptionally(failure);

@@ -111,8 +111,8 @@ public class EnergyStationDayPlugin extends NativeTaskPlugin {
                 || (!confidence.isMissingNode() && !confidence.isNull() && (!confidence.isNumber()
                 || !Double.isFinite(confidence.asDouble()) || confidence.asDouble() < 0 || confidence.asDouble() > 1)))
             throw error(422, "INVALID_ENERGY_RESULT", "说明不超过4000字，置信度须为0至1");
-        if (done && (notes.asText().isBlank() || !confidence.isNumber()))
-            throw error(422, "ENERGY_EXPLANATION_REQUIRED", "完成能耗标注前请填写判定说明和置信度");
+        if (done && notes.asText().isBlank())
+            throw error(422, "ENERGY_EXPLANATION_REQUIRED", "完成能耗标注前请填写判定说明");
         UUID project = store.db.queryForObject("SELECT project_id FROM sample WHERE id=?", UUID.class, sample);
         JsonNode task = readInput(project, sample, "");
         var times = task.path("series").path("time");
@@ -145,6 +145,12 @@ public class EnergyStationDayPlugin extends NativeTaskPlugin {
                 "SELECT COALESCE((editor_config#>>'{completion,allowEmpty}')::boolean,false) FROM spec_version WHERE id=?", Boolean.class, spec));
         if (done && dailyCount != 1 && !(allowEmpty && result.path("windows").isEmpty()))
             throw error(422, "ENERGY_DAY_LABEL_REQUIRED", "请选择一个整日主标签；异常点和区间作为补充");
+    }
+
+    @Override public void validateModelResult(UUID spec, UUID sample, Set<String> labels, JsonNode result, boolean done) {
+        validateResult(spec, sample, labels, result, done);
+        if (done && !result.path("confidence").isNumber())
+            throw error(422, "ENERGY_EXPLANATION_REQUIRED", "AI能耗结果须包含0至1的置信度");
     }
 
     @Override public ExportData export(String format, List<Map<String, Object>> rows) {

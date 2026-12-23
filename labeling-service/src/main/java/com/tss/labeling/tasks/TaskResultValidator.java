@@ -25,6 +25,12 @@ public class TaskResultValidator {
         return plugin.descriptor().resultFormat();
     }
     public void validate(UUID id, UUID sample, String format, JsonNode result, boolean done) {
+        validate(id, sample, format, result, done, false);
+    }
+    public void validateModel(UUID id, UUID sample, String format, JsonNode result, boolean done) {
+        validate(id, sample, format, result, done, true);
+    }
+    private void validate(UUID id, UUID sample, String format, JsonNode result, boolean done, boolean modelResult) {
         var row = spec(id);
         if (RETIRED_SCHEMA_VERSION.equals(row.get("schema_version")))
             throw error(410,"LEGACY_SPEC_UNAVAILABLE","该历史标注规范已停用，请使用平台原生标注方式");
@@ -36,6 +42,7 @@ public class TaskResultValidator {
         boolean image = Set.of("IMAGE_CLASSIFICATION", "IMAGE_MULTILABEL").contains(row.get("task_type"));
         boolean allowEmpty = s.read((String)row.get("editor_config")).path("completion").path("allowEmpty").asBoolean(false);
         if (image && done && allowEmpty && result != null && result.isObject() && result.isEmpty()) return;
-        plugin.validateResult(id, sample, labels, result, done);
+        if (modelResult) plugin.validateModelResult(id, sample, labels, result, done);
+        else plugin.validateResult(id, sample, labels, result, done);
     }
 }

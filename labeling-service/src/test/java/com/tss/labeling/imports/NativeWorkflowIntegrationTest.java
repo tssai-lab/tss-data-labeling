@@ -64,7 +64,7 @@ class NativeWorkflowIntegrationTest {
         return files;
     }
     JsonNode result(String label) {
-        return json.valueToTree(Map.of("schemaVersion", "1.0.0", "notes", "能耗判定依据", "confidence", .8, "windows", List.of(
+        return json.valueToTree(Map.of("schemaVersion", "1.0.0", "notes", "能耗判定依据", "windows", List.of(
                 Map.of("id", "window-1", "kind", "DAY", "startTime", 1793462400000L, "endTime", 1793548800000L, "labelId", label))));
     }
 
