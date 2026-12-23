@@ -75,12 +75,22 @@ public class ImportStorage {
 
     public record DisplayFile(Path path, String mediaType, long size) { }
 
+    static final long LARGE_IMAGE_PREVIEW_THRESHOLD = 5L * 1024 * 1024;
+
     public DisplayFile displayFile(UUID batch, UUID sample, String mediaType, long originalSize) throws IOException {
         Path original = sample(batch, sample);
         if (Files.size(original) != originalSize) throw new IOException("原文件长度不一致");
         ImageFormats format = ImageFormats.fromMediaType(mediaType);
-        if (format == null || !format.requiresPreview()) return new DisplayFile(original, mediaType, originalSize);
+        if (format == null) return new DisplayFile(original, mediaType, originalSize);
         Path preview = sampleDirectory(batch).resolve(sample + ".preview.png");
+        if (!format.requiresPreview()) {
+            if (originalSize > LARGE_IMAGE_PREVIEW_THRESHOLD && Files.isRegularFile(preview, NOFOLLOW_LINKS)) {
+                long previewSize = Files.size(preview);
+                if (previewSize > 0 && previewSize < originalSize)
+                    return new DisplayFile(preview, "image/png", previewSize);
+            }
+            return new DisplayFile(original, mediaType, originalSize);
+        }
         if (!Files.isRegularFile(preview, NOFOLLOW_LINKS) || Files.size(preview) == 0)
             throw new IOException("图片预览不存在");
         return new DisplayFile(preview, "image/png", Files.size(preview));
