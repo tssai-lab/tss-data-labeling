@@ -68,13 +68,22 @@ public class OutcomeService {
 SELECT r.project_id AS "projectId", r.sample_id AS "sampleId", r.spec_version_id AS "specVersionId",
   r.status, r.source_kind AS "sourceKind", r.submission_id AS "submissionId", r.execution_id AS "executionId",
   r.reason, r.revision, r.updated_at::text AS "updatedAt",
-  s.source_path AS "sourcePath", s.metadata->>'displayName' AS "displayName"
+  s.source_path AS "sourcePath", s.metadata->>'displayName' AS "displayName",
+  edit_event.execution_id AS "revisionExecutionId",
+  CASE WHEN edit_event.execution_id IS NOT NULL THEN edited.result::text END AS "revisedResult"
 FROM sample_review r JOIN sample s ON s.id=r.sample_id
+LEFT JOIN owner_result edited ON r.source_kind='OWNER' AND edited.id=r.result_id
+LEFT JOIN review_event edit_event ON edit_event.result_id=edited.id
+  AND edit_event.action='MODIFY' AND edit_event.source_kind='AI'
+  AND edit_event.project_id=r.project_id AND edit_event.sample_id=r.sample_id AND edit_event.spec_version_id=r.spec_version_id
 WHERE r.project_id=? AND (r.sample_id,r.spec_version_id)>(?,?)
 ORDER BY r.sample_id,r.spec_version_id LIMIT ?
 """, project, after, afterSpec, limit + 1);
         boolean more = rows.size() > limit;
         var items = more ? rows.subList(0, limit) : rows;
+        for (var item : items) {
+            if (item.get("revisedResult") instanceof String result) item.put("revisedResult", read(result));
+        }
         Map<String,Object> response = new LinkedHashMap<>();
         response.put("items", items);
         response.put("nextCursor", more
@@ -428,13 +437,22 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
         if (reason.isEmpty() || reason.length() > 500)
             throw error(422, "INVALID_REQUEST", "请填写取消确认原因（最多500字）");
         var revisions = db.queryForList("""
-                UPDATE sample_review SET status='PENDING', source_kind=NULL, submission_id=NULL,
+                UPDATE sample_review r SET status='PENDING', source_kind=NULL, submission_id=NULL,
                   execution_id=NULL, result_id=NULL, reviewed_by=?, reason=?,
                   revision=revision+1, updated_at=CURRENT_TIMESTAMP
                 WHERE project_id=? AND sample_id=? AND spec_version_id=?
-                  AND status='ACCEPTED' AND source_kind='AI' AND execution_id=?
+                  AND status='ACCEPTED' AND (
+                    (source_kind='AI' AND execution_id=?) OR (source_kind='OWNER' AND EXISTS (
+                      SELECT 1 FROM review_event edit_event
+                      WHERE edit_event.result_id=r.result_id AND edit_event.action='MODIFY'
+                        AND edit_event.source_kind='AI' AND edit_event.execution_id=?
+                        AND edit_event.project_id=r.project_id AND edit_event.sample_id=r.sample_id
+                        AND edit_event.spec_version_id=r.spec_version_id
+                    ))
+                  )
                 RETURNING revision
-                """, Long.class, actor.actorId(), reason, project, item.sampleId(), item.specVersionId(), item.executionId());
+                """, Long.class, actor.actorId(), reason, project, item.sampleId(), item.specVersionId(),
+                item.executionId(), item.executionId());
         if (revisions.isEmpty())
             throw error(409, "ACCEPTED_RESULT_CHANGED", "当前确认结果已变化，请刷新后操作");
         long revision = revisions.get(0);

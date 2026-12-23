@@ -3,6 +3,7 @@ package com.tss.labeling.review;
 import static com.tss.labeling.common.WorkflowStore.error;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.identity.ActorService.ActorContext;
 import com.tss.labeling.tasks.TaskResultValidator;
@@ -38,7 +39,8 @@ public class AtomicReviewService {
             Long baseReviewRevision,
             JsonNode result,
             String reason,
-            String resultFormat) {}
+            String resultFormat,
+            @JsonInclude(JsonInclude.Include.NON_NULL) Boolean confirm) {}
 
     @Transactional
     public JsonNode review(ActorContext actor, UUID project, ReviewInput input, String key) {
@@ -143,6 +145,7 @@ VALUES (?,?,?,?,?,?,?,?,?,?)
         WorkflowStore.requireMutable(projectState);
         if (input.reason() == null || input.reason().isBlank())
             throw error(422, "REASON_REQUIRED", "修订需填写原因");
+        boolean confirm = Boolean.TRUE.equals(input.confirm());
         scopes.validate(
                 project,
                 input.specVersionId(),
@@ -150,7 +153,20 @@ VALUES (?,?,?,?,?,?,?,?,?,?)
                         new ResultScopeService.Item(
                                 input.sampleId(), parent, input.baseReviewRevision())),
                 true,
-                true);
+                !confirm);
+        UUID executionId = null;
+        if (confirm) {
+            var candidate = scopes.candidate(project, input.specVersionId(), input.sampleId(), parent);
+            if (!"AI".equals(candidate.get("source_kind")))
+                throw error(422, "INVALID_REQUEST", "修改并确认需选择 AI 候选");
+            executionId = (UUID) candidate.get("execution_id");
+            if (Boolean.TRUE.equals(s.db.queryForObject(
+                    "SELECT EXISTS(SELECT 1 FROM sample_review WHERE project_id=? AND sample_id=? AND status='ACCEPTED')",
+                    Boolean.class, project, input.sampleId())))
+                throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果，请先取消确认");
+            if (input.reason().strip().length() > 500)
+                throw error(422, "INVALID_REQUEST", "修订原因不能超过500字");
+        }
         validator.validate(
                 input.specVersionId(),
                 input.sampleId(),
@@ -166,37 +182,45 @@ VALUES (?,?,?,?,?,?,?,?,?,?)
                 project,
                 input.specVersionId(),
                 input.sampleId(),
-                parent,
+                // Confirmed AI edits are independent candidates. Keep the AI source selectable
+                // after cancellation and link the edit to its execution in review_event.
+                confirm ? null : parent,
                 actor.actorId(),
                 s.write(input.result()),
                 input.reason());
-        // A revision is a candidate, never silently an accepted answer. Invalidate the current
-        // approval.
         s.db.update(
                 """
-INSERT INTO sample_review(project_id,sample_id,spec_version_id,status,reviewed_by,reason,revision) VALUES (?,?,?,'PENDING',?,?,?)
-ON CONFLICT(project_id,sample_id,spec_version_id) DO UPDATE SET status='PENDING',source_kind=NULL,submission_id=NULL,execution_id=NULL,result_id=NULL,
+INSERT INTO sample_review(project_id,sample_id,spec_version_id,status,source_kind,result_id,reviewed_by,reason,revision)
+VALUES (?,?,?,?,?,?,?,?,?)
+ON CONFLICT(project_id,sample_id,spec_version_id) DO UPDATE SET
+status=EXCLUDED.status,source_kind=EXCLUDED.source_kind,submission_id=NULL,execution_id=NULL,result_id=EXCLUDED.result_id,
 reviewed_by=EXCLUDED.reviewed_by,reason=EXCLUDED.reason,revision=EXCLUDED.revision,updated_at=CURRENT_TIMESTAMP
 """,
                 project,
                 input.sampleId(),
                 input.specVersionId(),
+                confirm ? "ACCEPTED" : "PENDING",
+                confirm ? "OWNER" : null,
+                confirm ? id : null,
                 actor.actorId(),
                 input.reason(),
                 input.baseReviewRevision() + 1);
         s.db.update(
                 "INSERT INTO"
-                    + " review_event(id,project_id,sample_id,spec_version_id,actor_id,action,result_id,reason,before_revision,after_revision)"
-                    + " VALUES (?,?,?,?,?,'REVISED',?,?,?,?)",
+                    + " review_event(id,project_id,sample_id,spec_version_id,actor_id,action,result_id,reason,before_revision,after_revision,source_kind,execution_id)"
+                    + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 UUID.randomUUID(),
                 project,
                 input.sampleId(),
                 input.specVersionId(),
                 actor.actorId(),
+                    confirm ? "MODIFY" : "REVISED",
                 id,
                 input.reason(),
                 input.baseReviewRevision(),
-                input.baseReviewRevision() + 1);
+                    input.baseReviewRevision() + 1,
+                    confirm ? "AI" : null,
+                    executionId);
         return s.remember(
                 actor,
                 op,
