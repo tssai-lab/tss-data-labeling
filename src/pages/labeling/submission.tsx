@@ -164,8 +164,8 @@ export default function SubmissionView() {
     <WorkspaceLayout>
       <ProjectHeader
         name="已提交的人工包结果"
-        backLabel="返回提交记录"
-        onBack={() => history.push('/labeling/assignments?view=submissions')}
+        backLabel="返回任务广场"
+        onBack={() => history.push('/labeling/tasks')}
         context={value ? <>
           <Tooltip
             title="本包人工结果已交回并冻结，只读待需求方审核。人工提交不表示审核通过或整个任务完成。标签使用提交绑定的冻结规范，不使用之后的分类名称覆盖历史。"

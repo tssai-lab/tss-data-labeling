@@ -6,6 +6,7 @@ import {
   Empty,
   Input,
   Modal,
+  Pagination,
   Select,
   Space,
   Spin,
@@ -14,7 +15,7 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   describeLabelingError,
   labelingJson,
@@ -29,10 +30,11 @@ import type { DemoResult } from './NativeAi';
 import type { ReworkScope } from './NativePublish';
 import ProjectSampleEditor from './ProjectSampleEditor';
 import ReviewAudit from './ReviewAudit';
-import { completePagination, pageSummary, specVersionName } from './presentation';
+import { specVersionName } from './presentation';
 import { HelpHint } from './SpecSettingsUi';
 import { reviewStatusName, sampleName } from './resultDisplay';
 import ui from './workspaceUi.less';
+import { ColumnResizeHandle, textColumnWidth, useColumnWidths } from './ColumnResize';
 
 export default function NativeReview({
   project,
@@ -41,7 +43,7 @@ export default function NativeReview({
   run: execute,
   refresh,
   rework,
-  busy,
+  busy: externalBusy,
   onGuard,
   aiResults,
   aiSpecification,
@@ -69,6 +71,16 @@ export default function NativeReview({
   busy: boolean;
   onGuard: (guard: () => boolean) => void;
 }) {
+  const { columnWidth, resizeColumn } = useColumnWidths();
+  const [statusFilterOpen, setStatusFilterOpen] = useState(false);
+  const [reviewDialog, setReviewDialog] = useState<{ action: 'REJECT' | 'CANCEL_ACCEPT' | 'PACKAGE_ACCEPT' | 'PACKAGE_REJECT'; items: any[]; submissionId: string }>();
+  const [dialogReason, setDialogReason] = useState('');
+  const [dialogError, setDialogError] = useState('');
+  const [reviewActionSaving, setReviewActionSaving] = useState(false);
+  const busy = externalBusy || reviewActionSaving;
+  const reviewActionSavingRef = useRef(false);
+  const reviewDialogRef = useRef(reviewDialog);
+  reviewDialogRef.current = reviewDialog;
   const [submissionId, setSubmissionId] = useState(''),
     [submissionData, setSubmission] = useState<any>(),
     [review, setReview] = useState<any>(),
@@ -92,7 +104,7 @@ export default function NativeReview({
   guardListener.current = onGuard;
   useEffect(() => {
     reviewMounted.current = true;
-    guardListener.current(() => !aiSavingRef.current && guard.current());
+    guardListener.current(() => !aiSavingRef.current && !reviewActionSavingRef.current && !reviewDialogRef.current && guard.current());
     return () => { reviewMounted.current = false; guardListener.current(() => true); };
   }, []);
   useEffect(() => () => { guard.current = () => true; }, [resultSource]);
@@ -218,7 +230,7 @@ export default function NativeReview({
       setEditing(false);
     }
   };
-  const update = async (action: string, items: any[], values?: unknown[]) => {
+  const update = async (action: string, items: any[], values?: unknown[], submittedReason = reason) => {
     await labelingJson(`/submissions/${selected}/review/items`, {
       method: 'PUT',
       headers: {
@@ -229,7 +241,7 @@ export default function NativeReview({
         items: items.map((row) => ({
           sampleId: row.sampleId,
           action,
-          reason,
+          reason: submittedReason,
           ...(values ? { result: { result: values } } : {}),
         })),
       }),
@@ -251,6 +263,65 @@ export default function NativeReview({
       specVersionId: submission.specVersionId,
     });
   };
+  const submissionOptions = submissions.map((row) => ({
+    value: row.submissionId,
+    label: `${specVersionName(project.specVersions.find((spec) => spec.specVersionId === (row.specVersionId || (row.submissionId === submission?.submissionId ? submission?.specVersionId : undefined)))?.versionNo)} · ${row.submittedByName || (row.submissionId === submission?.submissionId ? submission?.submittedByName : undefined) || '未知标注人'} · ${formatDisplayDateTime(row.submittedAt)} · ${reviewStatusName(row.reviewStatus)}`,
+    title: `提交编号：${row.submissionId}`,
+  }));
+  const selectedSubmissionLabel = submissionOptions.find((option) => option.value === selected)?.label || '选择发布版本';
+  const samplePageNumber = Math.max(1, Math.floor(visibleIndex / 10) + 1);
+  const sampleNameWidth = columnWidth('sample', textColumnWidth(['样本', ...visibleItems.map(displaySample)], 150, 360));
+  const sampleStatusWidth = columnWidth('status', textColumnWidth(['状态', ...visibleItems.map((row: any) => statusLabel(statusFor(row), supersededFor(row)))], 100, 220));
+  const openReviewDialog = (action: NonNullable<typeof reviewDialog>['action'], items: any[]) => {
+    if (locked || busy || reviewActionSavingRef.current || !guard.current() || !selected) return;
+    setDialogReason(reason); setDialogError('');
+    setReviewDialog({ action, items, submissionId: selected });
+  };
+  const submitReviewDialog = async () => {
+    if (!reviewDialog || locked || busy || reviewActionSavingRef.current) return;
+    const target = reviewDialog;
+    if (target.submissionId !== selected) { setDialogError('提交批次已变化，请关闭后重新操作。'); return; }
+    if (target.action !== 'PACKAGE_ACCEPT' && !dialogReason.trim()) { setDialogError('请填写本次操作原因。'); return; }
+    if (!guard.current()) return;
+    reviewActionSavingRef.current = true; setReviewActionSaving(true); setDialogError('');
+    try {
+      await execute(async () => {
+        try {
+          if (target.action === 'PACKAGE_ACCEPT') {
+            await post(`/submissions/${target.submissionId}/review/decide`, { action: 'ACCEPT', reason: dialogReason.trim() }, operationKey());
+            clearReason(); setReload((value) => value + 1); refresh();
+          } else {
+            await update(target.action === 'PACKAGE_REJECT' ? 'REJECT' : target.action, target.items, undefined, dialogReason.trim());
+          }
+          if (reviewMounted.current) { setReviewDialog(undefined); setDialogReason(''); }
+        } catch (failure) {
+          if (reviewMounted.current) setDialogError(describeLabelingError(failure));
+          throw failure;
+        }
+      });
+    } catch (failure) {
+      if (reviewMounted.current) setDialogError(describeLabelingError(failure));
+    } finally {
+      reviewActionSavingRef.current = false;
+      if (reviewMounted.current) setReviewActionSaving(false);
+    }
+  };
+  const recordPreview = ['structured-entity-extraction', 'semi-structured-relation-annotation'].includes(version?.templateId || '');
+  const sampleNavigation = <Space size={8}>
+    <Tooltip title="上一条样本"><span>
+      <Button size="small" aria-label="上一条样本" icon={<LeftOutlined />}
+        disabled={busy || visibleIndex <= 0}
+        onClick={() => changeSample(visibleItems[visibleIndex - 1].sampleId)} />
+    </span></Tooltip>
+    <Tooltip title="下一条样本"><span>
+      <Button size="small" aria-label="下一条样本" icon={<RightOutlined />}
+        disabled={busy || visibleIndex < 0 || visibleIndex >= visibleItems.length - 1}
+        onClick={() => changeSample(visibleItems[visibleIndex + 1].sampleId)} />
+    </span></Tooltip>
+  </Space>;
+  const dialogTitle = reviewDialog?.action === 'CANCEL_ACCEPT' ? '取消该结果的确认？'
+    : reviewDialog?.action === 'PACKAGE_ACCEPT' ? '确认整包结果？'
+    : reviewDialog?.action === 'PACKAGE_REJECT' ? '整包重标？' : '重标该样本？';
   const aiDescription = `AI 候选来自本轮后台执行。核查确认后会保存到项目；未完成的结果不可确认。${confidenceDescription ? ` ${confidenceDescription}` : ''}`;
   const modelSelector = aiSources.length > 0 ? <Select
     aria-label="选择 AI 执行来源" placeholder="选择模型批次" value={selectedAiSource} options={aiSources}
@@ -307,13 +378,16 @@ export default function NativeReview({
               <div className={ui.reviewBatchRow}>
                 <div className={ui.reviewSubmissionHeading}>
                   <strong>核查提交</strong>
-                  <HelpHint text="选择规范发布版本和提交批次，查看样本结果并处理核查结论。" label="核查提交说明" />
+                  <HelpHint text="选择发布版本和提交批次，查看样本结果并处理核查结论。" label="核查提交说明" />
                 </div>
                 <div className={ui.reviewBatchControls}>
-                <span className={ui.reviewVersionLabel}>规范发布版本：</span>
+                <span className={ui.reviewVersionLabel}>发布版本：</span>
                 <Select
-                  aria-label="选择规范发布版本及提交批次"
+                  aria-label="选择发布版本及提交批次"
+                  showSearch optionFilterProp="label"
                   value={selected}
+                  disabled={busy || loading || reviewActionSaving || !!reviewDialog}
+                  style={{ width: `min(100%, ${textColumnWidth([selectedSubmissionLabel], 240, 850)}px)` }}
                   onChange={(id) => {
                     if (guard.current()) {
                       setSubmissionId(id);
@@ -321,11 +395,7 @@ export default function NativeReview({
                       setSampleFilter('ALL');
                     }
                   }}
-                  options={submissions.map((row) => ({
-                    value: row.submissionId,
-                    label: `${specVersionName(project.specVersions.find((spec) => spec.specVersionId === (row.specVersionId || (row.submissionId === submission?.submissionId ? submission?.specVersionId : undefined)))?.versionNo)} · ${row.submittedByName || (row.submissionId === submission?.submissionId ? submission?.submittedByName : undefined) || '未知标注人'} · ${formatDisplayDateTime(row.submittedAt)} · ${reviewStatusName(row.reviewStatus)}`,
-                    title: `提交编号：${row.submissionId}`,
-                  }))}
+                  options={submissionOptions}
                 />
                   {reworkItems.length > 0 && <Space wrap size={8}>
                     <Tag color="orange">{reworkItems.length} 个样本待修正</Tag>
@@ -339,6 +409,7 @@ export default function NativeReview({
               ) : (
                 <>
                   <div className={`${ui.nativeReviewGrid} ${sampleListCollapsed ? ui.reviewGridCollapsed : ''}`}>
+                    <div className={`${ui.reviewSampleWorkspace} ${sampleListCollapsed ? ui.sampleWorkspaceCollapsed : ''}`}>
                     {!sampleListCollapsed && <Card
                       id="review-sample-list" role="region" aria-label="样本列表"
                       className={`${ui.reviewPanel} ${ui.reviewListPanel}`}
@@ -350,27 +421,31 @@ export default function NativeReview({
                     >
                       <Table<any>
                         className={ui.reviewSampleTable}
-                        rowKey="sampleId" size="small" dataSource={visibleItems}
-                        pagination={{ ...completePagination(10, '个样本'), current: Math.max(1, Math.floor(visibleIndex / 10) + 1),
-                          showTotal: (total, range) => `本批 ${submission.items.length} 个样本 · ${pageSummary(total, 10, range, '个匹配样本')}` }}
-                        scroll={{ x: 290, y: 'min(62vh, 590px)' }}
+                        rowKey="sampleId" size="small" dataSource={visibleItems.slice((samplePageNumber - 1) * 10, samplePageNumber * 10)}
+                        pagination={false}
+                        tableLayout="fixed"
+                        scroll={{ x: sampleNameWidth + sampleStatusWidth, y: 'min(62vh, 590px)' }}
                         rowClassName={(row) => row.sampleId === sampleId ? ui.reviewSelectedRow : ''}
                         onRow={(row) => ({ onClick: () => changeSample(row.sampleId) })}
-                        onChange={(pagination, filters, _sorter, extra) => {
+                        onChange={(_pagination, filters, _sorter, extra) => {
                           if (busy || !guard.current()) return;
                           setEditing(false);
                           if (extra.action === 'filter') setSampleFilter(String(filters.status?.[0] || 'ALL'));
-                          else if (extra.action === 'paginate') setSampleId(visibleItems[((pagination.current || 1) - 1) * 10]?.sampleId || '');
                         }}
                         locale={{ emptyText: '没有符合条件的样本' }}
                         columns={[
-                          { title: '样本', ellipsis: true, render: (_, row) => <div className={ui.reviewTableSample}>
+                          { title: <>样本<ColumnResizeHandle label="样本" width={sampleNameWidth} onResize={(width) => resizeColumn('sample', width)} /></>, width: sampleNameWidth, render: (_, row) => <div className={ui.reviewTableSample}>
                             <button type="button" className={ui.reviewSampleLink} title={displaySample(row)} disabled={busy}
                               aria-current={row.sampleId === sampleId ? 'true' : undefined}
                               onClick={(event) => { event.stopPropagation(); changeSample(row.sampleId); }}>{displaySample(row)}</button>
                             <Typography.Text type="secondary">{hasAnswer(row) ? '有答案' : '无答案'}</Typography.Text>
                           </div> },
-                          { title: '状态', key: 'status', width: 116, filterMultiple: false,
+                          { title: <>状态<ColumnResizeHandle label="状态" width={sampleStatusWidth} onResize={(width) => resizeColumn('status', width)} /></>, key: 'status', width: sampleStatusWidth, filterMultiple: false,
+                            filterDropdownProps: { open: statusFilterOpen, onOpenChange: setStatusFilterOpen },
+                            onHeaderCell: () => ({ tabIndex: 0, role: 'button', 'aria-label': '筛选状态',
+                              onClick: () => setStatusFilterOpen((open) => !open),
+                              onKeyDown: (event: KeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setStatusFilterOpen((open) => !open); } },
+                            }),
                             filteredValue: sampleFilter === 'ALL' ? null : [sampleFilter],
                             filters: [
                               { text: '有答案', value: 'ANSWERED' },
@@ -386,6 +461,15 @@ export default function NativeReview({
                           },
                         ]}
                       />
+                      <div className={ui.reviewSamplePagination}>
+                        <span>共 {visibleItems.length} 个样本</span>
+                        <div><span>共 {Math.max(1, Math.ceil(visibleItems.length / 10))} 页</span>
+                          <Pagination size="small" current={samplePageNumber} pageSize={10} total={visibleItems.length}
+                            showSizeChanger={false} disabled={busy} onChange={(page) => {
+                              if (!busy && guard.current()) { setEditing(false); setSampleId(visibleItems[(page - 1) * 10]?.sampleId || ''); }
+                            }} />
+                        </div>
+                      </div>
                     </Card>}
                     <Card
                       className={`${ui.reviewPanel} ${ui.reviewDataPanel}`}
@@ -403,6 +487,7 @@ export default function NativeReview({
                       {item && version ? (
                         <ProjectSampleEditor
                           compact
+                          tableFooter={recordPreview ? sampleNavigation : undefined}
                           project={project}
                           version={version}
                           key={`${sampleId}:${editing}:${reload}`}
@@ -447,44 +532,29 @@ export default function NativeReview({
                       ) : (
                         <Empty description={item ? '规范版本未获取，无法展示该样本的标注结果。' : '选择一个样本查看结果'} />
                       )}
-                      <Space wrap style={{ marginTop: 16 }}>
-                        <Button
-                          icon={<LeftOutlined />}
-                          disabled={busy || visibleIndex <= 0}
-                          onClick={() =>
-                            changeSample(
-                              visibleItems[visibleIndex - 1].sampleId,
-                            )
-                          }
-                        >
-                          上一张
-                        </Button>
-                        <span>
-                          {visibleIndex < 0 ? '—' : visibleIndex + 1} /{' '}
-                          {visibleItems.length}
-                        </span>
-                        <Button
-                          disabled={
-                            busy ||
-                            visibleIndex < 0 ||
-                            visibleIndex >= visibleItems.length - 1
-                          }
-                          onClick={() =>
-                            changeSample(
-                              visibleItems[visibleIndex + 1].sampleId,
-                            )
-                          }
-                        >
-                          下一张 <RightOutlined />
-                        </Button>
-                      </Space>
+                      {!recordPreview && item && <div className={ui.recordTableFooter}>{sampleNavigation}</div>}
                     </Card>
+                    </div>
                     <Card
                       className={ui.reviewPanel}
                       title="核查详情"
                       extra={
                         item && (
                           <Space wrap>
+                            <Button
+                              size="small"
+                              disabled={
+                                locked ||
+                                busy ||
+                                reviewLockedForSample(item) ||
+                                !canModifySample(item)
+                              }
+                              onClick={() => {
+                                if (guard.current()) setEditing(!editing);
+                              }}
+                            >
+                              {editing ? '取消修改' : '修改'}
+                            </Button>
                             <Tag
                               color={
                                 reviewed?.superseded
@@ -503,20 +573,6 @@ export default function NativeReview({
                                 !!reviewed?.superseded,
                               )}
                             </Tag>
-                            <Button
-                              size="small"
-                              disabled={
-                                locked ||
-                                busy ||
-                                reviewLockedForSample(item) ||
-                                !canModifySample(item)
-                              }
-                              onClick={() => {
-                                if (guard.current()) setEditing(!editing);
-                              }}
-                            >
-                              {editing ? '取消修订' : '修订结果'}
-                            </Button>
                           </Space>
                         )
                       }
@@ -599,7 +655,7 @@ export default function NativeReview({
                         value={reason}
                         disabled={locked || reviewLockedForSample(item)}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder="本次操作原因：修订、待修正或取消确认时必填"
+                        placeholder="本次操作原因：修改、重标或取消确认时必填"
                       />
                       {item && (
                         <Space wrap className={ui.reviewActions}>
@@ -615,33 +671,24 @@ export default function NativeReview({
                               void run(() => update('ACCEPT', [item]))
                             }
                           >
-                            确认采用
+                            确认
                           </Button>
                           {acceptedByThisSubmission(item) && (
-                            <Button disabled={locked || busy || !reason.trim()}
-                              onClick={() => Modal.confirm({
-                                title: '取消该结果的确认？',
-                                content: '样本将恢复待核查，可从已有提交中重新选择确认。已固定成果不变。',
-                                okText: '取消确认', cancelText: '返回',
-                                onOk: () => run(() => update('CANCEL_ACCEPT', [item])),
-                              })}>取消确认</Button>
+                            <Button disabled={locked || busy || reviewActionSaving}
+                              onClick={() => openReviewDialog('CANCEL_ACCEPT', [item])}>取消确认</Button>
                           )}
                           <Button
                             danger
                             disabled={
                               locked ||
                               busy ||
-                              !reason.trim() ||
+                              reviewActionSaving ||
                               (sampleAccepted(item) && !acceptedByThisSubmission(item)) ||
                               reviewLockedForSample(item)
                             }
-                            onClick={() =>
-                              void run(async () => {
-                                await update('REJECT', [item]);
-                              })
-                            }
+                            onClick={() => openReviewDialog('REJECT', [item])}
                           >
-                            标记待修正
+                            重标
                           </Button>
                         </Space>
                       )}
@@ -652,18 +699,7 @@ export default function NativeReview({
                             disabled={
                               locked || busy || unavailableItems.length > 0
                             }
-                            onClick={() =>
-                              void run(async () => {
-                                await post(
-                                  `/submissions/${selected}/review/decide`,
-                                  { action: 'ACCEPT', reason },
-                                  operationKey(),
-                                );
-                                clearReason();
-                                setReload((v) => v + 1);
-                                refresh();
-                              })
-                            }
+                            onClick={() => openReviewDialog('PACKAGE_ACCEPT', submission.items)}
                           >
                             确认整包结果
                           </Button>
@@ -672,16 +708,12 @@ export default function NativeReview({
                             disabled={
                               locked ||
                               busy ||
-                              !reason.trim() ||
+                              reviewActionSaving ||
                               supersededItems.length > 0
                             }
-                            onClick={() =>
-                              void run(async () => {
-                                await update('REJECT', submission.items);
-                              })
-                            }
+                            onClick={() => openReviewDialog('PACKAGE_REJECT', submission.items)}
                           >
-                            整包标记待修正
+                            整包重标
                           </Button>
                         </Space>
                       </details>
@@ -711,6 +743,23 @@ export default function NativeReview({
           )}
         </>
       )}
+      <Modal open={!!reviewDialog} title={dialogTitle} confirmLoading={reviewActionSaving}
+        okText={reviewDialog?.action === 'CANCEL_ACCEPT' ? '取消确认' : '确认'} cancelText="返回"
+        closable={!reviewActionSaving} maskClosable={!reviewActionSaving} keyboard={!reviewActionSaving}
+        cancelButtonProps={{ disabled: reviewActionSaving }}
+        onCancel={() => { if (!reviewActionSavingRef.current) { setReviewDialog(undefined); setDialogError(''); } }}
+        onOk={() => { void submitReviewDialog(); }}>
+        <Typography.Paragraph>
+          {reviewDialog?.action === 'CANCEL_ACCEPT' ? '样本将恢复待核查，可从已有提交中重新选择确认。已固定成果不变。'
+            : reviewDialog?.action === 'PACKAGE_ACCEPT' ? `将确认本包全部 ${reviewDialog.items.length} 个样本的结果，请核对后继续。`
+            : reviewDialog?.action === 'PACKAGE_REJECT' ? `将本包全部 ${reviewDialog.items.length} 个样本标记为需重标，原提交将保留。`
+            : '该样本将标记为需重标，原提交将保留。'}
+        </Typography.Paragraph>
+        <Input.TextArea aria-label="核查操作原因" value={dialogReason} maxLength={500} rows={3}
+          disabled={reviewActionSaving} placeholder={reviewDialog?.action === 'PACKAGE_ACCEPT' ? '操作原因（选填）' : '请填写操作原因（必填）'}
+          onChange={(event) => { setDialogReason(event.target.value); setDialogError(''); }} />
+        {dialogError && <Alert type="error" showIcon message={dialogError} style={{ marginTop: 12 }} />}
+      </Modal>
     </div>
   );
 }

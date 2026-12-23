@@ -1,5 +1,5 @@
 import { completePagination } from './presentation';
-import { Link, useParams } from '@umijs/max';
+import { history, useParams } from '@umijs/max';
 import {
   Alert,
   Button,
@@ -8,6 +8,8 @@ import {
   Space,
   Spin,
   Table,
+  Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import { useEffect, useState } from 'react';
@@ -20,6 +22,8 @@ import WorkspaceLayout from './WorkspaceLayout';
 import TimeSeriesWindowEditor from './TimeSeriesWindowEditor';
 import RecordDataEditor from './RecordDataEditor';
 import { nativeEditorResult } from './nativeEditorResult';
+import ProjectHeader from './ProjectHeader';
+import ui from './workspaceUi.less';
 
 export default function NativeSubmission() {
   const { submissionId = '' } = useParams<{ submissionId: string }>();
@@ -90,17 +94,37 @@ export default function NativeSubmission() {
         size="middle"
         style={{ width: '100%', padding: 16 }}
       >
-        <Link to="/labeling/assignments">返回我的任务</Link>
+        <ProjectHeader name="已提交结果" backLabel="返回任务广场" onBack={() => history.push('/labeling/tasks')}
+          context={submission ? <Tooltip title="原始提交只读。需求方修订会单独留存，不覆盖这份提交。" trigger={['hover', 'focus', 'click']}>
+            <Tag className={ui.submissionFrozenTag} tabIndex={0}>只读</Tag>
+          </Tooltip> : undefined} />
         {error && <Alert type="error" message={error} />}
         {!submission ? (
           !error && <Spin />
         ) : (
           <>
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              已提交结果
-            </Typography.Title>
-            <Alert message="原始提交只读。需求方修订会单独留存，不覆盖这份提交。" />
-            <SubmissionIdentity submission={submission} />
+            <div className={ui.nativeSubmissionToolbar}>
+              <SubmissionIdentity submission={submission} />
+              <div className={ui.submissionVersionControl}>
+                <span>提交版本：</span>
+                <Select aria-label="提交版本" value={sampleId}
+                  onChange={(id) => { setSampleId(id); setCorrected(false); }}
+                  options={submission.items.map((row: any, index: number) => ({
+                    value: row.sampleId, label: `${index + 1} · ${sampleName(row)}`, title: sampleName(row),
+                  }))} />
+              </div>
+            {reviewed?.action === 'MODIFY' && (
+              <Select
+                aria-label="结果版本"
+                value={corrected ? 'corrected' : 'original'}
+                onChange={(value) => setCorrected(value === 'corrected')}
+                options={[
+                  { value: 'original', label: '原始提交' },
+                  { value: 'corrected', label: '需求方修订结果' },
+                ]}
+              />
+            )}
+            </div>
             {reviewed?.reviewedBy && (
               <Typography.Paragraph>
                 {reviewed.action === 'MODIFY' ? '修订人' : '核查人'}：
@@ -112,19 +136,6 @@ export default function NativeSubmission() {
                 {formatDisplayDateTime(reviewed.reviewedAt)}
               </Typography.Paragraph>
             )}
-            <Select
-              aria-label="当前查看样本"
-              style={{ width: 340, maxWidth: '100%' }}
-              value={sampleId}
-              onChange={(id) => {
-                setSampleId(id);
-                setCorrected(false);
-              }}
-              options={submission.items.map((row: any, index: number) => ({
-                value: row.sampleId,
-                label: `${index + 1} · ${sampleName(row)}`,
-              }))}
-            />
             <details>
               <summary style={{ cursor: 'pointer' }}>
                 任务包结果及核查结论
@@ -180,17 +191,6 @@ export default function NativeSubmission() {
             {!!reviewed?.reason && (
               <Alert message="核查说明" description={reviewed.reason} />
             )}
-            {reviewed?.action === 'MODIFY' && (
-              <Select
-                aria-label="结果版本"
-                value={corrected ? 'corrected' : 'original'}
-                onChange={(value) => setCorrected(value === 'corrected')}
-                options={[
-                  { value: 'original', label: '原始提交' },
-                  { value: 'corrected', label: '需求方修订结果' },
-                ]}
-              />
-            )}
             {item && path && item.resultFormat === 'energy-time-series-v1' ? (
               <TimeSeriesWindowEditor
                 key={`${sampleId}:${corrected}`}
@@ -201,6 +201,8 @@ export default function NativeSubmission() {
                   '1.0.0'
                 }
                 energyRules={submission.specification?.editorConfig?.energyRules}
+                instructions={submission.specification?.instructions}
+                instructionsDisplay="plain"
                 labels={submission.specification?.labels || []}
                 readOnly
               />
@@ -217,6 +219,7 @@ export default function NativeSubmission() {
                 entityLabels={submission.specification?.editorConfig?.entityLabels || []}
                 relationLabels={structuredResult ? [] : submission.specification?.labels || []}
                 instructions={submission.specification?.instructions}
+                instructionsDisplay="plain"
                 readOnly
               />
             ) : item && path && (
