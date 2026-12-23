@@ -34,7 +34,8 @@ jobs:
           python-version: '3.11'
       - name: 准备可离线安装的记录数据运行环境
         run: |
-          python -m py_compile labeling-service/model-inference/worker.py labeling-service/model-inference/prelabel.py labeling-service/model-inference/online_model.py labeling-service/model-inference/energy_evidence.py
+          python -m py_compile labeling-service/model-inference/worker.py labeling-service/model-inference/prelabel.py labeling-service/model-inference/online_model.py labeling-service/model-inference/energy_evidence.py labeling-service/model-inference/energy_station_day.py
+          python -B -m unittest discover -s labeling-service/model-inference -p 'test_*.py'
           python -m pip download --only-binary=:all: --require-hashes --dest labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock
           python -m venv labeling-service/target/record-build-env
           labeling-service/target/record-build-env/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock
@@ -92,7 +93,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -m py_compile labeling-service/model-inference/worker.py labeling-service/model-inference/prelabel.py labeling-service/model-inference/online_model.py labeling-service/model-inference/energy_evidence.py
+          python -m py_compile labeling-service/model-inference/worker.py labeling-service/model-inference/prelabel.py labeling-service/model-inference/online_model.py labeling-service/model-inference/energy_evidence.py labeling-service/model-inference/energy_station_day.py
           python -m pip download --only-binary=:all: --require-hashes --dest labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock
           python -m venv labeling-service/target/record-build-env
           labeling-service/target/record-build-env/bin/python -m pip install --no-index --require-hashes --find-links labeling-service/target/record-wheels -r labeling-service/record-data-adapter/requirements.lock

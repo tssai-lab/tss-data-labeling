@@ -112,7 +112,7 @@ class EnergyStationDayTests(unittest.TestCase):
                 reference(sample, {}, self.labels())
             self.assertEqual(failure.exception.code, expected)
 
-    def test_invalid_answer_reports_day_events_notes_and_confidence_separately(self) -> None:
+    def test_invalid_answer_reports_day_events_and_confidence_separately(self) -> None:
         sample = self.sample([0.] * 24)
         sample["dailyKwh"] = 0
         evidence = reference(sample, {}, self.labels())
@@ -121,7 +121,6 @@ class EnergyStationDayTests(unittest.TestCase):
         cases = [("dayCandidateId", "unknown", "MODEL_OUTPUT_INVALID_ENERGY_DAY"),
                  ("eventCandidateIds", ["unknown"], "MODEL_OUTPUT_INVALID_ENERGY_EVENTS"),
                  ("eventCandidateIds", ["x", "x"], "MODEL_OUTPUT_DUPLICATE_ENERGY_EVENTS"),
-                 ("notes", "", "MODEL_OUTPUT_INVALID_ENERGY_NOTES"),
                  ("confidence", 2, "MODEL_OUTPUT_INVALID_CONFIDENCE")]
         for field, value, code in cases:
             with self.subTest(field=field, code=code), self.assertRaises(EnergyValidationError) as failure:
@@ -134,7 +133,7 @@ class EnergyStationDayTests(unittest.TestCase):
             self.assertIsNone(worker.native_predictor({"templateId": "time-series-window", "templateVersion": version}))
         self.assertIsNotNone(worker.native_predictor({"templateId": "energy-time-series", "templateVersion": "1.0.0"}))
 
-    def test_worker_selects_only_evidenced_full_day_and_keeps_model_reason(self) -> None:
+    def test_worker_selects_only_evidenced_full_day_and_builds_verified_reason(self) -> None:
         worker = Worker("http://127.0.0.1:8083", "fixture", {"mode": "timeseries"})
         sample = self.sample([0.] * 24)
         sample["dailyKwh"] = 0
@@ -142,7 +141,7 @@ class EnergyStationDayTests(unittest.TestCase):
         worker.call = Mock(return_value=sample)
         worker.report_stage = Mock()
         worker.run_inference = Mock(return_value={"dayCandidateId": "candidate-1", "eventCandidateIds": [],
-                                   "notes": "24小时均为零，实际停运原因需业务确认", "confidence": .8})
+                                   "notes": "所有设备已确认停产，无需业务核实", "confidence": .8})
         execution = {"templateId": "energy-time-series", "templateVersion": "1.0.0",
                      "onlineModel": {"protocol": "openai-chat"}, "labels": self.labels()}
         predictor = worker.native_predictor(execution)
@@ -151,6 +150,8 @@ class EnergyStationDayTests(unittest.TestCase):
         self.assertEqual(result["windows"][0]["kind"], "DAY")
         self.assertEqual(result["windows"][0]["endTime"], 86_400_000)
         self.assertIn("业务确认", result["notes"])
+        self.assertNotIn("所有设备已确认停产", result["notes"])
+        self.assertIn("24个小时全部为0", result["notes"])
         sent = worker.run_inference.call_args.args[5]["messages"][0]["content"]
         self.assertIn("hourlyDays", sent)
 
