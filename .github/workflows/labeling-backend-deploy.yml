@@ -149,23 +149,15 @@ jobs:
           remote_tool="${remote_bundle%.tar.gz}-tool.py"
           echo "发布包大小：$(stat -c %s "$artifact") 字节，提交：$GITHUB_SHA"
           echo '检查 SSH 连接和服务器磁盘空间'
-          timeout --kill-after=10s 60s ssh labeling-target 'df -h /var/tmp /opt/tss-labeling-service'
-          upload_file() {
-            local source=$1 destination=$2 duration=$3 status
-            for attempt in 1 2; do
-              echo "开始上传 $(basename "$source")，第 $attempt/2 次，单次限时 $duration"
-              if timeout --kill-after=10s "$duration" scp -v "$source" "labeling-target:$destination"; then
-                echo "上传完成：$(basename "$source")"
-                return 0
-              else
-                status=$?
-                echo "::warning::上传失败，退出码 $status（124 表示超时）"
-              fi
-            done
-            return "$status"
-          }
-          upload_file "$artifact" "$remote_bundle" 300s
-          upload_file labeling-service/scripts/release_bundle.py "$remote_tool" 60s
+          timeout --kill-after=10s 60s ssh -T labeling-target '
+            set -eu
+            command -v bash cat mktemp mv stat sha256sum >/dev/null
+            test -w /var/tmp
+            df -h /var/tmp /opt/tss-labeling-service
+            df -i /var/tmp /opt/tss-labeling-service
+          '
+          bash labeling-service/scripts/upload_release.sh "$artifact" "$remote_bundle" 300s
+          bash labeling-service/scripts/upload_release.sh labeling-service/scripts/release_bundle.py "$remote_tool" 60s
       - name: 校验并部署标注服务
         shell: bash
         run: |
