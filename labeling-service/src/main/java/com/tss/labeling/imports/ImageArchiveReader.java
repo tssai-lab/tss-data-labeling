@@ -30,6 +30,16 @@ final class ImageArchiveReader {
             try {
                 if (!format.readerName().equalsIgnoreCase(reader.getFormatName()))
                     throw invalid("扩展名与图片实际格式不一致");
+                if (format == ImageFormats.JPEG && !hasJpegEoiMarker(original))
+                    throw invalid("图片内容不完整或已截断，无法完整解码");
+                boolean[] truncatedWarning = { false };
+                reader.addIIOReadWarningListener((sourceReader, warning) -> {
+                    if (warning != null) {
+                        String lower = warning.toLowerCase(Locale.ROOT);
+                        if (lower.contains("premature") || lower.contains("truncat") || lower.contains("corrupt"))
+                            truncatedWarning[0] = true;
+                    }
+                });
                 reader.setInput(input, false, true);
                 if (format != ImageFormats.TIFF && reader.getNumImages(true) != 1)
                     throw new InvalidImage("ANIMATED_IMAGE_NOT_SUPPORTED", "当前图片标注仅支持静态 WebP/BMP，请逐帧导入动画");
@@ -53,7 +63,7 @@ final class ImageArchiveReader {
                     created.add(target); created.add(preview);
                     Files.copy(original, target, StandardCopyOption.REPLACE_EXISTING);
                     BufferedImage decoded = reader.read(page);
-                    if (decoded == null) throw invalid("图片页面无法解码");
+                    if (decoded == null || truncatedWarning[0]) throw invalid("图片内容不完整或已截断，无法完整解码");
                     var rendered = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
                     try {
                         var graphics = rendered.createGraphics();
@@ -88,6 +98,23 @@ final class ImageArchiveReader {
     }
 
     private static InvalidImage invalid(String message) { return new InvalidImage("INVALID_IMAGE", message); }
+
+    private static boolean hasJpegEoiMarker(Path file) throws IOException {
+        long size = Files.size(file);
+        if (size < 4) return false;
+        int tailLen = (int) Math.min(size, 64);
+        byte[] tail = new byte[tailLen];
+        try (var channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ)) {
+            channel.position(size - tailLen);
+            var buffer = java.nio.ByteBuffer.wrap(tail);
+            while (buffer.hasRemaining()) {
+                if (channel.read(buffer) == -1) break;
+            }
+        }
+        int end = tailLen - 1;
+        while (end >= 1 && tail[end] == 0) end--;
+        return end >= 1 && (tail[end - 1] & 0xFF) == 0xFF && (tail[end] & 0xFF) == 0xD9;
+    }
 
     private static final class BoundedOutput extends FilterOutputStream {
         private final long limit;
