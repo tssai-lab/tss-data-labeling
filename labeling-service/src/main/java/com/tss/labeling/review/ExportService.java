@@ -2,7 +2,12 @@ package com.tss.labeling.review;
 
 import static com.tss.labeling.common.WorkflowStore.error;
 
+import com.fasterxml.jackson.core.util.DefaultIndenter;
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectWriter;
+import com.fasterxml.jackson.databind.cfg.JsonNodeFeature;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.identity.ActorService.ActorContext;
 import com.tss.labeling.imports.ImportStorage;
@@ -18,6 +23,7 @@ import java.util.zip.*;
 @Service
 public class ExportService {
     private final WorkflowStore s;
+    private final ObjectWriter archiveJson;
     private final com.tss.labeling.plugins.TaskPluginRegistry plugins;
     private final ImportStorage storage;
     private final OutcomeService outcomes;
@@ -27,6 +33,10 @@ public class ExportService {
             ImportStorage storage, com.tss.labeling.usage.UsageEventRecorder usageEvents, OutcomeService outcomes) {
         this.s = s; this.plugins = plugins; this.storage = storage; this.usageEvents = usageEvents;
         this.outcomes = outcomes;
+        // 与图像 JSON 导出一致。局部 writer 不改变 JSONL、存储和摘要计算使用的序列化配置。
+        var indent = new DefaultIndenter("  ", "\r\n");
+        this.archiveJson = s.json.writer(new DefaultPrettyPrinter()
+                .withObjectIndenter(indent).withArrayIndenter(indent));
     }
 
     public record Input(String format, boolean includeOriginals, List<UUID> finalSnapshotIds) {}
@@ -276,6 +286,15 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id LEFT JOIN submissio
                             String expectedHash = resource ? input.path("sourceHash").asText("") : row.get("inputHash").toString();
                             if (!expectedHash.isBlank() && !expectedHash.equals(WorkflowStore.digest(original)))
                                 throw new IOException("original file content changed");
+                            // 校验后只排版平台生成的时序副本。上传的原文档必须逐字节保留。
+                            if (!resource && "application/json".equals(mediaType)
+                                    && isTimeSeriesInput(input)) {
+                                JsonNode task = s.json.readerFor(JsonNode.class)
+                                        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                                        .without(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+                                        .readValue(original);
+                                original = archiveJson.writeValueAsBytes(task);
+                            }
                             originals.put(archivePath, original);
                         }
                         originalManifest.add(Map.of("sampleId", sampleId, "sourcePath", sourcePath,
@@ -311,7 +330,7 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id LEFT JOIN submissio
             var files = new ArrayList<Map<String, Object>>();
             for (var file : exportFiles.entrySet()) files.add(Map.of("path",file.getKey(),"sha256",WorkflowStore.digest(file.getValue()),"sizeBytes",file.getValue().length));
             for (var file : originals.entrySet()) files.add(Map.of("path", file.getKey(), "sha256", WorkflowStore.digest(file.getValue()), "sizeBytes", file.getValue().length));
-            byte[] manifest = s.write(Map.ofEntries(
+            byte[] manifest = archiveJson.writeValueAsBytes(Map.ofEntries(
                     Map.entry("schemaVersion", "1.1.0"),
                     Map.entry("exportContract", Map.of("id", "tss-labeling-export", "version", com.tss.labeling.plugins.ExportContract.VERSION)),
                     Map.entry("dataVersions", dataVersions(rows)),
@@ -331,8 +350,7 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id LEFT JOIN submissio
                     Map.entry("sampleCount", rows.size()),
                     Map.entry("includeOriginals", includeOriginals),
                     Map.entry("originalFiles", originalManifest),
-                    Map.entry("files", files)))
-                    .getBytes(StandardCharsets.UTF_8);
+                    Map.entry("files", files)));
             var bytes = new ByteArrayOutputStream();
             try (var zip = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
                 for (var file : exportFiles.entrySet()) entry(zip, file.getKey(), file.getValue());
@@ -351,6 +369,11 @@ FROM final_snapshot_item f JOIN sample s ON s.id=f.sample_id LEFT JOIN submissio
                         + " id=?",
                     id);
         }
+    }
+
+    private static boolean isTimeSeriesInput(JsonNode input) {
+        String format = input.path("inputFormat").asText();
+        return "energy-time-series-input-v1".equals(format) || "time-series-window-input-v2".equals(format);
     }
 
     private List<Map<String, Object>> dataVersions(List<Map<String, Object>> rows) {
