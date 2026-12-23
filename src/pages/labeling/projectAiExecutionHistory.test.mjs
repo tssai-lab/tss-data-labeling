@@ -177,3 +177,22 @@ test('真实时序与记录结果恢复时保留说明、置信度和审核状�
   }], samples, versions[0]);
   assert.equal(record.entityResult.notes, '实体核查备注');
 });
+
+test('修订结果只在对应的 AI 批次恢复为已确认，原始候选仍可查看', () => {
+  const { projectAiResults } = loadTypeScriptModule(new URL('../../services/projectAiExecution.ts', import.meta.url), {
+    './labeling': {},
+  });
+  const original = { labelId: 'ok' };
+  const corrected = { labelId: 'other' };
+  const outputs = [{ sampleId: 'a', status: 'SUCCEEDED', result: original }];
+  const reviews = [{ sampleId: 'a', status: 'ACCEPTED', revision: 5,
+    executionId: null, revisionExecutionId: 'source', revisedResult: corrected }];
+  const [row] = projectAiResults(outputs, samples, versions[0], reviews, 'source');
+  assert.equal(row.status, '已确认');
+  assert.equal(row.annotationResult, original);
+  assert.equal(row.revisedResult, corrected);
+  assert.equal(row.reviewRevision, 5);
+  const [other] = projectAiResults(outputs, samples, versions[0], reviews, 'different');
+  assert.equal(other.status, '待核查');
+  assert.equal(other.revisedResult, undefined);
+});

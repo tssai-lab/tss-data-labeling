@@ -14,9 +14,10 @@ import type { ReactNode } from 'react';
 import { pageSummary } from './presentation';
 import { DisabledAction, HelpHint } from './SpecSettingsUi';
 import { useEffect, useId, useRef, useState } from 'react';
-import { describeLabelingError } from '@/services/labeling';
+import { describeLabelingError, operationKey } from '@/services/labeling';
 import { formatAiRelationMentions } from '@/services/aiCandidateLabel.mjs';
-import type { NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import type { NativeProject, NativeSample, NativeSpec } from '@/services/nativeLabeling';
+import ProjectSampleEditor from './ProjectSampleEditor';
 import RecordDataEditor from './RecordDataEditor';
 import type { DemoResult } from './NativeAi';
 import { aiSampleName, useAiSampleImage } from './useAiSampleImage';
@@ -66,6 +67,9 @@ export default function AiDemoReview({
   modelSelector,
   description,
   onSavingChange,
+  project,
+  onRevise,
+  onGuard,
 }: {
   projectId: string;
   showImages: boolean;
@@ -76,6 +80,9 @@ export default function AiDemoReview({
   modelSelector?: ReactNode;
   description?: string;
   onSavingChange?: (saving: boolean) => void;
+  project?: NativeProject;
+  onRevise?: (row: DemoResult, result: Record<string, unknown>, reason: string, key: string) => Promise<void>;
+  onGuard?: (guard: () => boolean) => void;
 }) {
   const { message } = App.useApp();
   const thresholdId = useId();
@@ -93,29 +100,46 @@ export default function AiDemoReview({
   const isRelation = specification?.taskType === 'SEMI_STRUCTURED' ||
     results.some((row) => row.entityResult?.schemaVersion === 'semi-structured-relation-result@1.0.0');
   const [reason, setReason] = useState('');
-  const [reworkOpen, setReworkOpen] = useState(false);
-  const [cancelSampleId, setCancelSampleId] = useState<string>();
+  const [reviewDialog, setReviewDialog] = useState<'cancel' | 'rework'>();
+  const [revision, setRevision] = useState<{ sampleId: string; editing: boolean }>();
+  const revisionGuard = useRef<() => boolean>(() => true);
+  const guardListener = useRef(onGuard);
+  guardListener.current = onGuard;
+  useEffect(() => {
+    if (!revision?.editing) return;
+    guardListener.current?.(() => !saveLock.current && revisionGuard.current());
+    return () => guardListener.current?.(() => true);
+  }, [revision?.editing]);
+  const revisionAttempt = useRef<{ signature: string; key: string } | undefined>(undefined);
+  const revisionRow = results.find((row) => row.sample.sampleId === revision?.sampleId);
+  const canRevise = !!project && !!onRevise && !!specification &&
+    specification.schemaVersion !== 'label-studio-v1' &&
+    (showImages || ['energy-time-series', 'structured-entity-extraction', 'semi-structured-relation-annotation'].includes(specification.templateId || ''));
   const [lower, setLower] = useState('0.5');
   const [upper, setUpper] = useState('0.8');
   const acceptedCount = results.filter((row) => row.status === '已确认').length;
   const selectedResults = results.filter(
     (row) =>
       selectedIds.includes(row.sample.sampleId) &&
-      row.status === '待核查' &&
-      row.reviewable,
+      row.reviewable &&
+      (row.status === '待核查' || row.status === '已确认'),
   );
+  const allPending = selectedResults.length > 0 && selectedResults.every((row) => row.status === '待核查');
+  const allAccepted = selectedResults.length > 0 && selectedResults.every((row) => row.status === '已确认');
+  const cancelling = reviewDialog === 'cancel';
   useEffect(() => {
-    const eligible = new Set(results.filter((row) => row.reviewable && row.status === '待核查').map((row) => row.sample.sampleId));
+    const eligible = new Set(results.filter((row) =>
+      row.reviewable && (row.status === '待核查' || row.status === '已确认'),
+    ).map((row) => row.sample.sampleId));
     setSelectedIds((ids) => {
       const next = ids.filter((id) => eligible.has(id));
       return next.length === ids.length ? ids : next;
     });
   }, [results]);
   const disabledReason = readOnly ? '当前项目只读或正在处理其他操作。' : saving ? '正在保存核查结果，请稍候。'
-    : !selectedResults.length ? '请先勾选可核查的候选结果。' : undefined;
-  const cancelTarget = results.find((row) =>
-    row.sample.sampleId === cancelSampleId && row.reviewable && row.status === '已确认',
-  );
+    : undefined;
+  const pendingDisabled = disabledReason ?? (allPending ? undefined : '请只勾选待核查的样本。');
+  const cancelDisabled = disabledReason ?? (allAccepted ? undefined : '请只勾选已确认的样本。');
   async function saveReview(status: '已确认' | '需重标' | '待核查', rows: DemoResult[]) {
     if (readOnly || saveLock.current || !rows.length || (status !== '已确认' && !reason.trim())) return;
     const ids = new Set(rows.map((row) => row.sample.sampleId));
@@ -137,8 +161,7 @@ export default function AiDemoReview({
       if (!mounted.current) return;
       setSelectedIds([]);
       setReason('');
-      setReworkOpen(false);
-      setCancelSampleId(undefined);
+      setReviewDialog(undefined);
     } catch (error) {
       if (mounted.current) message.error(describeLabelingError(error));
     } finally {
@@ -153,6 +176,26 @@ export default function AiDemoReview({
     if (confidence >= Number(lower)) return '中';
     return '低';
   }
+  async function saveRevision(result: Record<string, unknown>) {
+    if (revisionRow?.status !== '待核查' || !onRevise || readOnly || saveLock.current)
+      throw new Error('当前候选不可修改，请刷新后重试');
+    const note = reason.trim();
+    if (!note) throw new Error('请填写修订原因');
+    const signature = JSON.stringify([revisionRow.resultId, revisionRow.reviewRevision, result, note]);
+    if (revisionAttempt.current?.signature !== signature)
+      revisionAttempt.current = { signature, key: operationKey() };
+    saveLock.current = true;
+    savingListener.current?.(true);
+    setSaving(true);
+    try {
+      await onRevise(revisionRow, result, note, revisionAttempt.current.key);
+      if (mounted.current) setRevision(undefined);
+    } finally {
+      saveLock.current = false;
+      if (mounted.current) setSaving(false);
+      savingListener.current?.(false);
+    }
+  }
   return (
     <Card
       className={`${ui.aiExecutionCard} ${ui.aiDemoResultsCard}`}
@@ -160,11 +203,13 @@ export default function AiDemoReview({
       extra={<Space wrap className={ui.aiReviewControls}>
         <span>模型结果</span>
         {modelSelector}
-        <DisabledAction reason={disabledReason}><Button type="primary" disabled={!!disabledReason}
-          loading={saving && !reworkOpen && !cancelSampleId}
+        <DisabledAction reason={pendingDisabled}><Button type="primary" disabled={!!pendingDisabled}
+          loading={saving && !reviewDialog && !revision}
           onClick={() => void saveReview('已确认', selectedResults)}>确认</Button></DisabledAction>
-        <DisabledAction reason={disabledReason}><Button disabled={!!disabledReason}
-          onClick={() => { setReason(''); setReworkOpen(true); }}>重标</Button></DisabledAction>
+        <DisabledAction reason={cancelDisabled}><Button disabled={!!cancelDisabled}
+          onClick={() => { setReason(''); setReviewDialog('cancel'); }}>取消确认</Button></DisabledAction>
+        <DisabledAction reason={pendingDisabled}><Button disabled={!!pendingDisabled}
+          onClick={() => { setReason(''); setReviewDialog('rework'); }}>重标</Button></DisabledAction>
       </Space>}
     >
       <Table<DemoResult>
@@ -179,7 +224,7 @@ export default function AiDemoReview({
           onChange: (keys) => setSelectedIds(keys.map(String)),
           getCheckboxProps: (row) => ({
             disabled:
-              readOnly || saving || !row.reviewable || row.status !== '待核查',
+              readOnly || saving || !row.reviewable || (row.status !== '待核查' && row.status !== '已确认'),
           }),
         }}
         columns={[
@@ -261,10 +306,10 @@ export default function AiDemoReview({
               value === '已确认' ? (
                 <Space wrap>
                   <Tag color="green">已确认</Tag>
-                  {row.reviewable && !readOnly && (
+                  {row.revisedResult && (
                     <Button type="link" size="small" disabled={saving}
-                      onClick={() => { setReason(''); setCancelSampleId(row.sample.sampleId); }}>
-                      取消确认
+                      onClick={() => setRevision({ sampleId: row.sample.sampleId, editing: false })}>
+                      查看修订结果
                     </Button>
                   )}
                 </Space>
@@ -273,35 +318,62 @@ export default function AiDemoReview({
               ) : value === '执行失败' ? (
                 <Tag color="red">执行失败</Tag>
               ) : (
-                <Tag color="blue">待核查</Tag>
+                <Space wrap>
+                  <Tag color="blue">待核查</Tag>
+                  {canRevise && row.reviewable && row.resultId && row.annotationResult && !readOnly && (
+                    <Button type="link" size="small" disabled={saving} onClick={() => {
+                      setReason('');
+                      revisionAttempt.current = undefined;
+                      setRevision({ sampleId: row.sample.sampleId, editing: true });
+                    }}>修改</Button>
+                  )}
+                </Space>
               ),
           },
         ]}
       />
-      <Modal open={reworkOpen || !!cancelSampleId}
-        title={cancelSampleId ? '取消该结果的确认？' : '重标原因'}
-        okText={cancelSampleId ? '取消确认' : '确认重标'} cancelText="返回"
+      <Modal open={!!reviewDialog}
+        title={cancelling ? '取消所选样本的确认？' : '重标原因'}
+        okText={cancelling ? '取消确认' : '确认重标'} cancelText="返回"
         confirmLoading={saving} closable={!saving} maskClosable={!saving}
-        okButtonProps={{ disabled: readOnly || !reason.trim() || (cancelSampleId ? !cancelTarget : !selectedResults.length) }}
+        okButtonProps={{ disabled: readOnly || !reason.trim() || (cancelling ? !allAccepted : !allPending) }}
         cancelButtonProps={{ disabled: saving }}
-        onCancel={() => {
-          if (saving) return;
-          setReworkOpen(false);
-          setCancelSampleId(undefined);
-        }}
+        onCancel={() => { if (!saving) setReviewDialog(undefined); }}
         onOk={() => {
-          if (cancelSampleId) {
-            if (cancelTarget) void saveReview('待核查', [cancelTarget]);
-          } else {
+          if (cancelling && allAccepted) {
+            void saveReview('待核查', selectedResults);
+          } else if (reviewDialog === 'rework' && allPending) {
             void saveReview('需重标', selectedResults);
           }
         }}>
-        {cancelSampleId && <p>样本将恢复待核查，可以重新确认。已固定的成果快照会保留。</p>}
-        <Input.TextArea aria-label={cancelSampleId ? '取消确认原因' : '重标原因'}
-          placeholder={cancelSampleId ? '请填写取消确认原因' : '请填写本次重标原因'} autoSize={{ minRows: 3, maxRows: 6 }}
+        {cancelling && <p>所选 {selectedResults.length} 个样本将恢复待核查。已固定的成果快照会保留。</p>}
+        <Input.TextArea aria-label={cancelling ? '取消确认原因' : '重标原因'}
+          placeholder={cancelling ? '请填写取消确认原因' : '请填写本次重标原因'} autoSize={{ minRows: 3, maxRows: 6 }}
           maxLength={300} showCount value={reason} disabled={saving}
           onChange={(event) => setReason(event.target.value)} />
       </Modal>
+      {revision && revisionRow && project && specification && (
+        <Modal open width={960} footer={null} closable={!saving} maskClosable={false}
+          title={revision.editing ? '修改 AI 候选' : '查看修订结果'}
+          onCancel={() => { if (!saving && revisionGuard.current()) setRevision(undefined); }}>
+          {revision.editing && (
+            <Input.TextArea aria-label="修订原因" placeholder="请填写修订原因" rows={2}
+              maxLength={500} showCount value={reason} disabled={saving}
+              onChange={(event) => setReason(event.target.value)} />
+          )}
+          <ProjectSampleEditor
+            key={revision.sampleId}
+            project={project}
+            version={specification}
+            sampleId={revision.sampleId}
+            result={revision.editing ? revisionRow.annotationResult : revisionRow.revisedResult}
+            confirmRevision={revision.editing}
+            onSave={revision.editing ? saveRevision : undefined}
+            onGuard={(guard) => { revisionGuard.current = guard; }}
+            compact
+          />
+        </Modal>
+      )}
       {preview?.entityResult && (
         <Modal
           open

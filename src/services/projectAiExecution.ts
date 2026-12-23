@@ -31,10 +31,15 @@ export type ProjectAiSession = {
   results: DemoResult[];
 };
 
-type SavedReview = {
+export type SavedReview = {
   sampleId: string;
   status: string;
   reason?: string;
+  specVersionId?: string;
+  executionId?: string | null;
+  revisionExecutionId?: string | null;
+  revision?: number;
+  revisedResult?: Record<string, unknown> | null;
 };
 
 export async function listProjectAiExecutions(
@@ -55,9 +60,13 @@ export function projectAiResults(
   samples: NativeSample[],
   version: NativeSpec,
   saved: SavedReview[] = [],
+  executionId?: string,
 ): DemoResult[] {
   const samplesById = new Map(samples.map((sample) => [sample.sampleId, sample]));
-  const reviews = new Map(saved.map((review) => [review.sampleId, review]));
+  const reviews = new Map(saved.filter((review) =>
+    !executionId || review.executionId === executionId || review.revisionExecutionId === executionId,
+  ).map((review) => [review.sampleId, review]));
+  const revisions = new Map(saved.map((review) => [review.sampleId, review.revision]));
   const labels = version.taskType === 'STRUCTURED'
     ? version.editorConfig?.entityLabels ?? version.labels : version.labels;
   return outputs.flatMap<DemoResult>((output) => {
@@ -67,9 +76,13 @@ export function projectAiResults(
     const result = output.result;
     const rationale = result?.result?.find((entry) => entry.from_name === 'energy_rationale')?.value?.text;
     const review = reviews.get(output.sampleId);
+    const revised = !!executionId && review?.revisionExecutionId === executionId;
     return [{
       sample,
       resultId: output.resultId || undefined,
+      annotationResult: result ?? undefined,
+      revisedResult: revised ? review?.revisedResult ?? undefined : undefined,
+      reviewRevision: revisions.get(output.sampleId) ?? 0,
       windowResult: result?.schemaVersion && Array.isArray(result.windows)
         ? { ...result, schemaVersion: result.schemaVersion, windows: result.windows } : undefined,
       entityResult: result?.schemaVersion && Array.isArray(result.entities) && Array.isArray(result.relations)
@@ -124,8 +137,7 @@ export async function loadProjectAiExecution(
     config: { modelId: execution.modelVersion, instructions: round.instructions || '' },
     execution,
     results: projectAiResults(outputs, chosen, version, reviews.filter((review) =>
-      review.executionId === execution.executionId && review.specVersionId === execution.specVersionId
-      && ['ACCEPTED', 'NEEDS_REVISION'].includes(review.status),
-    )),
+      review.specVersionId === execution.specVersionId,
+    ), execution.executionId),
   };
 }

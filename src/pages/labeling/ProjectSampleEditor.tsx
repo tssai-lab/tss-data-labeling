@@ -27,11 +27,13 @@ export default function ProjectSampleEditor({
   onGuard,
   tableFooter,
   compact = false,
+  confirmRevision = false,
 }: {
   project: NativeProject;
   version: NativeSpec;
   sampleId: string;
   compact?: boolean;
+  confirmRevision?: boolean;
   tableFooter?: ReactNode;
   result?: any;
   onSave?: (result: any) => Promise<void>;
@@ -40,6 +42,7 @@ export default function ProjectSampleEditor({
   const legacy = isLegacyProjectSpec(version, project.taskType);
   const [image, setImage] = useState('');
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [selectedLabel, setSelectedLabel] = useState(result?.labelId || '');
   const [selectedLabels, setSelectedLabels] = useState<string[]>(result?.labelIds || []);
   const [reviewSaving, setReviewSaving] = useState(false);
@@ -49,6 +52,7 @@ export default function ProjectSampleEditor({
   useEffect(() => {
     setSelectedLabel(initialLabel);
     setSelectedLabels(JSON.parse(initialLabels));
+    setSaveError('');
     state.current = { dirty: false, saving: false };
   }, [sampleId, version.specVersionId, initialLabel, initialLabels]);
   useEffect(() => {
@@ -156,6 +160,7 @@ export default function ProjectSampleEditor({
         instructions={version.instructions}
         instructionsDisplay={compact ? 'collapsed' : 'plain'}
         onGuard={onGuard}
+        confirmRevision={confirmRevision}
         onSave={onSave ? async (value) => onSave(value) : undefined}
       />
     );
@@ -174,6 +179,7 @@ export default function ProjectSampleEditor({
       readOnly={!onSave}
       allowEmpty={version.editorConfig.completion?.allowEmpty}
       onGuard={onGuard}
+      confirmRevision={confirmRevision}
       onSave={onSave ? async (value) => onSave(value) : undefined}
     />;
   }
@@ -190,6 +196,7 @@ export default function ProjectSampleEditor({
   if (project.taskType === 'IMAGE_CLASSIFICATION')
     return image ? (
       <div>
+        {saveError && <Alert type="error" showIcon message={saveError} />}
         <ClassificationImageEditor
           imageUrl={image}
           labels={version.labels}
@@ -208,13 +215,14 @@ export default function ProjectSampleEditor({
             disabled={(!selectedLabel && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
             onClick={() => {
               state.current.saving = true;
+              setSaveError('');
               setReviewSaving(true);
               void onSave(selectedLabel ? { labelId: selectedLabel } : {})
                 .then(() => { state.current.dirty = false; })
-                .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
+                .catch((reason: unknown) => { setSaveError(describeLabelingError(reason)); })
                 .finally(() => { state.current.saving = false; setReviewSaving(false); });
             }}
-          >保存修订结果</Button>
+          >{confirmRevision ? '修改并确认' : '保存修订结果'}</Button>
         )}
       </div>
     ) : (
@@ -223,6 +231,7 @@ export default function ProjectSampleEditor({
   if (project.taskType === 'IMAGE_MULTILABEL')
     return image ? (
       <div>
+        {saveError && <Alert type="error" showIcon message={saveError} />}
         <MultilabelImageEditor imageUrl={image} labels={version.labels} value={selectedLabels}
           onChange={onSave ? (ids) => {
             setSelectedLabels(ids);
@@ -233,12 +242,13 @@ export default function ProjectSampleEditor({
           disabled={(!selectedLabels.length && !version.editorConfig?.completion?.allowEmpty) || !state.current.dirty}
           onClick={() => {
             state.current.saving = true;
+            setSaveError('');
             setReviewSaving(true);
             void onSave(selectedLabels.length ? { labelIds: [...selectedLabels].sort() } : {})
               .then(() => { state.current.dirty = false; })
-              .catch((reason: unknown) => { setError(describeLabelingError(reason)); })
+              .catch((reason: unknown) => { setSaveError(describeLabelingError(reason)); })
               .finally(() => { state.current.saving = false; setReviewSaving(false); });
-          }}>保存修订结果</Button>}
+          }}>{confirmRevision ? '修改并确认' : '保存修订结果'}</Button>}
       </div>
     ) : <Spin />;
   return <Alert showIcon type="warning" message="该历史项目没有可用的原生结果编辑器" />;

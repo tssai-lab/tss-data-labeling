@@ -95,9 +95,11 @@ export default function RecordDataEditor({
   onSave,
   onGuard,
   compact = false,
+  confirmRevision = false,
 }: {
   path: string;
   compact?: boolean;
+  confirmRevision?: boolean;
   mode: 'entity' | 'relation';
   result?: Partial<RecordResult>;
   resultSchemaId: string;
@@ -491,8 +493,8 @@ export default function RecordDataEditor({
           type={value.notes?.trim() ? undefined : 'secondary'}>{value.notes?.trim() ? value.notes : '未填写标注备注'}</Typography.Paragraph>
       </section> : <Input.TextArea aria-label="标注备注" placeholder="备注（可选）" value={value.notes || ''} rows={2} onChange={(event) => update({ ...value, notes: event.target.value })} />}
       {!readOnly && onSave && <Space wrap>
-        <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>
-        <Button type="primary" disabled={saving || (!allowEmpty && mode === 'entity' && !value.entities.length) || (!allowEmpty && mode === 'relation' && !value.relations.length)} loading={saving} onClick={() => void save(true)}>标记完成并保存</Button>
+        {!confirmRevision && <Button disabled={saving} loading={saving} onClick={() => void save(false)}>保存草稿</Button>}
+        <Button type="primary" disabled={saving || (!allowEmpty && mode === 'entity' && !value.entities.length) || (!allowEmpty && mode === 'relation' && !value.relations.length)} loading={saving} onClick={() => void save(true)}>{confirmRevision ? '修改并确认' : '标记完成并保存'}</Button>
         {footerActions}
       </Space>}
       {(readOnly || !onSave) && footerActions}

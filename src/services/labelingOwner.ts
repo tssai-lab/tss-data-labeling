@@ -366,8 +366,9 @@ export const ownerApi = {
       sampleId: string;
       baseReviewRevision: number;
       resultFormat?: string;
-      result: ClassificationResult;
+      result: Record<string, unknown>;
       reason: string;
+      confirm?: boolean;
     },
     key: string,
   ) =>
