@@ -174,7 +174,7 @@ class RecordWorkflowIntegrationTest {
         if (relation) {
             upload(project, "records.jsonl", "{\"description\":\"😀周予清\",\"company\":{\"name\":\"云岫智造\"}}\n");
         } else {
-            upload(project, "records.csv", "id,description\nREC-001,😀周予清\n");
+            upload(project, "records.csv", "id,description,entityDetails\nREC-001,😀周予清,原表内容\n");
         }
         String sample = getApi(base + "/input-samples").at("/items/0/sampleId").asText();
         var entityLabels = List.of(Map.of("id", "person", "name", "人物"));
@@ -200,10 +200,11 @@ class RecordWorkflowIntegrationTest {
         String execution = postApi(base + "/publication-groups", Map.of("specVersionId", spec, "selectionId", selection,
                 "human", false, "reopenAccepted", false, "connectionIds", List.of(connection)), 201)
                 .at("/executions/0/executionId").asText();
+        var laterEntityLabels = relation ? entityLabels : List.of(Map.of("id", "person", "name", "新版人物"));
         postApi(base + "/spec-versions", Map.of("taskType", taskType,
                 "schemaVersion", relation ? "semi-structured-relation-result-v1" : "structured-entity-result-v1",
-                "labels", labels, "instructions", guidelines,
-                "editorConfig", Map.of("entityLabels", entityLabels, "validation", Map.of(), "aiPrompt", "另一版提示词")), 201, admin);
+                "labels", relation ? labels : laterEntityLabels, "instructions", guidelines,
+                "editorConfig", Map.of("entityLabels", laterEntityLabels, "validation", Map.of(), "aiPrompt", "另一版提示词")), 201, admin);
         String workerBase = "/internal/labeling/v1/executions";
         var claim = json.readTree(mvc.perform(post(workerBase + "/claim?onlineModels=true")
                 .header("X-Worker-Key", credential)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
@@ -239,6 +240,74 @@ class RecordWorkflowIntegrationTest {
         postApi(base + "/sample-reviews", Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec,
                 "action", "ACCEPT", "sourceKind", "AI", "executionId", execution))), 200);
         assertEquals("ACCEPTED", getApi(base + "/sample-reviews").at("/items/0/status").asText());
+        if (!relation) verifyStructuredEntityDetails(project, spec, sample, candidate.path("result"));
+    }
+
+    private void verifyStructuredEntityDetails(String project, String spec, String sample, JsonNode result) throws Exception {
+        String base = "/projects/" + project;
+        String snapshot = postApi(base + "/final-snapshots", Map.of(
+                "name", "实体导出", "specVersionId", spec, "sampleIds", List.of(sample)), 201)
+                .path("finalSnapshotId").asText();
+        var expected = json.valueToTree(List.of(Map.of("entityId", "prediction-0", "labelId", "person",
+                "text", "周予清", "labelName", "人物", "sourceColumn", "description")));
+        for (String extension : List.of("csv", "jsonl", "parquet")) {
+            String export = postApi(base + "/exports", Map.of(
+                    "format", "structured-" + extension + "-zip", "finalSnapshotIds", List.of(snapshot)), 202)
+                    .path("exportId").asText();
+            exports.runOnce();
+            assertEquals("SUCCEEDED", getApi("/exports/" + export).path("status").asText());
+            byte[] archive = mvc.perform(get(API + "/exports/" + export + "/download").header("Authorization", "Bearer owner"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+            var files = new HashMap<String, byte[]>();
+            try (var zip = new ZipInputStream(new ByteArrayInputStream(archive), StandardCharsets.UTF_8)) {
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry())
+                    files.put(entry.getName(), zip.readAllBytes());
+            }
+            var sidecar = json.readTree(files.get("annotations.jsonl"));
+            assertEquals(result, sidecar.path("annotations"));
+            assertFalse(sidecar.has("entityDetails"));
+            String readable = new String(files.get("entity-details.json"), StandardCharsets.UTF_8);
+            assertTrue(readable.contains("\r\n    \"entityDetails\""));
+            var readableRecords = json.readTree(readable);
+            assertEquals(1, readableRecords.size());
+            assertEquals(sample, readableRecords.at("/0/sampleId").asText());
+            assertEquals(sidecar.at("/source/record"), readableRecords.at("/0/record"));
+            assertEquals(expected, readableRecords.at("/0/entityDetails"));
+            assertTrue(json.readTree(files.get("manifest.json")).findValuesAsText("path").contains("entity-details.json"));
+            assertFalse(json.readTree(files.get("annotation-columns.json")).has("entityDetails"));
+            byte[] main = files.get("records." + extension);
+            switch (extension) {
+                case "csv" -> {
+                    String content = new String(main, StandardCharsets.UTF_8).replaceFirst("^\uFEFF", "");
+                    var format = org.apache.commons.csv.CSVFormat.DEFAULT.builder().setHeader().setSkipHeaderRecord(true).build();
+                    try (var csv = format.parse(new StringReader(content))) {
+                        var row = csv.iterator().next();
+                        assertEquals("原表内容", row.get("entityDetails"));
+                        assertFalse(csv.getHeaderMap().containsKey("_entityDetails"));
+                        assertEquals(result, json.readTree(row.get("annotations")));
+                    }
+                }
+                case "jsonl" -> {
+                    var row = json.readTree(main);
+                    assertEquals("原表内容", row.path("entityDetails").asText());
+                    assertFalse(row.has("_entityDetails"));
+                    assertEquals(result, row.path("annotations"));
+                }
+                default -> {
+                    var reader = new ProcessBuilder(System.getProperty("record.test.python"), "-c",
+                            "import io,json,sys,pyarrow.parquet as pq; "
+                            + "print(json.dumps(pq.read_table(io.BytesIO(sys.stdin.buffer.read())).to_pylist()[0]))")
+                            .redirectErrorStream(true).start();
+                    try (var stdin = reader.getOutputStream()) { stdin.write(main); }
+                    byte[] output = reader.getInputStream().readAllBytes();
+                    assertEquals(0, reader.waitFor(), new String(output, StandardCharsets.UTF_8));
+                    var row = json.readTree(output);
+                    assertEquals("原表内容", row.path("entityDetails").asText());
+                    assertFalse(row.has("_entityDetails"));
+                    assertEquals(result, row.path("annotations"));
+                }
+            }
+        }
     }
     @Test void documentNodeEntitiesRelationsAndSidecarRoundTrip() throws Exception { workflow(false); }
     @Test void realStructuredAndSemiStructuredFormatsCompleteFullWorkflow() throws Exception {

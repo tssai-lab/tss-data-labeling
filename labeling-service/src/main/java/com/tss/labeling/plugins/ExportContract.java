@@ -34,6 +34,10 @@ public final class ExportContract {
         row.put("pluginId", specification.get("templateId"));
         row.put("pluginVersion", specification.get("templateVersion"));
         row.put("labelDefinitions", specification.get("labels"));
+        if ("STRUCTURED".equals(specification.get("taskType"))
+                && specification.get("editorConfig") instanceof JsonNode settings) {
+            row.put("entityLabelDefinitions", settings.path("entityLabels"));
+        }
         row.put("annotations", row.get("result"));
         row.put("submittedAt", timestamp(row.get("submittedAt")));
         row.put("reviewedAt", timestamp(row.get("updated_at")));
