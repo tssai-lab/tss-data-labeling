@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
+import * as icons from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { flushHooks, renderHooks as renderComponent } from '../../../scripts/qa/render-hook-component.mjs';
+
+const renderHooks = (entry, props, dependencies) =>
+  renderComponent(entry, props, {
+    dayjs: { default: dayjs }, '@ant-design/icons': icons,
+    '../../services/labeling': dependencies['@/services/labeling'],
+    '../../services/nativeLabeling': dependencies['@/services/nativeLabeling'],
+    ...dependencies,
+  });
 
 const text = (node) => (node?.props?.children || []).map((child) => typeof child === 'object' ? text(child) : child).join('');
 const button = (r, label) => r.nodes('Button').find((node) => text(node).includes(label));
@@ -26,11 +36,11 @@ test('freezes the selected scope and submits legacy agents and an online model i
   r.nodes('Checkbox')[1].props.onChange({ target: { checked: true } });
   r.render(); await flushHooks(); r.render();
   button(r, '下一步：配置任务').props.onClick(); r.render();
-  const modelTable = r.nodes('Table')[0];
+  const modelTable = r.nodes('Table').find((table) => table.props.rowKey === 'agentId');
   const onlineModel = modelTable.props.dataSource.find((row) => row.connectionId === 'online-1');
   assert.equal(onlineModel.displayName, 'test-model');
   assert.equal(modelTable.props.columns[1].render(undefined, onlineModel), null);
-  r.nodes('Table')[0].props.rowSelection.onChange(['agent-1', 'agent-2', 'online-1']); r.render();
+  modelTable.props.rowSelection.onChange(['agent-1', 'agent-2', 'online-1']); r.render();
   button(r, '下一步：确认发布').props.onClick(); await flushHooks(); r.render();
   assert.equal(selectedCalls[0].body.purpose, 'PUBLISH');
   assert.deepEqual(Array.from(selectedCalls[0].body.items, (item) => item.sampleId), ['a','b','c']);
@@ -40,7 +50,7 @@ test('freezes the selected scope and submits legacy agents and an online model i
   button(r, '下一步：确认发布').props.onClick(); await flushHooks(); r.render();
   assert.equal(selectedCalls.length, 2);
   button(r, '确认发布').props.onClick(); await flushHooks(); r.render();
-  assert.ok(r.nodes('Alert').some((node) => String(node.props.message).includes('V28')));
+  assert.ok(r.nodes('Alert').some((node) => String(node.props.message).includes('发布服务或所选资源暂不可用')));
   button(r, '确认发布').props.onClick(); await flushHooks(); r.render();
   assert.equal(calls[0].key, calls[1].key);
   assert.equal(calls[1].body.selectionId, 'snapshot');
@@ -83,14 +93,15 @@ test('publication uses project-wide statuses across specifications and refreshes
   assert.deepEqual(requested.sort(), ['/projects/p/results?specVersionId=new', '/projects/p/results?specVersionId=old']);
   assert.deepEqual(statuses(), ['已确认', '待核查', '需重标', '未标注']);
   assert.equal(r.nodes('Table')[0].props.rowSelection.getCheckboxProps(samples[0]).disabled, true);
-  const filter = r.nodes('Select').find((node) => node.props['aria-label'] === '审核状态');
-  assert.deepEqual(Array.from(filter.props.options, (option) => option.label), ['全部状态', '未标注', '待核查', '需重标', '已确认']);
-  filter.props.onChange('UNREVIEWED'); r.render();
+  const table = () => r.nodes('Table')[0];
+  const filter = table().props.columns[2];
+  assert.deepEqual(Array.from(filter.filters, (option) => option.text), ['未标注', '待核查', '需重标', '已确认']);
+  table().props.onChange({ current: 1 }, { reviewStatus: ['UNREVIEWED'] }, {}, { action: 'filter' }); r.render();
   assert.deepEqual(statuses(), ['待核查']);
   props.reviews = [...props.reviews, { sampleId: 'pending', specVersionId: 'old', status: 'ACCEPTED' }];
   r.render(); await flushHooks(); r.render();
   assert.deepEqual(statuses(), []);
-  r.nodes('Select').find((node) => node.props['aria-label'] === '审核状态').props.onChange('ALL');
+  table().props.onChange({ current: 1 }, { reviewStatus: null }, {}, { action: 'filter' });
   r.render();
   assert.deepEqual(statuses(), ['已确认', '已确认', '需重标', '未标注']);
   r.dispose();

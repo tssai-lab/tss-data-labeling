@@ -231,9 +231,6 @@ export default function ParallelPublish({
             agentId: connection.connectionId,
             displayName: connection.modelVersion,
             enabled: true,
-            // GitHub's model-connection contract does not declare reference support.
-            // Only agents that explicitly advertise it may receive rework references.
-            supportsReference: connection.supportsReference,
           })),
         ];
         setAgents(data);

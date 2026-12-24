@@ -20,7 +20,15 @@ export type ProjectAiOutput = {
   errorMessage?: string;
   errorCode?: string;
   reviewable: boolean;
+  rework?: { executionId: string; status: 'PUBLISHED' | 'FAILED' | 'CANCELLED' | 'SUPERSEDED'; reason?: string | null };
 };
+
+const reworkStatuses = {
+  PUBLISHED: '重标已发布',
+  FAILED: '重标执行失败',
+  CANCELLED: '重标已取消',
+  SUPERSEDED: '已被新结果替代',
+} as const;
 
 export type ProjectAiSession = {
   projectId: string;
@@ -38,6 +46,7 @@ export type SavedReview = {
   specVersionId?: string;
   executionId?: string | null;
   revisionExecutionId?: string | null;
+  reworkExecutionId?: string | null;
   revision?: number;
   revisedResult?: Record<string, unknown> | null;
 };
@@ -63,10 +72,16 @@ export function projectAiResults(
   executionId?: string,
 ): DemoResult[] {
   const samplesById = new Map(samples.map((sample) => [sample.sampleId, sample]));
-  const reviews = new Map(saved.filter((review) =>
-    !executionId || review.executionId === executionId || review.revisionExecutionId === executionId,
+  const versionReviews = saved.filter((review) =>
+    !review.specVersionId || review.specVersionId === version.specVersionId,
+  );
+  const acceptedSamples = new Set(saved.filter((review) => review.status === 'ACCEPTED')
+    .map((review) => review.sampleId));
+  const reviews = new Map(versionReviews.filter((review) =>
+    !executionId || review.executionId === executionId || review.revisionExecutionId === executionId
+      || (review.status === 'NEEDS_REVISION' && review.reworkExecutionId === executionId),
   ).map((review) => [review.sampleId, review]));
-  const revisions = new Map(saved.map((review) => [review.sampleId, review.revision]));
+  const revisions = new Map(versionReviews.map((review) => [review.sampleId, review.revision]));
   const labels = version.taskType === 'STRUCTURED'
     ? version.editorConfig?.entityLabels ?? version.labels : version.labels;
   return outputs.flatMap<DemoResult>((output) => {
@@ -77,6 +92,16 @@ export function projectAiResults(
     const rationale = result?.result?.find((entry) => entry.from_name === 'energy_rationale')?.value?.text;
     const review = reviews.get(output.sampleId);
     const revised = !!executionId && review?.revisionExecutionId === executionId;
+    const rework = output.rework;
+    const acceptedElsewhere = !!executionId && acceptedSamples.has(output.sampleId)
+      && review?.status !== 'ACCEPTED';
+    let status: DemoResult['status'] = output.status === 'CANCELLED' ? '已取消' : '执行失败';
+    if (succeeded) {
+      status = rework ? reworkStatuses[rework.status]
+        : review?.status === 'ACCEPTED' ? '已确认'
+          : acceptedElsewhere ? '已采用其他候选'
+            : review?.status === 'NEEDS_REVISION' ? '需重标' : '待核查';
+    }
     return [{
       sample,
       resultId: output.resultId || undefined,
@@ -92,11 +117,11 @@ export function projectAiResults(
       rationale: Array.isArray(rationale)
         ? rationale.filter((line) => typeof line === 'string').join('\n') : undefined,
       confidence: output.confidence,
-      status: succeeded ? review?.status === 'ACCEPTED' ? '已确认'
-        : review?.status === 'NEEDS_REVISION' ? '需重标' : '待核查' : '执行失败',
-      reviewable: output.reviewable,
-      reason: succeeded ? review?.reason
-        : [output.errorMessage, output.errorCode].filter(Boolean).join(' · '),
+      status,
+      reviewable: output.reviewable && !rework && !acceptedElsewhere,
+      reworkExecutionId: rework?.executionId,
+      reason: succeeded ? rework?.reason ?? review?.reason
+        : status === '执行失败' ? [output.errorMessage, output.errorCode].filter(Boolean).join(' · ') : undefined,
     }];
   });
 }
@@ -136,8 +161,6 @@ export async function loadProjectAiExecution(
     version,
     config: { modelId: execution.modelVersion, instructions: round.instructions || '' },
     execution,
-    results: projectAiResults(outputs, chosen, version, reviews.filter((review) =>
-      review.specVersionId === execution.specVersionId,
-    ), execution.executionId),
+    results: projectAiResults(outputs, chosen, version, reviews, execution.executionId),
   };
 }
