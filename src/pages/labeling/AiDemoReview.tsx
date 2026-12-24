@@ -311,7 +311,8 @@ export default function AiDemoReview({
               const reworkExecutionId = row.reworkExecutionId;
               if (value === '需重标' || reworkExecutionId) {
                 const color = value === '已被新结果替代' ? 'green'
-                  : value === '重标执行失败' ? 'red' : value === '重标已取消' ? 'default' : 'orange';
+                  : value === '重标执行失败' ? 'red'
+                    : value === '重标已取消' || value === '已采用其他候选' ? 'default' : 'orange';
                 return (
                   <Space direction="vertical" size={2}>
                     <Tag color={color}>{value}</Tag>

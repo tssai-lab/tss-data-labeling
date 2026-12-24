@@ -255,5 +255,13 @@ test('已重新发布的旧候选保留原因和新执行入口，仅在新结�
     assert.equal(row.reason, '核对原文');
     assert.equal(row.reworkExecutionId, 'new');
     assert.equal(row.reviewable, false);
+
+    const [afterAcceptance] = projectAiResults(outputs, samples, versions[0], [{
+      sampleId: 'a', executionId: status === 'SUPERSEDED' ? 'new' : 'another-batch', status: 'ACCEPTED',
+    }], 'old');
+    assert.equal(afterAcceptance.status, status === 'SUPERSEDED' ? '已被新结果替代' : '已采用其他候选');
+    assert.equal(afterAcceptance.reason, '核对原文');
+    assert.equal(afterAcceptance.reworkExecutionId, 'new');
+    assert.equal(afterAcceptance.reviewable, false);
   }
 });

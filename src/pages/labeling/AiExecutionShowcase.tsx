@@ -165,6 +165,19 @@ export default function AiExecutionShowcase({
     (row) => row.sample.sampleId === focused?.sampleId,
   );
   const success = results.filter((row) => row.status !== '执行失败' && row.status !== '已取消');
+  const hasPendingReview = success.some((row) => row.status === '待核查' && row.reviewable);
+  const candidateNotes: Record<DemoResult['status'], string> = {
+    待核查: '候选已生成，等待需求方核查',
+    已确认: '本候选已确认采用',
+    需重标: '本候选需重标，等待发布',
+    执行失败: '失败原因见上方提示，明细保留对应样本记录',
+    已取消: '该样本已取消执行',
+    重标已发布: '本候选已发起重标',
+    重标执行失败: '本候选对应的重标执行失败',
+    重标已取消: '本候选对应的重标执行已取消',
+    已被新结果替代: '本候选已被确认的新结果替代',
+    已采用其他候选: '该样本已采用其他候选',
+  };
   const failures = results.filter((row) => row.status === '执行失败').length;
   const cancelled = results.length - success.length - failures;
   const scored = success.flatMap((row) =>
@@ -499,13 +512,9 @@ export default function AiExecutionShowcase({
               <span />
               {demonstration
                 ? '示例候选，仅供界面预览'
-                : candidate?.status === '执行失败'
-                  ? '失败原因见上方提示，明细保留对应样本记录'
-                  : candidate?.status === '已取消'
-                    ? '该样本已取消执行'
-                  : candidate
-                    ? '候选已生成，等待需求方核查'
-                    : '执行过程中将逐步显示候选结果'}
+                : candidate
+                  ? candidateNotes[candidate.status]
+                  : '执行过程中将逐步显示候选结果'}
             </div>
             <small className={ui.simulationNote}>
               {candidate?.confidence != null && confidenceDescription
@@ -566,19 +575,20 @@ export default function AiExecutionShowcase({
                 ? executionStatus === 'QUEUED'
                   ? '任务已进入队列，等待执行。'
                   : 'AI 正在处理样本。'
-                : success.length
+                : hasPendingReview
                   ? '请核查已生成的候选结果。'
-                  : '本轮没有可核查的候选结果。'}
+                  : success.length
+                    ? '本轮没有待核查的候选。'
+                    : '本轮没有生成候选结果。'}
           </strong>
-          <p>确认采用或筛出待修正样本，再决定下一轮执行方式。</p>
+          {(demonstration || running || hasPendingReview) ? (
+            <p>确认采用或筛出待修正样本，再决定下一轮执行方式。</p>
+          ) : success.length > 0 && <p>可以查看本轮候选及其核查状态。</p>}
         </div>
         <button
           className={ui.reviewButton}
           type="button"
-          disabled={
-            !demonstration &&
-            (running || !success.some((row) => row.reviewable))
-          }
+          disabled={!demonstration && (running || !success.length || !onReview)}
           onClick={demonstration ? onStart : onReview}
         >
           {demonstration ? '前往发布任务' : '前往核查与重标'}

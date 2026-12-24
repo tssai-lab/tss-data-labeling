@@ -97,10 +97,15 @@ export function projectAiResults(
       && review?.status !== 'ACCEPTED';
     let status: DemoResult['status'] = output.status === 'CANCELLED' ? '已取消' : '执行失败';
     if (succeeded) {
-      status = rework ? reworkStatuses[rework.status]
-        : review?.status === 'ACCEPTED' ? '已确认'
-          : acceptedElsewhere ? '已采用其他候选'
-            : review?.status === 'NEEDS_REVISION' ? '需重标' : '待核查';
+      if (acceptedElsewhere && rework?.status !== 'SUPERSEDED') {
+        status = '已采用其他候选';
+      } else if (rework) {
+        status = reworkStatuses[rework.status];
+      } else if (review?.status === 'ACCEPTED') {
+        status = '已确认';
+      } else {
+        status = review?.status === 'NEEDS_REVISION' ? '需重标' : '待核查';
+      }
     }
     return [{
       sample,
