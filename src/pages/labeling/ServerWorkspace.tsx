@@ -278,9 +278,7 @@ export default function ServerWorkspace() {
             )
           : [];
         if (abort.signal.aborted) return;
-        const results = projectAiResults(records, scopeSamples, scopeVersion, saved.filter(
-          (row) => row.specVersionId === execution.specVersionId,
-        ), execution.executionId);
+        const results = projectAiResults(records, scopeSamples, scopeVersion, saved, execution.executionId);
         setAiSession((session) =>
           session && session.execution.executionId === activeExecutionId
             ? { ...session, execution, results }
@@ -901,6 +899,10 @@ export default function ServerWorkspace() {
                   label: `${item.model} · ${({ QUEUED: '排队中', RUNNING: '执行中', SUCCEEDED: '已完成', PARTIAL: '部分完成', FAILED: '失败', CANCELLED: '已取消' } as Record<string, string>)[item.execution.status] || item.execution.status}`,
                 }))}
                 selectedAiSource={aiSession?.execution.executionId}
+                onOpenAiRework={(id) => {
+                  if (saving.current || !guard.current()) return;
+                  navigate(`/labeling/projects/${projectId}?panel=ai&executionId=${encodeURIComponent(id)}`);
+                }}
                 onSelectAiSource={(id) => {
                   const item = groupExecutions.find(
                     (entry) => entry.execution.executionId === id,

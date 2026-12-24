@@ -35,7 +35,9 @@ export type DemoResult = {
   label: string;
   confidence: number | null;
   reviewable?: boolean;
-  status: '待核查' | '已确认' | '需重标' | '执行失败';
+  status: '待核查' | '已确认' | '需重标' | '执行失败' | '已取消'
+    | '重标已发布' | '重标执行失败' | '重标已取消' | '已被新结果替代' | '已采用其他候选';
+  reworkExecutionId?: string;
 };
 
 const taskTypeNames: Record<string, string> = {

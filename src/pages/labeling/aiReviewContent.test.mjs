@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { flushHooks, renderHooks } from '../../../scripts/qa/render-hook-component.mjs';
+import * as icons from '@ant-design/icons';
+import dayjs from 'dayjs';
+import { flushHooks, renderHooks as renderComponent } from '../../../scripts/qa/render-hook-component.mjs';
+
+const renderHooks = (entry, props, dependencies) =>
+  renderComponent(entry, props, {
+    dayjs: { default: dayjs }, '@ant-design/icons': icons,
+    './workspaceUi.less': { default: {} },
+    './annotationWorkspace.less': { default: {} },
+    ...dependencies,
+  });
 
 const text = (node) =>
   (node?.props?.children || [])
@@ -24,6 +34,28 @@ const renderAiReview = (props) =>
     './useAiSampleImage': { aiSampleName: (sample) => sample.sampleId },
     '@/services/labeling': { describeLabelingError: (error) => error.message, operationKey: () => 'key' },
   });
+
+test('AI review shows the saved reason and opens the linked rework execution', () => {
+  const results = [
+    { sample: { sampleId: 'returned' }, status: '需重标', reason: '请核对公司名称' },
+    { sample: { sampleId: 'pending' }, status: '待核查' },
+    { sample: { sampleId: 'replaced' }, status: '已被新结果替代', reason: '重新核对人员',
+      reworkExecutionId: 'new-execution', reviewable: true },
+  ];
+  const opened = [];
+  const r = renderAiReview({ projectId: 'project', results, onOpenRework: (id) => opened.push(id) });
+  r.render();
+  const table = r.nodes('Table')[0];
+  const status = table.props.columns.find((column) => column.dataIndex === 'status');
+  assert.match(text(status.render(results[0].status, results[0])), /请核对公司名称/);
+  assert.doesNotMatch(text(status.render(results[1].status, results[1])), /请核对公司名称/);
+  const replaced = status.render(results[2].status, results[2]);
+  assert.match(text(replaced), /已被新结果替代.*重新核对人员/);
+  assert.equal(table.props.rowSelection.getCheckboxProps(results[2]).disabled, true);
+  replaced.props.children.find((node) => node?.type === 'Button').props.onClick();
+  assert.deepEqual(opened, ['new-execution']);
+  r.dispose();
+});
 
 test('AI review cancels selected accepted candidates from the toolbar after a reason is entered', async () => {
   const rows = [
@@ -132,7 +164,7 @@ test('AI review shows loaded candidates and only permits changes on writable pro
     '@/services/labeling': { describeLabelingError: (error) => error.message },
   });
   r.render();
-  assert.match(text(r.nodes('Paragraph')[0]), /已读取 1 条候选/);
+  assert.equal(r.nodes('Table')[0].props.dataSource.length, 1);
   assert.equal(
     r.nodes('Table')[0].props.rowSelection.getCheckboxProps(props.results[0])
       .disabled,
@@ -142,11 +174,12 @@ test('AI review shows loaded candidates and only permits changes on writable pro
   r.render();
   r.nodes('Table')[0].props.rowSelection.onChange(['s']);
   r.render();
-  const confirm = r
-    .nodes('Button')
-    .find((node) => text(node) === '确认选中结果');
+  const confirm = r.nodes('Card')[0].props.extra.props.children
+    .map((node) => node?.props?.children?.[0])
+    .find((node) => text(node) === '确认');
   assert.equal(confirm.props.disabled, false);
   await confirm.props.onClick();
+  await flushHooks();
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0].status, '已确认');
   r.dispose();
@@ -187,9 +220,9 @@ test('structured AI review opens the source and frozen candidate without changin
   assert.equal(preview.props.result, result);
   assert.equal(preview.props.entityLabels, specification.labels);
   assert.equal(preview.props.readOnly, true);
-  r.nodes('Modal')[0].props.onCancel();
+  r.nodes('Modal').find((modal) => modal.props.open).props.onCancel();
   r.render();
-  assert.equal(r.nodes('Modal').length, 0);
+  assert.equal(r.nodes('Modal').some((modal) => modal.props.open), false);
   r.dispose();
 });
 
@@ -241,6 +274,7 @@ test('AI execution renders reported stage progress and supports older batch resp
     antd: { Table: 'Table', Tag: 'Tag' },
     './aiExecution.less': { default: {} },
     './TimeSeriesWindowEditor': { default: 'TimeSeriesWindowEditor' },
+    './useAiSampleImage': { aiSampleName: (sample) => sample.sourcePath, useAiSampleImage: () => ({}) },
     '@/services/labeling': {},
   });
   r.render();
@@ -293,6 +327,15 @@ test('AI execution renders reported stage progress and supports older batch resp
   r.render();
   assert.deepEqual(stageLabels(), ['完成', undefined, undefined, '完成']);
   assert.equal(r.nodes('LoadingOutlined').length, 0);
+  props.executionStatus = 'CANCELLED';
+  const cancelledSample = { sampleId: 'cancelled', sourcePath: 'cancelled.jpg', metadata: {} };
+  props.samples = [cancelledSample];
+  props.results = [{ sample: cancelledSample, label: '—', status: '已取消', confidence: null }];
+  r.render();
+  assert.match(text(r.nodes('section')[0]), /1 个已取消/);
+  assert.doesNotMatch(text(r.nodes('section')[0]), /执行失败/);
+  const cancelledStatus = r.nodes('Table')[0].props.columns.find((column) => column.title === '执行状态');
+  assert.equal(text(cancelledStatus.render(null, props.results[0])), '已取消');
   r.dispose();
 });
 

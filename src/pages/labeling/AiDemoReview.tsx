@@ -70,6 +70,7 @@ export default function AiDemoReview({
   project,
   onRevise,
   onGuard,
+  onOpenRework,
 }: {
   projectId: string;
   showImages: boolean;
@@ -83,6 +84,7 @@ export default function AiDemoReview({
   project?: NativeProject;
   onRevise?: (row: DemoResult, result: Record<string, unknown>, reason: string, key: string) => Promise<void>;
   onGuard?: (guard: () => boolean) => void;
+  onOpenRework?: (executionId: string) => void;
 }) {
   const { message } = App.useApp();
   const thresholdId = useId();
@@ -305,8 +307,28 @@ export default function AiDemoReview({
           {
             title: '核查状态',
             dataIndex: 'status',
-            render: (value: DemoResult['status'], row) =>
-              value === '已确认' ? (
+            render: (value: DemoResult['status'], row) => {
+              const reworkExecutionId = row.reworkExecutionId;
+              if (value === '需重标' || reworkExecutionId) {
+                const color = value === '已被新结果替代' ? 'green'
+                  : value === '重标执行失败' ? 'red' : value === '重标已取消' ? 'default' : 'orange';
+                return (
+                  <Space direction="vertical" size={2}>
+                    <Tag color={color}>{value}</Tag>
+                    {row.reason && (
+                      <Typography.Text type="secondary" style={{ overflowWrap: 'anywhere' }}>
+                        {row.reason}
+                      </Typography.Text>
+                    )}
+                    {reworkExecutionId && onOpenRework && (
+                      <Button type="link" size="small" disabled={saving} onClick={() => onOpenRework(reworkExecutionId)}>
+                        查看重标执行
+                      </Button>
+                    )}
+                  </Space>
+                );
+              }
+              return value === '已确认' ? (
                 <Space wrap>
                   <Tag color="green">已确认</Tag>
                   {row.revisedResult && (
@@ -316,10 +338,10 @@ export default function AiDemoReview({
                     </Button>
                   )}
                 </Space>
-              ) : value === '需重标' ? (
-                <Tag color="orange">需重标</Tag>
               ) : value === '执行失败' ? (
                 <Tag color="red">执行失败</Tag>
+              ) : value === '已取消' || value === '已采用其他候选' ? (
+                <Tag>{value}</Tag>
               ) : (
                 <Space wrap>
                   <Tag color="blue">待核查</Tag>
@@ -331,7 +353,8 @@ export default function AiDemoReview({
                     }}>修改</Button>
                   )}
                 </Space>
-              ),
+              );
+            },
           },
         ]}
       />

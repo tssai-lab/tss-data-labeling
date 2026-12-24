@@ -54,6 +54,7 @@ export default function NativeReview({
   aiSources = [],
   selectedAiSource,
   onSelectAiSource,
+  onOpenAiRework,
 }: {
   project: NativeProject;
   source?: 'AI' | 'HUMAN';
@@ -66,6 +67,7 @@ export default function NativeReview({
   aiSources?: { value: string; label: string }[];
   selectedAiSource?: string;
   onSelectAiSource?: (id: string) => void;
+  onOpenAiRework?: (id: string) => void;
   submissions: any[];
   run: (action: () => Promise<void>) => Promise<void>;
   refresh: () => void;
@@ -366,6 +368,9 @@ export default function NativeReview({
             onChange={onAiResultsChange}
             project={project}
             onRevise={onAiRevise}
+            onOpenRework={onOpenAiRework && ((id) => {
+              if (guard.current() && !aiSavingRef.current) onOpenAiRework(id);
+            })}
             onGuard={(fn) => { guard.current = fn; }}
             readOnly={locked || busy}
             onSavingChange={(value) => { aiSavingRef.current = value; if (reviewMounted.current) setAiSaving(value); }}

@@ -164,8 +164,9 @@ export default function AiExecutionShowcase({
   const candidate = results.find(
     (row) => row.sample.sampleId === focused?.sampleId,
   );
-  const success = results.filter((row) => row.status !== '执行失败');
-  const failures = results.length - success.length;
+  const success = results.filter((row) => row.status !== '执行失败' && row.status !== '已取消');
+  const failures = results.filter((row) => row.status === '执行失败').length;
+  const cancelled = results.length - success.length - failures;
   const scored = success.flatMap((row) =>
     row.confidence == null ? [] : [row.confidence],
   );
@@ -387,6 +388,7 @@ export default function AiExecutionShowcase({
                       <span>
                         {row?.status === '执行失败'
                           ? '失败'
+                          : row?.status === '已取消' ? '已取消'
                           : row
                             ? isRecord && row.entityResult
                               ? isRelation ? `${row.entityResult.relations.length} 条关系` : `${row.entityResult.entities.length} 个实体`
@@ -461,12 +463,12 @@ export default function AiExecutionShowcase({
             </div>
             <div className={isRecord ? ui.outputEntities : ui.outputLabel}>
               <span className={ui.outputKicker}>{candidateHeading}</span>
-              {isRecord && candidate && candidate.status !== '执行失败' ? (
+              {isRecord && candidate && candidate.status !== '执行失败' && candidate.status !== '已取消' ? (
                 renderRecordCandidates(candidate, 'output')
               ) : (
                 <strong className={ui.candidateLabel}>
-                  {candidate?.status === '执行失败'
-                    ? '执行失败'
+                  {candidate?.status === '执行失败' || candidate?.status === '已取消'
+                    ? candidate.status
                     : candidate?.label || (running ? '等待结果' : '暂无候选')}
                 </strong>
               )}
@@ -499,6 +501,8 @@ export default function AiExecutionShowcase({
                 ? '示例候选，仅供界面预览'
                 : candidate?.status === '执行失败'
                   ? '失败原因见上方提示，明细保留对应样本记录'
+                  : candidate?.status === '已取消'
+                    ? '该样本已取消执行'
                   : candidate
                     ? '候选已生成，等待需求方核查'
                     : '执行过程中将逐步显示候选结果'}
@@ -525,7 +529,8 @@ export default function AiExecutionShowcase({
               {success.length}
               <small>个</small>
             </strong>
-            <p>{failures ? `${failures} 个执行失败` : '候选结果逐样本保留'}</p>
+            <p>{[failures ? `${failures} 个执行失败` : '', cancelled ? `${cancelled} 个已取消` : '']
+              .filter(Boolean).join(' · ') || '候选结果逐样本保留'}</p>
           </div>
           <div>
             <span>平均候选置信度</span>
@@ -666,8 +671,8 @@ export default function AiExecutionShowcase({
                 dataIndex: 'label',
                 width: 160,
                 render: (label: string, row) => {
+                  if (row.status === '已取消' || (isRecord && row.status === '执行失败')) return '—';
                   if (!isRecord) return <Tag color="blue">{label}</Tag>;
-                  if (row.status === '执行失败') return '—';
                   return renderRecordCandidates(row, 'table');
                 },
               },
@@ -676,7 +681,7 @@ export default function AiExecutionShowcase({
                 key: 'notes',
                 width: 360,
                 render: (_value: unknown, row: DemoResult) => {
-                  if (row.status === '执行失败') return '—';
+                  if (row.status === '执行失败' || row.status === '已取消') return '—';
                   const notes = row.windowResult?.notes?.trim() || row.rationale?.trim();
                   if (!notes) return '暂无判定说明';
                   return (
@@ -718,7 +723,7 @@ export default function AiExecutionShowcase({
                         </div>
                       )}
                     </div>
-                  ) : (
+                  ) : row.status === '已取消' ? <Tag>已取消</Tag> : (
                     <span className={ui.candidateStatus}>
                       <i />
                       候选已生成

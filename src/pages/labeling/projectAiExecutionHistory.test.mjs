@@ -184,7 +184,7 @@ test('修订结果只在对应的 AI 批次恢复为已确认，原始候选仍�
   });
   const original = { labelId: 'ok' };
   const corrected = { labelId: 'other' };
-  const outputs = [{ sampleId: 'a', status: 'SUCCEEDED', result: original }];
+  const outputs = [{ sampleId: 'a', status: 'SUCCEEDED', result: original, reviewable: true }];
   const reviews = [{ sampleId: 'a', status: 'ACCEPTED', revision: 5,
     executionId: null, revisionExecutionId: 'source', revisedResult: corrected }];
   const [row] = projectAiResults(outputs, samples, versions[0], reviews, 'source');
@@ -193,6 +193,67 @@ test('修订结果只在对应的 AI 批次恢复为已确认，原始候选仍�
   assert.equal(row.revisedResult, corrected);
   assert.equal(row.reviewRevision, 5);
   const [other] = projectAiResults(outputs, samples, versions[0], reviews, 'different');
-  assert.equal(other.status, '待核查');
+  assert.equal(other.status, '已采用其他候选');
+  assert.equal(other.reviewable, false);
   assert.equal(other.revisedResult, undefined);
+});
+
+test('其他批次的已确认结果锁定相同样本，取消执行保留独立状态', () => {
+  const { projectAiResults } = loadTypeScriptModule(new URL('../../services/projectAiExecution.ts', import.meta.url), {
+    './labeling': {},
+  });
+  const outputs = [
+    { sampleId: 'a', status: 'SUCCEEDED', result: { labelId: 'ok' }, reviewable: true },
+    { sampleId: 'b', status: 'CANCELLED', reviewable: false },
+  ];
+  for (const specVersionId of ['spec-1', 'spec-2']) {
+    const reviews = [{ sampleId: 'a', status: 'ACCEPTED', executionId: 'winner', specVersionId }];
+    const [other, cancelled] = projectAiResults(outputs, samples, versions[0], reviews, 'different');
+    assert.equal(other.status, '已采用其他候选');
+    assert.equal(other.reviewable, false);
+    assert.equal(cancelled.status, '已取消');
+    assert.equal(cancelled.reviewable, false);
+  }
+});
+
+test('AI 重标状态和原因只在原执行批次恢复', () => {
+  const { projectAiResults } = loadTypeScriptModule(new URL('../../services/projectAiExecution.ts', import.meta.url), {
+    './labeling': {},
+  });
+  const outputs = [{ sampleId: 'a', status: 'SUCCEEDED', result: { labelId: 'ok' }, resultId: 'candidate', reviewable: true }];
+  const reviews = [{ sampleId: 'a', status: 'NEEDS_REVISION', executionId: null,
+    reworkExecutionId: 'source', reason: '按项目规则重新判断' }];
+
+  const [original] = projectAiResults(outputs, samples, versions[0], reviews, 'source');
+  assert.equal(original.status, '需重标');
+  assert.equal(original.reason, '按项目规则重新判断');
+  assert.equal(original.resultId, 'candidate');
+  assert.equal(original.reviewable, true);
+
+  const [other] = projectAiResults(outputs, samples, versions[0], reviews, 'different');
+  assert.equal(other.status, '待核查');
+  assert.equal(other.reason, undefined);
+});
+
+test('已重新发布的旧候选保留原因和新执行入口，仅在新结果确认时显示已替代', () => {
+  const { projectAiResults } = loadTypeScriptModule(new URL('../../services/projectAiExecution.ts', import.meta.url), {
+    './labeling': {},
+  });
+  const original = { labelId: 'ok' };
+  const cases = [
+    ['PUBLISHED', '重标已发布'],
+    ['FAILED', '重标执行失败'],
+    ['CANCELLED', '重标已取消'],
+    ['SUPERSEDED', '已被新结果替代'],
+  ];
+  for (const [status, label] of cases) {
+    const outputs = [{ sampleId: 'a', status: 'SUCCEEDED', result: original, reviewable: true,
+      rework: { executionId: 'new', status, reason: '核对原文' } }];
+    const [row] = projectAiResults(outputs, samples, versions[0], [], 'old');
+    assert.equal(row.status, label);
+    assert.equal(row.annotationResult, original);
+    assert.equal(row.reason, '核对原文');
+    assert.equal(row.reworkExecutionId, 'new');
+    assert.equal(row.reviewable, false);
+  }
 });
