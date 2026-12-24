@@ -211,6 +211,21 @@ def prompted(request):
     return prompted_prediction(request).candidates
 
 
+def add_rework_context(prompt, review_feedback, previous_annotation):
+    if review_feedback:
+        prompt["reviewFeedback"] = review_feedback
+        prompt["task"] += (
+            " Use reviewFeedback to reconsider this sample against the source evidence and project guidelines. "
+            "Keep the required output format."
+        )
+    if previous_annotation is not None:
+        prompt["previousAnnotation"] = previous_annotation
+        prompt["task"] += (
+            " Use previousAnnotation only as a prior candidate for this sample. "
+            "Check it against the source evidence, project guidelines and any reviewFeedback before reusing it."
+        )
+
+
 def prompted_prediction(request):
     binding = request["binding"]
     label_schema = {"type": "string", "enum": binding["labels"]}
@@ -321,6 +336,7 @@ def prompted_prediction(request):
     if request.get("batchNotes"):
         prompt["task"] += " Apply the project guidelines as the annotation criteria. Use batchNotes only where consistent with those criteria."
         prompt["batchNotes"] = request["batchNotes"]
+    add_rework_context(prompt, request.get("reworkReason"), request.get("previousAnnotation"))
     content = json.dumps(prompt, ensure_ascii=False)
     if request.get("image"):
         import base64

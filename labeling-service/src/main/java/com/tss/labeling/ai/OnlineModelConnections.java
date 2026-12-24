@@ -149,7 +149,12 @@ public class OnlineModelConnections {
                 .put("displayName", config.path("model").asText())
                 .put("modelVersion", config.path("model").asText())
                 .put("protocol", config.path("protocol").asText())
+                .put("supportsReference", supportsReference(config))
                 .put("credentialSource", config.hasNonNull("encryptedApiKey") ? "MANAGED"
                         : config.hasNonNull("apiKeyEnv") ? "WORKER_ENV" : "NONE");
+    }
+
+    static boolean supportsReference(JsonNode config) {
+        return config != null && "openai-chat".equals(config.path("protocol").asText());
     }
 }

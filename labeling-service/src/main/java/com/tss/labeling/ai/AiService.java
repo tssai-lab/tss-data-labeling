@@ -221,17 +221,19 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
 
     @Transactional
     public JsonNode createExecutionForGroup(ActorContext actor, UUID project, CreateInput input, String key, UUID groupId) {
-        return createExecutionForGroup(actor, project, input, key, groupId, null);
+        return createExecutionForGroup(actor, project, input, key, groupId, null, Map.of());
     }
 
     @Transactional
-    public JsonNode createExecutionForGroup(ActorContext actor, UUID project, CreateInput input, String key, UUID groupId, JsonNode onlineModel) {
+    public JsonNode createExecutionForGroup(ActorContext actor, UUID project, CreateInput input, String key, UUID groupId,
+                                           JsonNode onlineModel, Map<UUID,String> reworkReasons) {
         enabled(actor.actorId());
         Map<String,Object> p = project(project, true);
         owner(actor, p);
         writable(p);
         String op = "POST:/projects/" + project + "/ai-executions";
-        String hash = hash(write(onlineModel == null ? input : List.of(input, onlineModel)));
+        Object request = onlineModel == null ? input : List.of(input, onlineModel);
+        String hash = hash(write(reworkReasons.isEmpty() ? request : List.of(request, reworkReasons)));
         JsonNode previous = replay(actor.actorId(), op, key, hash);
         if (previous != null) return previous;
         if (onlineModel == null && onlineOnlyAgentIds.contains(input.agentId()))
@@ -292,7 +294,7 @@ FROM confidence_policy WHERE round_id=? ORDER BY created_at DESC
                             .toList();
         }
         List<Map<String,Object>> samples = selectionSamples(project, input.specVersionId(), selected);
-        if (!Boolean.TRUE.equals(agent.get("supports_reference"))
+        if (!Boolean.TRUE.equals(agent.get("supports_reference")) && !OnlineModelConnections.supportsReference(onlineModel)
                 && samples.stream()
                         .anyMatch(
                                 x ->
@@ -322,10 +324,10 @@ VALUES (?,?,?,NULL,?,?,?,'OPEN',?)
                 UUID sampleId = (UUID) sample.get("id");
                 db.update(
                         "INSERT INTO"
-                            + " round_item(round_id,project_id,spec_version_id,sample_id,ordinal,reference_result_id,reference_candidate_id)"
-                            + " VALUES (?,?,?,?,?,?,?)",
+                            + " round_item(round_id,project_id,spec_version_id,sample_id,ordinal,reference_result_id,reference_candidate_id,rework_reason)"
+                            + " VALUES (?,?,?,?,?,?,?,?)",
                         roundId, project, input.specVersionId(), sampleId, ordinal++, sample.get("referenceResultId"),
-                        sample.get("referenceCandidateId"));
+                        sample.get("referenceCandidateId"), reworkReasons.get(sampleId));
                 db.update("INSERT INTO sample_work_claim(project_id,sample_id,round_id) VALUES (?,?,?)", project, sampleId, roundId);
             }
         } else {
@@ -407,9 +409,66 @@ SELECT o.sample_id AS "sampleId",
   CASE WHEN ? THEN si.confidence ELSE o.confidence END AS confidence,
   CASE WHEN ? THEN si.error_code ELSE o.error_code END AS "errorCode",
   CASE WHEN ? THEN si.error_message ELSE o.error_message END AS "storedError",
-  o.attempt_count AS "attemptCount", si.result_id AS "resultId"
+  o.attempt_count AS "attemptCount", si.result_id AS "resultId",
+  replacement.execution_id AS "reworkExecutionId", replacement.review_status AS "reworkStatus",
+  replacement.rework_reason AS "reworkReason"
 FROM ai_item_output o
 LEFT JOIN ai_result_snapshot_item si ON si.snapshot_id=? AND si.execution_id=o.execution_id AND si.sample_id=o.sample_id
+LEFT JOIN LATERAL (
+    WITH RECURSIVE lineage AS (
+      SELECT si.result_id, NULL::uuid AS execution_id, NULL::uuid AS project_id,
+        NULL::uuid AS spec_version_id, NULL::text AS rework_reason,
+        NULL::text AS execution_status, NULL::text AS output_status,
+        NULL::timestamptz AS published_at, NULL::uuid AS group_id,
+        NULL::timestamptz AS execution_created_at, ARRAY[o.execution_id] AS visited
+      WHERE si.outcome='SUCCEEDED' AND si.result_id IS NOT NULL
+      UNION ALL
+      SELECT child_result.result_id, child.id, g.project_id, g.spec_version_id,
+        CASE WHEN parent.execution_id IS NULL THEN ri.rework_reason ELSE parent.rework_reason END,
+        child.status::text, child_output.status::text, g.created_at, g.id, child.created_at,
+        array_append(parent.visited, child.id)
+      FROM lineage parent
+      JOIN result_selection_item scope_item ON scope_item.sample_id=o.sample_id
+        AND scope_item.reference_json->>'kind'='RESULT_CANDIDATE'
+        AND scope_item.reference_json->>'id'=parent.result_id::text
+      JOIN publication_group g ON g.selection_id=scope_item.selection_id
+        AND g.project_id=scope_item.project_id AND g.intent='REWORK'
+      JOIN publication_group_execution ge ON ge.publication_group_id=g.id
+      JOIN ai_execution child ON child.id=ge.execution_id
+      JOIN ai_item_output child_output ON child_output.execution_id=child.id AND child_output.sample_id=o.sample_id
+      JOIN round_item ri ON ri.round_id=child.round_id AND ri.sample_id=o.sample_id
+      LEFT JOIN ai_result_snapshot child_snapshot ON child_snapshot.execution_id=child.id
+      LEFT JOIN ai_result_snapshot_item child_result ON child_result.snapshot_id=child_snapshot.id
+        AND child_result.sample_id=o.sample_id AND child_result.outcome='SUCCEEDED'
+      WHERE NOT child.id=ANY(parent.visited)
+    )
+    SELECT execution_id, rework_reason, review_status
+    FROM (
+      SELECT child.execution_id, child.rework_reason, child.published_at, child.group_id,
+        child.execution_created_at,
+        CASE WHEN child.output_status='SUCCEEDED' THEN 0
+             WHEN child.execution_status IN ('QUEUED','RUNNING') THEN 1 ELSE 2 END AS execution_priority,
+        CASE
+          WHEN review.status='ACCEPTED' AND (review.execution_id=child.execution_id OR EXISTS (
+            SELECT 1 FROM review_event edit
+            WHERE edit.result_id=review.result_id AND edit.action='MODIFY' AND edit.source_kind='AI'
+              AND edit.project_id=child.project_id AND edit.sample_id=o.sample_id
+              AND edit.spec_version_id=child.spec_version_id AND edit.execution_id=child.execution_id
+          )) THEN 'SUPERSEDED'
+          WHEN child.output_status='SUCCEEDED' THEN 'PUBLISHED'
+          WHEN child.execution_status='CANCELLED' THEN 'CANCELLED'
+          WHEN child.execution_status IN ('FAILED','PARTIAL') AND child.output_status='FAILED' THEN 'FAILED'
+          ELSE 'PUBLISHED'
+        END AS review_status
+      FROM lineage child
+      LEFT JOIN sample_review review ON review.project_id=child.project_id
+        AND review.spec_version_id=child.spec_version_id AND review.sample_id=o.sample_id
+      WHERE child.execution_id IS NOT NULL
+    ) candidates
+    ORDER BY (review_status='SUPERSEDED') DESC, published_at DESC, group_id DESC,
+      execution_priority, execution_created_at DESC, execution_id DESC
+    LIMIT 1
+) replacement ON TRUE
 WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
 """, terminal, terminal, terminal, terminal, terminal, snapshotId, id, after, limit + 1);
         boolean more = rows.size() > limit;
@@ -420,6 +479,16 @@ WHERE o.execution_id=? AND o.sample_id>? ORDER BY o.sample_id LIMIT ?
             item.put("resultId", terminal && "SUCCEEDED".equals(item.get("status")) ? item.get("resultId") : null);
             item.put("provisional", !terminal);
             item.put("reviewable", terminal && "SUCCEEDED".equals(item.get("status")));
+            Object reworkExecutionId = item.remove("reworkExecutionId");
+            Object reworkStatus = item.remove("reworkStatus");
+            Object reworkReason = item.remove("reworkReason");
+            if (reworkExecutionId != null) {
+                var rework = new LinkedHashMap<String,Object>();
+                rework.put("executionId", reworkExecutionId);
+                rework.put("status", reworkStatus);
+                rework.put("reason", reworkReason);
+                item.put("rework", rework);
+            }
             Object storedError = item.remove("storedError");
             if ("FAILED".equals(item.get("status"))) {
                 ProviderError provider = readProviderError(storedError);
@@ -530,7 +599,8 @@ WHERE id=?
         var rows = db.queryForList(
                         """
 SELECT ri.sample_id AS "sampleId", s.source_path AS "sourcePath", s.media_type AS "mediaType",
-  o.status AS "outputStatus", ri.reference_candidate_id AS "referenceCandidateId",ri.reference_result_id AS "referenceResultId"
+  o.status AS "outputStatus", ri.reference_candidate_id AS "referenceCandidateId",ri.reference_result_id AS "referenceResultId",
+  ri.rework_reason AS "reworkReason"
 FROM round_item ri JOIN sample s ON s.id=ri.sample_id
 LEFT JOIN ai_item_output o ON o.execution_id=? AND o.sample_id=ri.sample_id
 WHERE ri.round_id=? AND ri.sample_id>? ORDER BY ri.sample_id LIMIT ?
@@ -1220,14 +1290,16 @@ WHERE r.status='OPEN' AND c.project_id=?
         out.put("resultFormat", validator.format((UUID) e.get("spec_version_id")));
         out.put("editorConfig", read((String) spec.get("editor_config")));
         out.put("specInstructions", spec.get("instructions"));
-        if (e.get("online_model") != null) {
-            var config = (com.fasterxml.jackson.databind.node.ObjectNode) read(e.get("online_model").toString());
+        var config = e.get("online_model") == null ? null
+                : (com.fasterxml.jackson.databind.node.ObjectNode) read(e.get("online_model").toString());
+        if (config != null) {
             if (config.remove("encryptedApiKey") != null) config.put("managedCredential", true);
             out.put("onlineModel", config);
         }
         out.put("instructions", one("SELECT instructions FROM publication_round WHERE id=?", e.get("round_id")).get("instructions"));
         out.put("modelVersion", e.get("model_version"));
-        out.put("supportsReference", agent.get("supports_reference"));
+        out.put("supportsReference", Boolean.TRUE.equals(agent.get("supports_reference"))
+                || OnlineModelConnections.supportsReference(config));
         out.put("confidenceDescription", agent.get("confidence_description"));
         return json.valueToTree(out);
     }
@@ -1368,10 +1440,11 @@ WHERE r.status='OPEN' AND c.project_id=?
                                         original.get("model_version"), original.get("online_model") != null)
                                 .get("id");
         List<SelectionSample> retrySamples = new ArrayList<>();
+        Map<UUID,String> reworkReasons = new LinkedHashMap<>();
         for (UUID sample : chosen) {
             var ref =
                     one(
-                            "SELECT reference_result_id,reference_candidate_id FROM round_item"
+                            "SELECT reference_result_id,reference_candidate_id,rework_reason FROM round_item"
                                 + " WHERE round_id=? AND sample_id=?",
                             original.get("round_id"),
                             sample);
@@ -1380,6 +1453,7 @@ WHERE r.status='OPEN' AND c.project_id=?
                             sample,
                             (UUID) ref.get("reference_result_id"),
                             (UUID) ref.get("reference_candidate_id")));
+            if (ref.get("rework_reason") instanceof String reason) reworkReasons.put(sample, reason);
         }
         String instructions =
                 input.instructions() == null
@@ -1401,7 +1475,8 @@ WHERE r.status='OPEN' AND c.project_id=?
                                 retrySamples,
                                 instructions, null, null, false),
                         "retry-" + hash(id + ":" + key), publicationGroup,
-                        original.get("online_model") == null ? null : read(original.get("online_model").toString()));
+                        original.get("online_model") == null ? null : read(original.get("online_model").toString()),
+                        reworkReasons);
         UUID child = UUID.fromString(created.path("executionId").asText());
         db.update("UPDATE ai_execution SET retry_of_execution_id=? WHERE id=?", id, child);
         if (publicationGroup != null) db.update("INSERT INTO publication_group_execution(publication_group_id,execution_id,agent_id) VALUES (?,?,?)", publicationGroup, child, agentId);

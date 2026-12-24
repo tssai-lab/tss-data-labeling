@@ -52,6 +52,7 @@ def prompt_content(execution, defaults, *, sample, labels):
                    if (execution.get("templateId"), execution.get("templateVersion")) == ENERGY_STATION_DAY
                    else CONFIDENCE_INSTRUCTION)
     defaults = {**defaults, "task": f'{defaults["task"]} {instruction}'}
+    prelabel.add_rework_context(defaults, execution.get("reworkReason"), execution.get("previousAnnotation"))
     custom = custom_ai_prompt(execution)
     if not custom:
         return json.dumps(defaults, ensure_ascii=False, allow_nan=False)
@@ -80,6 +81,9 @@ def prompt_content(execution, defaults, *, sample, labels):
     request = {"instructions": rendered, **{name: value for name, value in sections.items() if name not in used}}
     if defaults.get("batchNotes"):
         request["batchNotes"] = defaults["batchNotes"]
+    for key in ("reviewFeedback", "previousAnnotation"):
+        if key in defaults:
+            request[key] = defaults[key]
     return json.dumps(request, ensure_ascii=False, allow_nan=False)
 
 
@@ -492,6 +496,10 @@ class Worker:
         binding, source, target = binding_for(config, mode)
         task_data = input_data["task"]["data"]
         request = dict(self.model.get("options", {}), binding=binding)
+        if execution.get("reworkReason"):
+            request["reworkReason"] = execution["reworkReason"]
+        if execution.get("previousAnnotation") is not None:
+            request["previousAnnotation"] = execution["previousAnnotation"]
         if execution.get("onlineModel") is not None:
             request["onlineModel"] = execution["onlineModel"]
         spec_instructions = (execution.get("specInstructions") or "").strip()
@@ -745,13 +753,16 @@ class Worker:
                             execution = dict(execution, onlineModel=dict(connection, apiKey=credential["apiKey"]))
                             needs_credential = False
                         sample_path = f"{path}/samples/{sample_id}"
-                        predictor = self.native_predictor(execution)
+                        reference_result = item.get("referenceResult") or {}
+                        sample_execution = dict(execution, reworkReason=item.get("reworkReason"),
+                                                previousAnnotation=reference_result.get("result"))
+                        predictor = self.native_predictor(sample_execution)
                         if predictor is not None:
-                            result, confidence = predictor(sample_path, lease, execution)
+                            result, confidence = predictor(sample_path, lease, sample_execution)
                         elif execution.get("templateId"):
                             raise OnlineModelError("TEMPLATE_UNSUPPORTED")
                         else:
-                            prediction = self.infer(sample_path, lease, execution)
+                            prediction = self.infer(sample_path, lease, sample_execution)
                             candidates = prediction.candidates
                             for index, candidate in enumerate(candidates):
                                 candidate["id"] = f"prediction-{index}"

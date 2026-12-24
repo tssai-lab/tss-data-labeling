@@ -70,7 +70,14 @@ SELECT r.project_id AS "projectId", r.sample_id AS "sampleId", r.spec_version_id
   r.reason, r.revision, r.updated_at::text AS "updatedAt",
   s.source_path AS "sourcePath", s.metadata->>'displayName' AS "displayName",
   edit_event.execution_id AS "revisionExecutionId",
-  CASE WHEN edit_event.execution_id IS NOT NULL THEN edited.result::text END AS "revisedResult"
+  CASE WHEN edit_event.execution_id IS NOT NULL THEN edited.result::text END AS "revisedResult",
+  CASE WHEN r.status='NEEDS_REVISION' THEN (
+    SELECT rework_event.execution_id FROM review_event rework_event
+    WHERE rework_event.project_id=r.project_id AND rework_event.sample_id=r.sample_id
+      AND rework_event.spec_version_id=r.spec_version_id AND rework_event.after_revision=r.revision
+      AND rework_event.action='NEEDS_REVISION' AND rework_event.source_kind='AI'
+    ORDER BY rework_event.created_at DESC, rework_event.id DESC LIMIT 1
+  ) END AS "reworkExecutionId"
 FROM sample_review r JOIN sample s ON s.id=r.sample_id
 LEFT JOIN owner_result edited ON r.source_kind='OWNER' AND edited.id=r.result_id
 LEFT JOIN review_event edit_event ON edit_event.result_id=edited.id
@@ -390,6 +397,13 @@ FROM final_snapshot fs WHERE fs.project_id=? AND fs.id>? ORDER BY fs.id LIMIT ?
                         + " AND status='ACCEPTED')",
                 Boolean.class, project, item.sampleId())))
             throw error(409, "SAMPLE_ALREADY_ACCEPTED", "该样本已有已确认结果；如需更换，请先标记待修正");
+        UUID reworkExecutionId = null;
+        if ("NEEDS_REVISION".equals(action) && "AI".equals(item.sourceKind())) {
+            reworkExecutionId = item.executionId();
+            if (reworkExecutionId == null || item.submissionId() != null)
+                throw error(422, "INVALID_REQUEST", "标记待重标需指定 AI 执行来源");
+            currentSource(project, item.specVersionId(), item.sampleId(), "AI", null, reworkExecutionId);
+        }
         if ("NEEDS_REVISION".equals(action))
             db.update(
                     "UPDATE sample_review SET status='NEEDS_REVISION', source_kind=NULL,"
@@ -427,7 +441,8 @@ ON CONFLICT (project_id,sample_id,spec_version_id) DO UPDATE SET
 INSERT INTO review_event(id,project_id,sample_id,spec_version_id,actor_id,action,source_kind,submission_id,execution_id,reason,before_revision,after_revision)
 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
 """, UUID.randomUUID(), project, item.sampleId(), item.specVersionId(), actor.actorId(), action,
-                sourceKind, submissionId, executionId, item.reason(), oldRev, oldRev + 1);
+                reworkExecutionId != null ? "AI" : sourceKind, submissionId,
+                reworkExecutionId != null ? reworkExecutionId : executionId, item.reason(), oldRev, oldRev + 1);
     }
 
     private void cancelAiAcceptance(ActorContext actor, UUID project, SampleReviewInput item) {

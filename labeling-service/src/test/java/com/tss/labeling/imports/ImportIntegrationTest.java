@@ -9,6 +9,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -1936,6 +1938,28 @@ class ImportIntegrationTest {
         assertEquals("AI", resultGet(reviewPath, "owner", 200).at("/items/0/sourceKind").asText());
         assertEquals("other", resultGet("/final-snapshots/" + snapshot.path("finalSnapshotId").asText(),
                 "owner", 200).at("/items/0/result/labelId").asText());
+
+        var rework = new java.util.HashMap<String, Object>(Map.of(
+                "sampleId", acceptedSample, "specVersionId", f.spec,
+                "action", "NEEDS_REVISION", "sourceKind", "AI",
+                "executionId", retry.path("executionId").asText(), "reason", "按项目规则重新判断"));
+        var reworkBody = Map.of("items", List.of(rework));
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), reworkBody, 409);
+        assertEquals("ACCEPTED", resultGet(reviewPath, "owner", 200).at("/items/0/status").asText());
+
+        rework.put("executionId", id);
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), reworkBody, 200);
+        var savedRework = resultGet(reviewPath, "owner", 200).at("/items/0");
+        assertEquals("NEEDS_REVISION", savedRework.path("status").asText());
+        assertEquals("按项目规则重新判断", savedRework.path("reason").asText());
+        assertEquals(id, savedRework.path("reworkExecutionId").asText());
+        assertTrue(savedRework.path("executionId").isNull());
+        assertEquals(answers, resultGet("/ai-executions/" + id + "/results", "owner", 200).path("items"));
+
+        taskPost(reviewPath, "owner", UUID.randomUUID().toString(), Map.of("items", List.of(cancellation)), 200);
+        var acceptedAgain = resultGet(reviewPath, "owner", 200).at("/items/0");
+        assertEquals("ACCEPTED", acceptedAgain.path("status").asText());
+        assertTrue(acceptedAgain.path("reworkExecutionId").isNull());
     }
 
     @Test
@@ -2044,7 +2068,9 @@ class ImportIntegrationTest {
                         image("png")));
     }
 
-    @Test void energyStationDayAiUsesFrozenRulesAndRequiresOwnerConfirmation() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void energyStationDayAiUsesFrozenRulesAndRequiresOwnerConfirmation(boolean usePreviousAnnotation) throws Exception {
         String project = taskPost("/projects", "owner", UUID.randomUUID().toString(),
                 Map.of("name", "能耗AI闭环", "taskType", "TIME_SERIES"), 201).path("projectId").asText();
         String batch = uploaded(project, energyArchive("energy-ai-v3", energyRow("a1", "ST-ai", "0", "")));
@@ -2052,7 +2078,7 @@ class ImportIntegrationTest {
         processQueue();
         String sample = resultGet("/imports/" + batch + "/samples", "owner", 200).at("/items/0/sampleId").asText();
         String credential = UUID.randomUUID().toString();
-        agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("energy-time-series@1.0.0")));
+        String workerId = agent("TIME_SERIES", credential, Map.of("onlineTemplates", List.of("energy-time-series@1.0.0")));
         String spec = taskPost("/projects/" + project + "/spec-versions", "owner", UUID.randomUUID().toString(),
                 Map.of("taskType", "TIME_SERIES", "schemaVersion", "energy-time-series-v1",
                         "labels", List.of(Map.of("id", "missing", "name", "数据缺失")),
@@ -2061,6 +2087,7 @@ class ImportIntegrationTest {
         var connection = taskPost("/admin/model-connections", "admin-test", UUID.randomUUID().toString(),
                 Map.of("protocol", "openai-chat", "model", "fixture-energy-v1",
                         "endpoint", "https://models.example.test/v1/chat/completions"), 201);
+        assertTrue(connection.path("supportsReference").asBoolean());
         var selection = taskPost("/projects/" + project + "/result-selections", "owner", UUID.randomUUID().toString(),
                 Map.of("purpose", "PUBLISH", "specVersionId", spec,
                         "items", List.of(Map.of("sampleId", sample, "reviewRevision", 0))), 201);
@@ -2090,6 +2117,114 @@ class ImportIntegrationTest {
         var frozen = taskPost("/projects/" + project + "/final-snapshots", "owner", UUID.randomUUID().toString(),
                 Map.of("name", "AI已确认", "specVersionId", spec, "sampleIds", List.of(sample)), 201);
         assertEquals("AI", frozen.at("/items/0/sourceKind").asText());
+
+        String reason = "区分采集缺失和实际零能耗";
+        String base = "/projects/" + project;
+        taskPost(base + "/sample-reviews", "owner", UUID.randomUUID().toString(),
+                Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec,
+                        "action", "NEEDS_REVISION", "sourceKind", "AI", "executionId", execution,
+                        "reason", reason))), 200);
+        var review = resultGet(base + "/sample-reviews", "owner", 200).at("/items/0");
+        assertFalse(resultGet("/ai-executions/" + execution + "/results", "owner", 200)
+                .at("/items/0").has("rework"));
+        var reworkScope = taskPost(base + "/result-selections", "owner", UUID.randomUUID().toString(),
+                Map.of("purpose", "PUBLISH", "intent", "REWORK", "specVersionId", spec,
+                        "items", List.of(Map.of("sampleId", sample, "reviewRevision", review.path("revision").asLong(),
+                                "reference", Map.of("kind", "RESULT_CANDIDATE", "id",
+                                        answers.at("/items/0/resultId").asText())))), 201);
+        var rework = taskPost(base + "/publication-groups", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "intent", "REWORK", "selectionId", reworkScope.path("selectionId").asText(),
+                        "human", false, "aiReferenceMode", usePreviousAnnotation ? "SELECTED" : "NONE", "reopenAccepted", false,
+                        "connectionIds", List.of(connection.path("connectionId").asText())), 201);
+        String reworkExecution = rework.at("/executions/0/executionId").asText();
+        String originalResultsPath = "/ai-executions/" + execution + "/results";
+        var published = resultGet(originalResultsPath, "owner", 200).at("/items/0/rework");
+        assertEquals("PUBLISHED", published.path("status").asText());
+        assertEquals(reworkExecution, published.path("executionId").asText());
+        assertEquals(reason, published.path("reason").asText());
+        long reworkGeneration = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
+                .path("generation").asLong();
+        var work = worker("GET", "/executions/" + reworkExecution + "/items?generation=" + reworkGeneration,
+                credential, null, 200).at("/items/0");
+        assertEquals(sample, work.path("sampleId").asText());
+        assertEquals(reason, work.path("reworkReason").asText());
+        var previousAnnotation = work.path("referenceResult");
+        if (usePreviousAnnotation) {
+            assertEquals(answers.at("/items/0/resultId"), previousAnnotation.path("resultId"));
+            assertEquals(answers.at("/items/0/result"), previousAnnotation.path("result"));
+        } else {
+            assertTrue(previousAnnotation.isNull());
+        }
+        worker("PUT", "/executions/" + reworkExecution + "/outputs/" + sample, credential,
+                Map.of("generation", reworkGeneration, "status", "FAILED", "errorCode", "MODEL_ERROR"), 200);
+        worker("POST", "/executions/" + reworkExecution + "/finish", credential,
+                Map.of("generation", reworkGeneration), 200);
+        assertEquals("FAILED", resultGet(originalResultsPath, "owner", 200).at("/items/0/rework/status").asText());
+        var finishedRework = resultGet("/ai-executions/" + reworkExecution, "owner", 200);
+        var retry = taskPost("/ai-executions/" + reworkExecution + "/retries", "owner", UUID.randomUUID().toString(),
+                Map.of("baseRevision", finishedRework.path("revision").asLong(), "sampleIds", List.of(sample)), 201);
+        long retryGeneration = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
+                .path("generation").asLong();
+        String retryId = retry.path("executionId").asText();
+        var retriedWork = worker("GET", "/executions/" + retryId
+                + "/items?generation=" + retryGeneration, credential, null, 200).at("/items/0");
+        assertEquals(reason, retriedWork.path("reworkReason").asText());
+        assertEquals(previousAnnotation, retriedWork.path("referenceResult"));
+        var retried = resultGet(originalResultsPath, "owner", 200).at("/items/0/rework");
+        assertEquals("PUBLISHED", retried.path("status").asText());
+        assertEquals(retryId, retried.path("executionId").asText());
+
+        worker("PUT", "/executions/" + retryId + "/outputs/" + sample, credential,
+                Map.of("generation", retryGeneration, "status", "SUCCEEDED", "confidence", .7,
+                        "result", answers.at("/items/0/result")), 200);
+        worker("POST", "/executions/" + retryId + "/finish", credential, Map.of("generation", retryGeneration), 200);
+        assertEquals("PUBLISHED", resultGet(originalResultsPath, "owner", 200).at("/items/0/rework/status").asText());
+        taskPost(base + "/sample-reviews", "owner", UUID.randomUUID().toString(),
+                Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec, "action", "ACCEPT",
+                        "sourceKind", "AI", "executionId", retryId))), 200);
+        var replaced = resultGet(originalResultsPath, "owner", 200).at("/items/0");
+        assertEquals("SUPERSEDED", replaced.at("/rework/status").asText());
+        assertEquals(retryId, replaced.at("/rework/executionId").asText());
+        assertEquals(reason, replaced.at("/rework/reason").asText());
+        assertEquals(answers.at("/items/0/result"), replaced.path("result"));
+
+        String retryResultsPath = "/ai-executions/" + retryId + "/results";
+        var nextSource = resultGet(retryResultsPath, "owner", 200).at("/items/0");
+        String nextReason = "再核对异常时间";
+        taskPost(base + "/sample-reviews", "owner", UUID.randomUUID().toString(),
+                Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec, "action", "NEEDS_REVISION",
+                        "sourceKind", "AI", "executionId", retryId, "reason", nextReason))), 200);
+        var nextReview = resultGet(base + "/sample-reviews", "owner", 200).at("/items/0");
+        var nextScope = taskPost(base + "/result-selections", "owner", UUID.randomUUID().toString(),
+                Map.of("purpose", "PUBLISH", "intent", "REWORK", "specVersionId", spec,
+                        "items", List.of(Map.of("sampleId", sample, "reviewRevision", nextReview.path("revision").asLong(),
+                                "reference", Map.of("kind", "RESULT_CANDIDATE", "id",
+                                        nextSource.path("resultId").asText())))), 201);
+        var nextRework = taskPost(base + "/publication-groups", "owner", UUID.randomUUID().toString(),
+                Map.of("specVersionId", spec, "intent", "REWORK", "selectionId", nextScope.path("selectionId").asText(),
+                        "human", false, "aiReferenceMode", "NONE", "reopenAccepted", false,
+                        "connectionIds", List.of(connection.path("connectionId").asText())), 201);
+        String latestId = nextRework.at("/executions/0/executionId").asText();
+        long latestGeneration = worker("POST", "/executions/claim?onlineModels=true", credential, null, 200)
+                .path("generation").asLong();
+        worker("PUT", "/executions/" + latestId + "/outputs/" + sample, credential,
+                Map.of("generation", latestGeneration, "status", "SUCCEEDED", "confidence", .7,
+                        "result", answers.at("/items/0/result")), 200);
+        worker("POST", "/executions/" + latestId + "/finish", credential, Map.of("generation", latestGeneration), 200);
+        assertEquals("PUBLISHED", resultGet(originalResultsPath, "owner", 200).at("/items/0/rework/status").asText());
+        taskPost(base + "/sample-reviews", "owner", UUID.randomUUID().toString(),
+                Map.of("items", List.of(Map.of("sampleId", sample, "specVersionId", spec, "action", "ACCEPT",
+                        "sourceKind", "AI", "executionId", latestId))), 200);
+        var firstHistory = resultGet(originalResultsPath, "owner", 200).at("/items/0/rework");
+        var secondHistory = resultGet(retryResultsPath, "owner", 200).at("/items/0/rework");
+        for (var history : List.of(firstHistory, secondHistory)) {
+            assertEquals("SUPERSEDED", history.path("status").asText());
+            assertEquals(latestId, history.path("executionId").asText());
+        }
+        assertEquals(reason, firstHistory.path("reason").asText());
+        assertEquals(nextReason, secondHistory.path("reason").asText());
+        new JdbcTemplate(PG.getPostgresDatabase()).update(
+                "UPDATE labeling.ai_agent_config SET enabled=FALSE WHERE id=?", UUID.fromString(workerId));
     }
 
     @Test void energyFailureKeepsActualReasonInLiveResultsAndFrozenHistory() throws Exception {
