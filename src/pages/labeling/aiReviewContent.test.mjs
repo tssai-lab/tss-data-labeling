@@ -265,9 +265,11 @@ test('semi-structured AI review shows the relation and opens its source in relat
 });
 
 test('AI execution renders reported stage progress and supports older batch responses', () => {
+  let reviewOpened = 0;
   const props = {
     project: { projectId: 'p' }, samples: [], results: [], progress: 25,
     processedSampleCount: 1, running: false, executionStatus: 'FAILED', modelName: 'model', instructions: '',
+    onReview: () => { reviewOpened += 1; },
   };
   const r = renderHooks(new URL('./AiExecutionShowcase.tsx', import.meta.url), props, {
     '@ant-design/icons': new Proxy({}, { get: (_target, name) => String(name) }),
@@ -336,6 +338,16 @@ test('AI execution renders reported stage progress and supports older batch resp
   assert.doesNotMatch(text(r.nodes('section')[0]), /执行失败/);
   const cancelledStatus = r.nodes('Table')[0].props.columns.find((column) => column.title === '执行状态');
   assert.equal(text(cancelledStatus.render(null, props.results[0])), '已取消');
+
+  props.executionStatus = 'SUCCEEDED';
+  props.results = [{ sample: cancelledSample, label: '正常', status: '已被新结果替代', reviewable: false }];
+  r.render();
+  assert.match(text(r.nodes('section')[0]), /本候选已被确认的新结果替代/);
+  assert.match(text(r.nodes('footer')[0]), /本轮没有待核查的候选/);
+  const reviewButton = r.nodes('button').find((node) => text(node).includes('前往核查与重标'));
+  assert.equal(reviewButton.props.disabled, false);
+  reviewButton.props.onClick();
+  assert.equal(reviewOpened, 1);
   r.dispose();
 });
 
