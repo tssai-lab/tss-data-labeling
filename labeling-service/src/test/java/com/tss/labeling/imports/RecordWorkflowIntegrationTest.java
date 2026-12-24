@@ -295,8 +295,18 @@ class RecordWorkflowIntegrationTest {
                 }
                 default -> {
                     var reader = new ProcessBuilder(System.getProperty("record.test.python"), "-c",
-                            "import io,json,sys,pyarrow.parquet as pq; "
-                            + "print(json.dumps(pq.read_table(io.BytesIO(sys.stdin.buffer.read())).to_pylist()[0]))")
+                            """
+                            import io, json, sys
+                            import pyarrow.parquet as pq
+
+                            with io.BytesIO(sys.stdin.buffer.read()) as data:
+                                parquet = pq.ParquetFile(data)
+                                try:
+                                    row = parquet.read(use_threads=False).to_pylist()[0]
+                                finally:
+                                    parquet.close()
+                            print(json.dumps(row))
+                            """)
                             .redirectErrorStream(true).start();
                     try (var stdin = reader.getOutputStream()) { stdin.write(main); }
                     byte[] output = reader.getInputStream().readAllBytes();
