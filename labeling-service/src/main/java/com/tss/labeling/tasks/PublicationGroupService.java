@@ -81,6 +81,8 @@ public class PublicationGroupService {
         }
         var ids = scope.items().stream().map(ResultScopeService.Item::sampleId).toList();
         scopes.checkReopen(project, input.specVersionId(), ids, input.reopenAccepted());
+        var reworkReasons = "REWORK".equals(input.intent()) && !chosen.isEmpty()
+                ? references.reworkReasons(input.selectionId(), input.specVersionId()) : Map.<UUID,String>of();
         UUID group = UUID.randomUUID();
         store.db.update("INSERT INTO publication_group(id,project_id,spec_version_id,selection_id,created_by,intent) VALUES (?,?,?,?,?,?)",
                 group, project, input.specVersionId(), input.selectionId(), actor.actorId(), input.intent());
@@ -101,7 +103,7 @@ public class PublicationGroupService {
             var samples = ids.stream().map(id -> new AiService.SelectionSample(id, aiRefs.containsKey(id) && "HUMAN_SUBMISSION".equals(aiRefs.get(id).kind()) ? aiRefs.get(id).id() : null, aiRefs.containsKey(id) && "RESULT_CANDIDATE".equals(aiRefs.get(id).kind()) ? aiRefs.get(id).id() : null)).toList();
             var execution = ai.createExecutionForGroup(actor, project,
                     new AiService.CreateInput(input.specVersionId(), agent, samples, input.instructions(), null, "NONE", input.reopenAccepted()),
-                    "group-ai-" + group + "-" + choice.getKey(), group, choice.getValue().configuration());
+                    "group-ai-" + group + "-" + choice.getKey(), group, choice.getValue().configuration(), reworkReasons);
             store.db.update("INSERT INTO publication_group_execution(publication_group_id,execution_id,agent_id) VALUES (?,?,?)", group, UUID.fromString(execution.path("executionId").asText()), agent);
             ((com.fasterxml.jackson.databind.node.ObjectNode) execution).put("agentConfigId", agent.toString());
             executions.add(execution);

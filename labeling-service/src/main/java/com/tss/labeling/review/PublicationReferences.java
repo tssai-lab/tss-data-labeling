@@ -56,4 +56,38 @@ public class PublicationReferences {
         }
         return refs;
     }
+
+    public Map<UUID,String> reworkReasons(UUID selection, UUID spec) {
+        return store.db.query("""
+            SELECT i.sample_id, reason.feedback
+            FROM result_selection_item i
+            JOIN LATERAL (
+                SELECT e.reason AS feedback
+                FROM project_result_candidate c
+                JOIN sample_review r ON r.project_id=c.project_id AND r.sample_id=c.sample_id
+                    AND r.spec_version_id=c.spec_version_id
+                JOIN review_event e ON e.project_id=r.project_id AND e.sample_id=r.sample_id
+                    AND e.spec_version_id=r.spec_version_id AND e.after_revision=r.revision
+                    AND e.execution_id=c.execution_id AND e.source_kind='AI' AND e.action='NEEDS_REVISION'
+                WHERE i.reference_json->>'kind'='RESULT_CANDIDATE'
+                    AND c.result_id=(i.reference_json->>'id')::uuid AND c.project_id=i.project_id
+                    AND c.sample_id=i.sample_id AND c.spec_version_id=?
+                    AND r.status='NEEDS_REVISION' AND r.revision=i.review_revision
+                UNION ALL
+                SELECT ri.reason
+                FROM review_item ri JOIN submission s ON s.id=ri.submission_id
+                WHERE i.reference_json->>'kind'='HUMAN_SUBMISSION'
+                    AND ri.submission_id=(i.reference_json->>'id')::uuid AND ri.sample_id=i.sample_id
+                    AND s.project_id=i.project_id AND s.spec_version_id=? AND ri.action='REJECT'
+            ) reason ON TRUE
+            WHERE i.selection_id=? AND reason.feedback IS NOT NULL
+            """, rs -> {
+            Map<UUID,String> reasons = new LinkedHashMap<>();
+            while (rs.next()) {
+                String reason = rs.getString("feedback");
+                if (!reason.isBlank()) reasons.put(rs.getObject("sample_id", UUID.class), reason);
+            }
+            return reasons;
+        }, spec, spec, selection);
+    }
 }

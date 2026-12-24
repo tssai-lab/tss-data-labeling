@@ -166,6 +166,8 @@ class EnergyExplanationTests(unittest.TestCase):
                 execution = {"templateId": "energy-time-series", "templateVersion": "1.0.0",
                              "onlineModel": {"protocol": "openai-chat"}, "labels": labels(),
                              "specInstructions": "按已保存规范复核候选", "instructions": "本轮补充说明",
+                             "reworkReason": "核对计量缺失",
+                             "previousAnnotation": {"windows": [{"labelId": "missing"}]},
                              "editorConfig": {"aiPrompt": prompt}}
                 result, _ = worker.annotate_energy_station_day("/sample", {}, execution)
                 self.assertIn("170.28%", result["notes"])
@@ -174,6 +176,8 @@ class EnergyExplanationTests(unittest.TestCase):
                 self.assertNotIn("notes", schema["required"])
                 self.assertNotIn("notes", schema["properties"])
                 sent = json.loads(completion["messages"][0]["content"])
+                self.assertEqual(sent["reviewFeedback"], "核对计量缺失")
+                self.assertEqual(sent["previousAnnotation"], execution["previousAnnotation"])
                 contract = json.loads(sent["instructions"]) if prompt == "{{output_contract}}" else sent.get("output_contract", sent)
                 self.assertEqual(contract["reference"]["checks"]["spike"]["thresholdKwh"], 35.295)
                 self.assertEqual(contract["reference"]["rules"]["dropPercent"], 50)

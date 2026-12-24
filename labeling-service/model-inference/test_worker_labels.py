@@ -57,6 +57,8 @@ class WorkerLabelsTest(unittest.TestCase):
                 worker.request = Mock(return_value=image)
                 execution = {"onlineModel": {"protocol": "openai-chat"}, "labels": [{"id": "ok", "name": "目标"}],
                              "specInstructions": "人工说明", "instructions": "本轮说明",
+                             "reworkReason": "核对目标是否来自当前字段",
+                             "previousAnnotation": {"needsChecking": "上一轮结果"},
                              "editorConfig": {"aiPrompt": "自定义指令 {{sample}} {{labels}} {{output_contract}}"}}
                 with patch.object(online_model, "predict", return_value=answer) as predict:
                     result, confidence = getattr(worker, method)("/sample", {"generation": 1}, execution)
@@ -65,7 +67,7 @@ class WorkerLabelsTest(unittest.TestCase):
                     self.assertTrue(content[1]["image_url"]["url"].startswith("data:image/png;base64,"))
                     content = content[0]["text"]
                 sent = json.loads(content)
-                self.assertEqual(set(sent), {"instructions", "batchNotes"})
+                self.assertEqual(set(sent), {"instructions", "batchNotes", "reviewFeedback", "previousAnnotation"})
                 self.assertIn("自定义指令", sent["instructions"])
                 self.assertIn(sample_text, sent["instructions"])
                 self.assertIn('"id": "ok"', sent["instructions"])
@@ -73,6 +75,8 @@ class WorkerLabelsTest(unittest.TestCase):
                 self.assertIn(json.dumps(CONFIDENCE_INSTRUCTION)[1:-1], sent["instructions"])
                 self.assertNotIn("人工说明", content)
                 self.assertEqual(sent["batchNotes"], "本轮说明")
+                self.assertEqual(sent["reviewFeedback"], "核对目标是否来自当前字段")
+                self.assertEqual(sent["previousAnnotation"], execution["previousAnnotation"])
                 self.assertEqual(confidence, answer.get("confidence"))
                 self.assertTrue(result)
 
@@ -285,6 +289,8 @@ class WorkerLabelsTest(unittest.TestCase):
         execution = {"executionId": str(execution_id), "generation": 4,
                      "onlineModel": {"managedCredential": True, "protocol": "openai-chat"}}
         items = [{"sampleId": str(uuid4())} for _ in range(2)]
+        items[0]["reworkReason"] = "第一条样本需要纠正"
+        items[0]["referenceResult"] = {"resultId": "old-result", "result": {"labelId": "old"}}
         worker.infer = Mock(return_value=prelabel.Prediction([]))
 
         def respond(method, endpoint, body=None, query=None, key=None):
@@ -304,6 +310,11 @@ class WorkerLabelsTest(unittest.TestCase):
         self.assertNotIn("apiKey", execution["onlineModel"])
         for call in worker.infer.call_args_list:
             self.assertEqual(call.args[2]["onlineModel"]["apiKey"], "fixture-managed")
+        first_sample, second_sample = worker.infer.call_args_list
+        self.assertEqual(first_sample.args[2]["reworkReason"], "第一条样本需要纠正")
+        self.assertIsNone(second_sample.args[2]["reworkReason"])
+        self.assertEqual(first_sample.args[2]["previousAnnotation"], {"labelId": "old"})
+        self.assertIsNone(second_sample.args[2]["previousAnnotation"])
 
     def test_image_uses_display_labels_in_prompt_and_serializes_selected_alias(self):
         worker = Worker("http://127.0.0.1:8083", "fixture", {
