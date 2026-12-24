@@ -1,6 +1,11 @@
 package com.tss.labeling.plugins;
 
+import com.fasterxml.jackson.core.JsonPointer;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.util.DefaultIndenter;
+import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.tss.labeling.common.WorkflowStore;
 import com.tss.labeling.imports.*;
@@ -93,6 +98,7 @@ public class RecordDataPlugin implements TaskPlugin {
     public ExportData export(String format,List<Map<String,Object>> rows) {
         if(!exportFormats().contains(format)) throw error(422,"UNSUPPORTED_EXPORT_FORMAT","记录插件不支持该格式");
         var annotations=new StringBuilder();var originals=new StringBuilder();var exported=s.json.createArrayNode();
+        var readableEntities = s.json.createArrayNode();
         var fields=new LinkedHashSet<String>();
         var sidecars=new LinkedHashMap<String,byte[]>();
         for(var row:rows) {
@@ -129,18 +135,26 @@ public class RecordDataPlugin implements TaskPlugin {
             for(String key:List.of("exportContractVersion","sampleId","sourcePath","batchId","inputHash","specVersionId","resultId","reviewRevision","taskType","pluginId","pluginVersion","inputSchemaId","resultSchemaId","annotator","reviewer","updated_at","submittedAt","reviewedAt","exportedAt","modelVersion"))
                 sidecar.set(key,s.json.valueToTree(row.get(key)));
             sidecar.set("source",input.deepCopy());sidecar.set("annotations",result);
-            annotations.append(s.write(sidecar)).append('\n');originals.append(s.write(input.path("record"))).append('\n');
-            if((long)annotations.length()+originals.length()>32L*1024*1024) throw error(422,"EXPORT_SIZE_LIMIT","记录导出内容超过单次大小限制，请缩小成果范围");
             if(structured()) {
                 var record=(ObjectNode)input.path("record").deepCopy();
+                var details=entityDetails(input.path("record"),result.path("entities"),
+                        (JsonNode)row.get("entityLabelDefinitions"),(JsonNode)row.get("labelDefinitions"));
+                var readableRecord = readableEntities.addObject();
+                readableRecord.set("sampleId", sidecar.path("sampleId"));
+                readableRecord.set("record", input.path("record"));
+                readableRecord.set("entityDetails", details);
                 if (result.hasNonNull("labelId")) record.set(names.get("label"),result.path("labelId"));
                 for(String key:List.of("annotator","reviewer","updated_at","sampleId","submittedAt","reviewedAt","exportedAt","specVersionId","resultId","inputHash","exportContractVersion")) record.set(names.get(key),s.json.valueToTree(row.get(key)));
-                record.set(names.get("annotations"),result);exported.add(record);
+                record.set(names.get("annotations"),result);
+                exported.add(record);
             }
+            annotations.append(s.write(sidecar)).append('\n');originals.append(s.write(input.path("record"))).append('\n');
+            if((long)annotations.length()+originals.length()>32L*1024*1024) throw error(422,"EXPORT_SIZE_LIMIT","记录导出内容超过单次大小限制，请缩小成果范围");
         }
         sidecars.put("annotations.jsonl",annotations.toString().getBytes(StandardCharsets.UTF_8));
         if(!structured()) return new ExportData("documents.jsonl",originals.toString().getBytes(StandardCharsets.UTF_8),sidecars);
         sidecars.put("annotation-columns.json",s.write(names).getBytes(StandardCharsets.UTF_8));
+        sidecars.put("entity-details.json", readableEntityJson(readableEntities));
         if("structured-parquet-zip".equals(format)) return new ExportData("records.parquet",source.parquet(exported),sidecars);
         if("structured-jsonl-zip".equals(format)) {
             var lines=new StringBuilder();for(var record:exported) lines.append(s.write(record)).append('\n');
@@ -157,6 +171,53 @@ public class RecordDataPlugin implements TaskPlugin {
         }
         return new ExportData("records.csv",csv.toString().getBytes(StandardCharsets.UTF_8),sidecars);
     }
+
+    private byte[] readableEntityJson(ArrayNode records) {
+        var indent = new DefaultIndenter("  ", "\r\n");
+        var printer = new DefaultPrettyPrinter().withObjectIndenter(indent).withArrayIndenter(indent);
+        try {
+            return s.json.writer(printer).writeValueAsBytes(records);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("无法生成实体明细 JSON", e);
+        }
+    }
+
+    private ArrayNode entityDetails(JsonNode record, JsonNode entities, JsonNode entityLabels, JsonNode labels) {
+        var details = s.json.createArrayNode();
+        if (!entities.isArray()) return details;
+        for (var entity : entities) {
+            var path = entity.path("path").asText("");
+            var pointer = path.startsWith("/") ? JsonPointer.compile(path) : JsonPointer.empty();
+            String id = entity.path("labelId").asText();
+            var detail = details.addObject()
+                    .putNull("text")
+                    .putNull("sourceColumn")
+                    .put("labelName", entityLabelName(entityLabels, labels, id))
+                    .put("entityId", entity.path("id").asText())
+                    .put("labelId", id);
+            if (pointer.matches()) continue;
+            detail.put("sourceColumn", pointer.getMatchingProperty());
+            JsonNode value = record.at(pointer);
+            int start = entity.path("start").asInt(-1);
+            int end = entity.path("end").asInt(-1);
+            if (value.isTextual() && start >= 0 && end > start && end <= value.textValue().length()) {
+                detail.put("text", value.textValue().substring(start, end));
+            }
+        }
+        return details;
+    }
+
+    private static String entityLabelName(JsonNode entityLabels, JsonNode labels, String id) {
+        if (entityLabels != null && entityLabels.isArray()) {
+            for (var label : entityLabels) {
+                if (id.equals(label.path("id").asText()) && label.path("name").isTextual()) {
+                    return label.path("name").asText();
+                }
+            }
+        }
+        return ExportContract.labelName(labels, id);
+    }
+
     private static String cell(String value) {
         return ExportContract.csvCell(value);
     }
